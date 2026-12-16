@@ -82,6 +82,49 @@ import Testing
     #expect(stepped.y(forSourceLine: 600) == full.y(forSourceLine: 600))
   }
 
+  @Test func estimatesBelowTheLaidOutPartAreConsistent() throws {
+    let doc = parseMarkdown(try Data(contentsOf: largeFixture()))
+    let p = Page(preview: doc, theme: .fallbackDark, metrics: metrics, images: NoImages(), highlights: HighlightStore())
+    #expect(!p.isLayoutComplete)
+    #expect(Double(p.laidOutHeightPx) < Double(p.heightPx))
+    var previous = -Double.infinity
+    for line in Array(stride(from: 1, through: doc.lineCount, by: 97)) + [doc.lineCount] {
+      let y = p.y(forSourceLine: line)
+      #expect(y >= previous, "y(forSourceLine: \(line)) went up")
+      previous = y
+    }
+    #expect(p.y(forSourceLine: doc.lineCount) <= Double(p.heightPx))
+    // Line 3 is laid out, 1,001 is built but not laid out, 30,001 is not built yet.
+    #expect(p.y(forSourceLine: 3) < Double(p.laidOutHeightPx))
+    for line in [3, 1_001, 30_001] {
+      #expect(p.sourceLine(atY: p.y(forSourceLine: line)) == line)
+    }
+  }
+
+  @Test func ensureLayoutThroughSourceLineMakesItsPositionExact() throws {
+    let p = Page(
+      preview: parseMarkdown(try Data(contentsOf: largeFixture())), theme: .fallbackDark, metrics: metrics,
+      images: NoImages(), highlights: HighlightStore())
+    p.ensureLayout(throughSourceLine: 25_000)
+    let y = p.y(forSourceLine: 25_000)
+    #expect(y < Double(p.laidOutHeightPx))
+    while !p.continueLayout(budget: .seconds(10)) {}
+    #expect(p.y(forSourceLine: 25_000) == y)
+    #expect(Double(p.laidOutHeightPx) == Double(p.heightPx))
+  }
+
+  @Test func continueLayoutStaysWithinItsBudget() throws {
+    let p = Page(
+      preview: parseMarkdown(try Data(contentsOf: largeFixture())), theme: .fallbackDark, metrics: metrics,
+      images: NoImages(), highlights: HighlightStore())
+    let clock = ContinuousClock()
+    var slowest = Duration.zero
+    for _ in 0..<50 {
+      slowest = max(slowest, clock.measure { p.continueLayout(budget: .milliseconds(2)) })
+    }
+    #expect(slowest < .microseconds(2_500))
+  }
+
   @Test func codeBlockBackgroundIsDrawnBehindTheCode() {
     let p = page("```\nlet x = 1\n```\n")
     p.ensureLayout(throughY: .infinity)

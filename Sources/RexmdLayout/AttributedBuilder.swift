@@ -218,7 +218,8 @@ struct AttributedBuilder {
         indent: context.indent, topInset: 0, bottomInset: 0))
   }
 
-  /// The label in `muted`, then the definition's blocks, where the definition occurs.
+  /// The label in `muted`, then the definition's blocks. Definitions come at the end of the page, in the order
+  /// cmark gives them, as on GitHub, because the block model already holds them there.
   private mutating func appendFootnoteDefinition(_ label: String, blocks: [Block], lines: LineRange, _ context: Context) {
     flushMarker(context)
     pendingMarker = Marker(

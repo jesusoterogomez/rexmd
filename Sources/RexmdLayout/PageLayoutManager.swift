@@ -39,7 +39,8 @@ final class BlockDecoration: NSObject {
 /// A layout manager that draws block decorations under the text.
 final class PageLayoutManager: NSLayoutManager {
   /// Measures used by the decorations, in device pixels.
-  var cornerRadius: CGFloat = 0
+  var codeCornerRadius: CGFloat = 0
+  var frontMatterCornerRadius: CGFloat = 0
   var barWidth: CGFloat = 0
   var ruleThickness: CGFloat = 1
   var hairline: CGFloat = 1
@@ -81,7 +82,7 @@ final class PageLayoutManager: NSLayoutManager {
       let lastGlyph = glyphIndexForCharacter(at: lastCharacter)
       bottom = lineFragmentUsedRect(forGlyphAt: lastGlyph, effectiveRange: nil).maxY + decoration.bottomInset
     } else {
-      bottom = context.boundingBoxOfClipPath.maxY - origin.y + 2 * cornerRadius
+      bottom = context.boundingBoxOfClipPath.maxY - origin.y + 2 * max(codeCornerRadius, frontMatterCornerRadius)
     }
     guard bottom > top else { return }
     // Whole pixels, so edges are crisp.
@@ -94,7 +95,8 @@ final class PageLayoutManager: NSLayoutManager {
     switch decoration.style {
     case .codeBox(let fill):
       context.setFillColor(fill)
-      context.addPath(CGPath(roundedRect: box, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil))
+      context.addPath(
+        CGPath(roundedRect: box, cornerWidth: codeCornerRadius, cornerHeight: codeCornerRadius, transform: nil))
       context.fillPath()
     case .quoteBar(let color):
       context.setFillColor(color)
@@ -121,7 +123,10 @@ final class PageLayoutManager: NSLayoutManager {
     context.setFillColor(color)
     context.setLineWidth(hairline)
     let outline = box.insetBy(dx: hairline / 2, dy: hairline / 2)
-    context.addPath(CGPath(roundedRect: outline, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil))
+    context.addPath(
+      CGPath(
+        roundedRect: outline, cornerWidth: frontMatterCornerRadius, cornerHeight: frontMatterCornerRadius,
+        transform: nil))
     context.strokePath()
     context.fill(CGRect(x: box.minX + keyColumnWidth, y: box.minY, width: hairline, height: box.height))
     // A line halfway between each row's text and the next row's text.

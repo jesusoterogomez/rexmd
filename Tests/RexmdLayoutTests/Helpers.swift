@@ -24,8 +24,17 @@ func largeFixture() throws -> URL {
       .appendingPathComponent("scripts/make-large-fixture.sh")
     let process = try Process.run(script, arguments: [])
     process.waitUntilExit()
+    guard process.terminationStatus == 0 else {
+      throw FixtureError("\(script.path) exited with status \(process.terminationStatus); large.md was not written")
+    }
   }
   return url
+}
+
+struct FixtureError: Error, CustomStringConvertible {
+  var description: String
+
+  init(_ description: String) { self.description = description }
 }
 
 /// An image provider that has no images.

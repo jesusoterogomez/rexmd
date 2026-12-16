@@ -36,8 +36,12 @@ public final class HighlightStore: @unchecked Sendable {
 /// A document laid out for drawing, in device pixels with y increasing downward.
 ///
 /// The text is built and laid out from the top. The source's first 2,000 lines are built when the page is
-/// made; the rest is built as layout reaches it, or in `continueLayout(budget:)`. Until everything is laid out,
-/// heights and positions below the laid-out part are estimates from the average height per character so far.
+/// made; the rest is built as layout reaches it, or in `continueLayout(budget:)`.
+///
+/// Positions above `laidOutHeightPx` are exact and never change. Positions at or below it are estimates from
+/// the average height per character so far: they move, up or down, whenever more of the page is laid out by
+/// `ensureLayout`, `continueLayout` or `draw`. `ensureLayout(throughSourceLine:)` makes one line's position
+/// exact; once `isLayoutComplete`, every value is exact.
 @MainActor
 public final class Page {
   public let kind: PageKind
@@ -65,13 +69,26 @@ public final class Page {
   /// The page position of the text container's top: the top margin, plus room for a decoration that
   /// reaches above the first line, such as the front-matter table's border.
   private var textTop: CGFloat = 0
+  /// Characters in one `continueLayout` layout step, adjusted after every step so a step takes about
+  /// `stepShare` of the budget. A step's cost is a fixed part, which grows further down the page, plus a part
+  /// per character, so the size is found by measuring rather than computed from one rate.
+  private var layoutStepCharacters = 1_000
+  /// Measured speed of building, in source lines per second.
+  private var buildLinesPerSecond = 100_000.0
 
   /// Source lines built when the page is made.
   private static let initialLines = 2_000
   /// Source lines built at a time once layout reaches the end of the built text.
   private static let batchLines = 100
-  /// Characters laid out at a time.
+  /// Characters laid out at a time by `ensureLayout(throughY:)`.
   private static let layoutChunk = 1_000
+  /// Bounds on `layoutStepCharacters`, and the fewest source lines a `continueLayout` build step asks for.
+  private static let layoutStepRange = 100...50_000
+  private static let minimumBuildStep = 5
+  /// The share of a `continueLayout` budget one step aims to take, leaving room for variation.
+  private static let stepShare = 0.45
+  /// Slack, in pixels or lines, for floating-point rounding when mapping positions back to lines.
+  private static let tolerance: CGFloat = 0.001
 
   public init(
     preview document: Document, theme: Theme, metrics: LayoutMetrics, images: any ImageProviding,
@@ -89,7 +106,8 @@ public final class Page {
     layoutManager.allowsNonContiguousLayout = true
     // Layout happens only when asked for, so its cost lands where the caller expects it.
     layoutManager.backgroundLayoutEnabled = false
-    layoutManager.cornerRadius = typography.codeCornerRadius
+    layoutManager.codeCornerRadius = typography.codeCornerRadius
+    layoutManager.frontMatterCornerRadius = typography.frontMatterCornerRadius
     layoutManager.barWidth = typography.barWidth
     layoutManager.ruleThickness = typography.ruleThickness
     layoutManager.hairline = typography.hairline
@@ -101,10 +119,17 @@ public final class Page {
     layOutNextChunk()
   }
 
-  /// The page's height: margins and the laid-out text, plus an estimate for the rest until layout completes.
+  /// The page's height: margins and the laid-out text, plus an estimate for the rest. Exact once
+  /// `isLayoutComplete`; until then an estimate that changes as layout proceeds.
   public var heightPx: Int {
     let content = estimatedY(forCharacter: storage.length + estimatedUnbuiltCharacters)
     return max(1, Int((textTop + content + typography.margin).rounded(.up)))
+  }
+
+  /// Every page position above this one is exact and will not change. Equals `heightPx` once
+  /// `isLayoutComplete`.
+  public var laidOutHeightPx: CGFloat {
+    isLayoutComplete ? CGFloat(heightPx) : textTop + laidHeight
   }
 
   public var isLayoutComplete: Bool {
@@ -112,66 +137,122 @@ public final class Page {
   }
 
   /// Lays out the page from the top until the text reaches page position `y`, or to the end for `.infinity`.
+  /// Runs synchronously with no time bound; a target far below the laid-out part costs layout of everything
+  /// above it (about 0.7 s for a 50,000-line document).
   public func ensureLayout(throughY y: Double) {
     guard y.isFinite else {
       buildBlocks(startingAtOrBefore: nil, until: nil)
-      layoutManager.ensureLayout(forCharacterRange: NSRange(location: 0, length: storage.length))
-      refreshLaidState()
+      layOut(throughCharacter: storage.length)
       return
     }
     let target = CGFloat(y) - textTop
     while laidHeight < target {
       if laidCharacters < storage.length {
-        layOutNextChunk()
+        // One call through the estimated character at the target: each layout call has a fixed cost.
+        let before = laidCharacters
+        let estimated = heightPerCharacter > 0 ? Int((target - laidHeight) / heightPerCharacter) : 0
+        layOut(throughCharacter: min(storage.length, before + max(estimated, 0) + Self.layoutChunk))
+        if laidCharacters == before { break }
       } else if !pending.isEmpty {
-        buildBlocks(startingAtOrBefore: builtThroughLine + Self.batchLines, until: nil)
+        // Build one batch reaching the estimated line at the target, rather than many small ones.
+        let reach = max(Self.batchLines, estimatedLinesBetweenBuiltEnd(and: target) + Self.batchLines)
+        buildBlocks(startingAtOrBefore: builtThroughLine + reach, until: nil)
       } else {
         break
       }
     }
   }
 
-  /// Builds and lays out more of the page for about `budget`, at least one step. Returns true when the page
-  /// is complete.
+  /// Lays out the page from the top through the block holding source line `line` (or the next block, for a
+  /// line between blocks). Afterwards `y(forSourceLine: line)` is exact and above `laidOutHeightPx`.
+  /// Runs synchronously with no time bound, like `ensureLayout(throughY:)`.
+  public func ensureLayout(throughSourceLine line: Int) {
+    while spanIndex(forLine: line) == nil && !pending.isEmpty {
+      buildBlocks(startingAtOrBefore: max(line, builtThroughLine + Self.batchLines), until: nil)
+    }
+    if let index = spanIndex(forLine: line) {
+      layOut(throughCharacter: spans[index].characters.upperBound)
+    } else {
+      layOut(throughCharacter: storage.length)
+    }
+  }
+
+  /// Builds and lays out more of the page within `budget`. Each step is sized from earlier steps to take about
+  /// 45 % of the budget, and another step starts only while twice the last step's time is left, so a call stays
+  /// within the budget unless a step costs more than twice the one before it. The first step always runs, and a
+  /// single top-level block is never split, so one very large block can still overrun. Returns true when the
+  /// page is complete.
   @discardableResult public func continueLayout(budget: Duration) -> Bool {
     let clock = ContinuousClock()
     let deadline = clock.now.advanced(by: budget)
+    let target = Self.seconds(budget) * Self.stepShare
+    var lastStep: Duration?
     while !isLayoutComplete {
       let started = clock.now
+      // A step can cost up to about twice the one before it, as when it lays out freshly built text.
+      if let lastStep, started + lastStep * 2 > deadline { break }
       if laidCharacters < storage.length {
-        layOutNextChunk()
+        let before = laidCharacters
+        layOut(throughCharacter: min(storage.length, before + layoutStepCharacters))
+        guard laidCharacters > before else { break }
+        // Move toward the size that takes `target`, by at most a factor of √2 at a time. A step cut short by
+        // the end of the built text says little about a full step, so it leaves the size alone.
+        if laidCharacters - before >= layoutStepCharacters * 3 / 4 {
+          let ratio = min(2, max(0.5, target / max(Self.seconds(clock.now - started), 1e-6)))
+          let next = Int(Double(layoutStepCharacters) * ratio.squareRoot())
+          layoutStepCharacters = min(max(next, Self.layoutStepRange.lowerBound), Self.layoutStepRange.upperBound)
+        }
       } else {
-        buildBlocks(startingAtOrBefore: builtThroughLine + Self.batchLines, until: deadline)
+        let lines = max(Self.minimumBuildStep, Int(target * buildLinesPerSecond))
+        let before = builtThroughLine
+        buildBlocks(startingAtOrBefore: before + lines, until: started.advanced(by: .seconds(target)))
+        let elapsed = Self.seconds(clock.now - started)
+        if builtThroughLine > before, elapsed > 0 {
+          // Lean toward the slower measurement, so the next build step is more likely to fit.
+          let measured = Double(builtThroughLine - before) / elapsed
+          buildLinesPerSecond = measured < buildLinesPerSecond ? measured : 0.7 * buildLinesPerSecond + 0.3 * measured
+        }
       }
-      // Stop when another step costing as much as this one would run past the deadline.
-      let now = clock.now
-      if now + (now - started) > deadline { break }
+      lastStep = clock.now - started
     }
     return isLayoutComplete
   }
 
+  private static func seconds(_ duration: Duration) -> Double {
+    let (seconds, attoseconds) = duration.components
+    return Double(seconds) + Double(attoseconds) * 1e-18
+  }
+
   /// The page position of the top of source line `line`. A line between blocks maps to the next block's top.
+  ///
+  /// Exact when the result is above `laidOutHeightPx` (call `ensureLayout(throughSourceLine:)` to make it so);
+  /// otherwise an estimate that changes as layout proceeds. Never decreases as `line` grows.
   public func y(forSourceLine line: Int) -> Double {
-    let y: CGFloat
+    var y: CGFloat
     if let index = spanIndex(forLine: line) {
       let span = spans[index]
       let (top, bottom) = verticalExtent(of: span)
       let lineCount = span.lines.end - span.lines.start + 1
       let fraction = CGFloat(max(0, line - span.lines.start)) / CGFloat(lineCount)
       y = top + fraction * (bottom - top)
-    } else if pending.isEmpty {
-      y = laidHeight
+      // Inside a block whose end is not laid out, the bottom is an estimate, so keep the result out of the exact part.
+      if line > span.lines.start && span.characters.upperBound - 1 >= laidCharacters {
+        y = max(y, laidHeight)
+      }
     } else {
-      let character = CGFloat(storage.length) + CGFloat(line - builtThroughLine) * charactersPerLine
-      y = estimatedY(forCharacter: character)
+      let unbuiltLines = pending.isEmpty ? 0 : max(0, line - builtThroughLine)
+      y = estimatedY(forCharacter: CGFloat(storage.length) + CGFloat(unbuiltLines) * charactersPerLine)
     }
     return Double(textTop + y)
   }
 
-  /// The source line shown at page position `y`.
+  /// The source line shown at page position `y`; a block's top shows that block.
+  ///
+  /// Exact for `y` above `laidOutHeightPx`; otherwise an estimate that changes as layout proceeds.
   public func sourceLine(atY y: Double) -> Int {
     guard !spans.isEmpty else { return 1 }
-    let target = CGFloat(y) - textTop
+    // A hair below `y`, so a position from `y(forSourceLine:)` maps back despite rounding.
+    let target = CGFloat(y) - textTop + Self.tolerance
     // The last span whose top is at or above the target.
     var low = 0, high = spans.count
     while low < high {
@@ -189,15 +270,22 @@ public final class Page {
     }
     if index == spans.count - 1, !pending.isEmpty, heightPerCharacter > 0, charactersPerLine > 0 {
       let character = CGFloat(laidCharacters) + (target - laidHeight) / heightPerCharacter
-      let line = builtThroughLine + Int((character - CGFloat(storage.length)) / charactersPerLine)
+      let lines = (character - CGFloat(storage.length)) / charactersPerLine
+      let line = builtThroughLine + Int((lines + Self.tolerance).rounded(.down))
       return min(max(line, span.lines.end), max(lineCount, span.lines.end))
     }
     return span.lines.end
   }
 
   /// Draws the part of the page in `rect`, given in page pixels, so that `rect`'s top-left corner lands on the
-  /// context's origin. The context's user space must have its origin at the top-left with y increasing downward.
-  /// Fills `rect` with the background, then draws block decorations, then text.
+  /// context's origin. Fills `rect` with the background, then draws block decorations, then text.
+  ///
+  /// The context must already be flipped: its user space has the origin at its top-left corner and y increasing
+  /// downward. `draw` only translates by `-rect.origin`.
+  ///
+  /// Lays out synchronously, with no time bound, through `rect.maxY`. A `rect` far below `laidOutHeightPx` costs
+  /// layout of everything above it, about 0.7 s for a 50,000-line document; lay out ahead with
+  /// `continueLayout(budget:)` to avoid that.
   public func draw(rect: CGRect, in context: CGContext) {
     ensureLayout(throughY: Double(rect.maxY))
     context.saveGState()
@@ -250,6 +338,21 @@ public final class Page {
     let length = min(Self.layoutChunk, storage.length - laidCharacters)
     layoutManager.ensureLayout(forCharacterRange: NSRange(location: laidCharacters, length: length))
     refreshLaidState()
+  }
+
+  /// Lays out every character before `end` in one call.
+  private func layOut(throughCharacter end: Int) {
+    guard laidCharacters < end else { return }
+    layoutManager.ensureLayout(forCharacterRange: NSRange(location: laidCharacters, length: end - laidCharacters))
+    refreshLaidState()
+  }
+
+  /// Source lines expected between the end of the built text and container position `y`, from the averages so far.
+  private func estimatedLinesBetweenBuiltEnd(and y: CGFloat) -> Int {
+    let pixelsPerLine = heightPerCharacter * charactersPerLine
+    guard pixelsPerLine > 0 else { return 0 }
+    let builtEnd = estimatedY(forCharacter: storage.length)
+    return Int((max(0, y - builtEnd) / pixelsPerLine).rounded(.up))
   }
 
   private func refreshLaidState() {
