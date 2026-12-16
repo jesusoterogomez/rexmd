@@ -39,7 +39,8 @@ public final class HighlightStore: @unchecked Sendable {
 /// made; the rest is built as layout reaches it, or in `continueLayout(budget:)`.
 ///
 /// Positions above `laidOutHeightPx` are exact and never change. Positions at or below it are estimates from
-/// the average height per character so far: they move, up or down, whenever more of the page is laid out by
+/// the average height per character of text so far, with built images and tables counted at their known heights:
+/// they move, up or down, whenever more of the page is laid out by
 /// `ensureLayout`, `continueLayout` or `draw`. `ensureLayout(throughSourceLine:)` makes one line's position
 /// exact; once `isLayoutComplete`, every value is exact.
 @MainActor
@@ -61,6 +62,11 @@ public final class Page {
   private var spansAreInLineOrder = true
   /// Every link's characters and destination, in page order. Links are not followed yet.
   private(set) var links: [PageLink] = []
+  /// Every attachment's character, in page order, and the summed heights of the attachments up to and including
+  /// each. An image or table is one character however tall, so estimates count attachments by these heights and
+  /// leave them out of the height per character.
+  private var attachmentCharacters: [Int] = []
+  private var attachmentHeightsThrough: [CGFloat] = []
   /// Characters before this one are laid out.
   private var laidCharacters = 0
   /// The bottom of the laid-out text, from the top of the text container.
@@ -286,7 +292,9 @@ public final class Page {
       return span.lines.start + min(max(offset, 0), lineCount - 1)
     }
     if index == spans.count - 1, !isFullyBuilt, heightPerCharacter > 0, charactersPerLine > 0 {
-      let character = CGFloat(laidCharacters) + (target - laidHeight) / heightPerCharacter
+      let unlaid = unlaidAttachments(before: CGFloat(storage.length))
+      let character =
+        CGFloat(laidCharacters) + (target - laidHeight - unlaid.height) / heightPerCharacter + CGFloat(unlaid.count)
       let lines = (character - CGFloat(storage.length)) / charactersPerLine
       let line = builtThroughLine + Int((lines + Self.tolerance).rounded(.down))
       return min(max(line, span.lines.end), max(lineCount, span.lines.end))
@@ -343,6 +351,10 @@ public final class Page {
     }
     spans += batch.spans
     links += batch.links
+    for attachment in batch.attachments {
+      attachmentCharacters.append(attachment.character)
+      attachmentHeightsThrough.append((attachmentHeightsThrough.last ?? 0) + attachment.height)
+    }
     storage.append(batch.text)
   }
 
@@ -380,8 +392,28 @@ public final class Page {
     return layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil, withoutAdditionalLayout: true)
   }
 
+  /// The average height of a laid-out character, leaving out attachments and their heights.
   private var heightPerCharacter: CGFloat {
-    laidCharacters > 0 ? laidHeight / CGFloat(laidCharacters) : 0
+    let laid = attachments(before: laidCharacters)
+    let characters = laidCharacters - laid.count
+    return characters > 0 ? max(0, laidHeight - laid.height) / CGFloat(characters) : 0
+  }
+
+  /// The number and summed height of attachments at characters before `character`.
+  private func attachments(before character: Int) -> (count: Int, height: CGFloat) {
+    var low = 0, high = attachmentCharacters.count
+    while low < high {
+      let middle = (low + high) / 2
+      if attachmentCharacters[middle] < character { low = middle + 1 } else { high = middle }
+    }
+    return (low, low > 0 ? attachmentHeightsThrough[low - 1] : 0)
+  }
+
+  /// The number and summed height of attachments from the first unlaid character up to `character`.
+  private func unlaidAttachments(before character: CGFloat) -> (count: Int, height: CGFloat) {
+    guard !attachmentCharacters.isEmpty, character > CGFloat(laidCharacters) else { return (0, 0) }
+    let laid = attachments(before: laidCharacters), end = attachments(before: Int(character.rounded(.up)))
+    return (end.count - laid.count, end.height - laid.height)
   }
 
   private var charactersPerLine: CGFloat {
@@ -394,13 +426,16 @@ public final class Page {
   }
 
   /// The y of character `character` from the top of the text container, past the laid-out text: the laid-out
-  /// height plus the characters beyond it at the average height per character so far.
+  /// height, plus the attachments beyond it at their heights, plus its other characters at the average height per
+  /// character so far.
   private func estimatedY(forCharacter character: Int) -> CGFloat {
     estimatedY(forCharacter: CGFloat(character))
   }
 
   private func estimatedY(forCharacter character: CGFloat) -> CGFloat {
-    laidHeight + max(0, character - CGFloat(laidCharacters)) * heightPerCharacter
+    let unlaid = unlaidAttachments(before: character)
+    return laidHeight + max(0, character - CGFloat(laidCharacters) - CGFloat(unlaid.count)) * heightPerCharacter
+      + unlaid.height
   }
 
   /// The top and bottom of `span`'s line fragments, from the top of the text container.

@@ -23,6 +23,8 @@ final class TableAttachmentCell: NSTextAttachmentCell {
   /// Row 0 is the header. Every row has one cell per column.
   private let cells: [[NSAttributedString]]
   private let style: Style
+  /// The space left and right of each cell's text: `style.paddingX`, or less when the columns are many.
+  private let paddingX: CGFloat
   /// Each column's text width, without padding.
   private let textWidths: [CGFloat]
   /// Each row's height, with padding and without grid lines.
@@ -30,7 +32,10 @@ final class TableAttachmentCell: NSTextAttachmentCell {
   private let size: CGSize
 
   /// `header` has one cell per column; a row with fewer cells is filled with empty ones and extra cells are
-  /// dropped. The table is at most `maximumWidth` wide, grid lines included.
+  /// dropped. The table is at most `maximumWidth` wide, grid lines included, unless its grid lines alone are wider.
+  ///
+  /// Each cell is measured once, on one line. Only cells wider than their column after fitting are measured
+  /// again, wrapped to the column.
   init(
     header: [NSAttributedString], rows: [[NSAttributedString]], alignments: [TableAlignment], maximumWidth: CGFloat,
     style: Style
@@ -39,24 +44,32 @@ final class TableAttachmentCell: NSTextAttachmentCell {
     let grid = ([header] + rows).map { row in
       (0..<columns).map { $0 < row.count ? row[$0] : NSAttributedString() }
     }
-    let natural = (0..<columns).map { column in
-      grid.map { Self.measure($0[column], width: .greatestFiniteMagnitude).width }.max() ?? 0
-    }
-    let available = maximumWidth - CGFloat(columns) * 2 * style.paddingX - CGFloat(columns + 1) * style.line
-    let widths = Self.fit(natural, into: max(CGFloat(columns), available))
+    // Measured before alignment, which needs a bounded width to place text.
+    let oneLine = grid.map { row in row.map { Self.measure($0, width: .greatestFiniteMagnitude) } }
     cells = grid.map { row in
       row.enumerated().map { column, text in
         Self.aligned(text, column < alignments.count ? alignments[column] : .left)
       }
     }
-    rowHeights = cells.map { row in
-      let text = zip(row, widths).map { Self.measure($0, width: $1).height }.max() ?? 0
+    let natural = (0..<columns).map { column in oneLine.map { $0[column].width }.max() ?? 0 }
+    // With many columns the padding gives way first: at most a quarter of each column's equal share of the room,
+    // and not under 2 px a side unless the room is too small even for that.
+    let room = max(0, maximumWidth - CGFloat(columns + 1) * style.line)
+    let share = columns > 0 ? room / CGFloat(columns) : 0
+    paddingX = min(style.paddingX, max(2, (share / 4).rounded(.down)), (share / 2).rounded(.down))
+    let widths = Self.fit(natural, into: room - CGFloat(columns) * 2 * paddingX)
+    rowHeights = zip(cells, oneLine).map { row, sizes in
+      var text: CGFloat = 0
+      for column in 0..<columns {
+        let fits = sizes[column].width <= widths[column]
+        text = max(text, fits ? sizes[column].height : Self.measure(row[column], width: max(1, widths[column])).height)
+      }
       return max(text, style.minimumTextHeight).rounded(.up) + 2 * style.paddingY
     }
     textWidths = widths
     self.style = style
     size = CGSize(
-      width: widths.reduce(0, +) + CGFloat(columns) * 2 * style.paddingX + CGFloat(columns + 1) * style.line,
+      width: widths.reduce(0, +) + CGFloat(columns) * 2 * paddingX + CGFloat(columns + 1) * style.line,
       height: rowHeights.reduce(0, +) + CGFloat(rowHeights.count + 1) * style.line)
     super.init()
   }
@@ -76,7 +89,7 @@ final class TableAttachmentCell: NSTextAttachmentCell {
     var lefts: [CGFloat] = [], x = frame.minX + line
     for width in textWidths {
       lefts.append(x)
-      x += width + 2 * style.paddingX + line
+      x += width + 2 * paddingX + line
     }
     var tops: [CGFloat] = [], y = frame.minY + line
     for height in rowHeights {
@@ -95,11 +108,15 @@ final class TableAttachmentCell: NSTextAttachmentCell {
     context.restoreGState()
 
     // Only the rows in the clip, so a long table drawn a tile at a time costs about one tile of text each time.
+    // Text in a column too narrow for one character still stays inside the table.
     let visible = context.boundingBoxOfClipPath
+    context.saveGState()
+    defer { context.restoreGState() }
+    context.clip(to: frame)
     for (row, top) in tops.enumerated() where top < visible.maxY && top + rowHeights[row] > visible.minY {
       for (column, text) in cells[row].enumerated() {
         let rect = CGRect(
-          x: lefts[column] + style.paddingX, y: top + style.paddingY, width: textWidths[column],
+          x: lefts[column] + paddingX, y: top + style.paddingY, width: max(1, textWidths[column]),
           height: rowHeights[row] - 2 * style.paddingY)
         text.draw(with: rect, options: Self.measuring, context: nil)
       }
@@ -108,7 +125,9 @@ final class TableAttachmentCell: NSTextAttachmentCell {
 
   /// Column text widths that fit `available`: unchanged when they already fit; otherwise columns no wider than an
   /// equal share of the width left keep their width, and the rest share what remains in proportion to their widths.
+  /// The result never adds up to more than `available`.
   static func fit(_ natural: [CGFloat], into available: CGFloat) -> [CGFloat] {
+    let available = max(0, available)
     guard natural.reduce(0, +) > available else { return natural }
     var flexible = Array(natural.indices), remaining = available
     while true {
@@ -121,7 +140,7 @@ final class TableAttachmentCell: NSTextAttachmentCell {
     }
     let total = flexible.reduce(0) { $0 + natural[$1] }
     var widths = natural
-    for column in flexible { widths[column] = max(1, (natural[column] * remaining / total).rounded(.down)) }
+    for column in flexible { widths[column] = (natural[column] * remaining / total).rounded(.down) }
     return widths
   }
 

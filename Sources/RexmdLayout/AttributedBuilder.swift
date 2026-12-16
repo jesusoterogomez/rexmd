@@ -14,11 +14,20 @@ struct PageLink {
   var destination: String
 }
 
-/// Text built since the previous batch, with the spans and links in it. Ranges count from the page's first character.
+/// An attachment's character on the page and the height of the image or table it draws.
+struct PageAttachment {
+  var character: Int
+  var height: CGFloat
+}
+
+/// Text built since the previous batch, with the spans, links and attachments in it. Ranges and characters count
+/// from the page's first character.
 struct BuiltBatch {
   var text: NSAttributedString
   var spans: [BlockSpan]
   var links: [PageLink]
+  /// In page order.
+  var attachments: [PageAttachment] = []
 }
 
 /// Turns blocks into styled text for the preview page, one top-level block at a time.
@@ -39,6 +48,7 @@ struct AttributedBuilder: PageTextBuilder {
   private var offset = 0
   private var spans: [BlockSpan] = []
   private var links: [PageLink] = []
+  private var attachments: [PageAttachment] = []
   /// Paragraphs of the top-level block being built, with ranges in `output`.
   private var paragraphs: [(range: NSRange, spec: ParagraphSpec)] = []
   /// Padding of decorated blocks that have started but have no paragraph yet.
@@ -71,11 +81,12 @@ struct AttributedBuilder: PageTextBuilder {
 
   /// Hands over everything built since the previous call.
   mutating func finishBatch() -> BuiltBatch {
-    let batch = BuiltBatch(text: output, spans: spans, links: links)
+    let batch = BuiltBatch(text: output, spans: spans, links: links, attachments: attachments)
     offset += output.length
     output = NSMutableAttributedString()
     spans = []
     links = []
+    attachments = []
     paragraphs = []
     return batch
   }
@@ -107,45 +118,74 @@ struct AttributedBuilder: PageTextBuilder {
     endParagraph(start: start, spec: spec, newlineStyle: style, lines: lines)
   }
 
-  /// A paragraph of only images, apart from spaces and line breaks, shows the images; any other paragraph shows
-  /// its images' alt text.
+  /// A paragraph of only images and links around images, apart from spaces and line breaks, shows the images;
+  /// any other paragraph shows its images' alt text.
   private mutating func appendParagraph(_ content: [Inline], lines: LineRange?, _ context: Context) {
     let style = TextStyle(size: typography.bodySize, color: context.color)
     let start = output.length
     let spec = beginParagraph(context)
-    if Self.isImagesOnly(content) {
-      for inline in content {
-        if case .image(let source, let alt) = inline {
-          appendImage(source: source, alt: alt, style, context)
-        } else {
-          appendInlines([inline], style)
-        }
-      }
+    if Self.isPicturesOnly(content) {
+      appendPictures(content, style, context)
     } else {
       appendInlines(content, style)
     }
     endParagraph(start: start, spec: spec, newlineStyle: style, lines: lines)
   }
 
+  /// Images, links around images, and the spaces between them, from a paragraph that `isPicturesOnly`. Links are
+  /// recorded like links in text.
+  private mutating func appendPictures(_ content: [Inline], _ style: TextStyle, _ context: Context) {
+    for inline in content {
+      switch inline {
+      case .image(let source, let alt):
+        appendImage(source: source, alt: alt, style, context)
+      case .link(let destination, let children):
+        let start = output.length
+        appendPictures(children, style, context)
+        links.append(PageLink(characters: NSRange(location: offset + start, length: output.length - start), destination: destination))
+      default:
+        appendInlines([inline], style)
+      }
+    }
+  }
+
   /// The image at its natural size, scaled down to fit the content column; its alt text in `muted` when the
   /// source yields no image.
   private mutating func appendImage(source: String, alt: String, _ style: TextStyle, _ context: Context) {
-    guard let picture = images.image(source: source) else {
+    let pixelsPerPoint = typography.px(1), maximumWidth = typography.contentWidth - context.indent
+    let cell: ImageAttachmentCell?
+    if let sizing = images as? any SizingImageProviding {
+      // Decoded straight at the size it is shown.
+      var size = CGSize.zero
+      let picture = sizing.image(source: source) { natural in
+        size = ImageAttachmentCell.displaySize(natural: natural, pixelsPerPoint: pixelsPerPoint, maximumWidth: maximumWidth)
+        return size
+      }
+      cell = picture.map { ImageAttachmentCell(picture: $0, size: size) }
+    } else {
+      cell = images.image(source: source).map {
+        ImageAttachmentCell(picture: $0, pixelsPerPoint: pixelsPerPoint, maximumWidth: maximumWidth)
+      }
+    }
+    guard let cell else {
       var muted = style
       muted.color = theme.muted.packed
       append(alt, muted)
       return
     }
-    let cell = ImageAttachmentCell(
-      picture: picture, pixelsPerPoint: typography.px(1), maximumWidth: typography.contentWidth - context.indent)
     appendAttachment(cell, style)
   }
 
-  private static func isImagesOnly(_ content: [Inline]) -> Bool {
+  /// Whether `content` holds at least one image and otherwise only links whose content is the same, spaces and
+  /// line breaks, as a row of README badges does.
+  private static func isPicturesOnly(_ content: [Inline]) -> Bool {
     var hasImage = false
     for inline in content {
       switch inline {
       case .image: hasImage = true
+      case .link(_, let children):
+        guard isPicturesOnly(children) else { return false }
+        hasImage = true
       case .softBreak, .lineBreak: continue
       case .text(let text) where text.allSatisfy(\.isWhitespace): continue
       default: return false
@@ -382,8 +422,9 @@ struct AttributedBuilder: PageTextBuilder {
     output.append(NSAttributedString(string: text, attributes: attributes(style)))
   }
 
-  /// One attachment character drawn by `cell`, in `style`'s font.
+  /// One attachment character drawn by `cell`, in `style`'s font, recorded with its height for the page's estimates.
   private mutating func appendAttachment(_ cell: NSTextAttachmentCell, _ style: TextStyle) {
+    attachments.append(PageAttachment(character: offset + output.length, height: cell.cellSize().height))
     let attachment = NSTextAttachment()
     attachment.attachmentCell = cell
     let text = NSMutableAttributedString(attachment: attachment)
