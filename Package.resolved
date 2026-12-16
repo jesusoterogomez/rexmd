@@ -1,0 +1,14 @@
+{
+  "originHash" : "5d755fcc054c1909aef3f72e208aaff6f7ce7c63e8e0536eadc6fbf8ac721068",
+  "pins" : [
+    {
+      "identity" : "swift-cmark",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/swiftlang/swift-cmark",
+      "state" : {
+        "revision" : "437611671145d47e6d9679761b8a5987766f4ae5"
+      }
+    }
+  ],
+  "version" : 3
+}
