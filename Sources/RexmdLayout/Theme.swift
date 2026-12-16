@@ -44,17 +44,21 @@ public struct Theme: Equatable, Sendable {
     }
   }
 
-  /// The colour of a highlight.js scope such as `keyword` or `title.function`.
+  /// The colour of a highlight.js scope such as `keyword` or `title.function`: that of the first dot-separated
+  /// part that has one, so `title.function` takes `title`'s.
   func color(forScope scope: String) -> RGB {
-    switch scope.split(separator: ".").first.map(String.init) ?? scope {
-    case "keyword": palette[5]
-    case "string": palette[2]
-    case "comment": muted
-    case "number", "literal": palette[3]
-    case "title", "function": palette[4]
-    case "type", "built_in": palette[6]
-    default: foreground
+    for part in scope.split(separator: ".") {
+      switch part {
+      case "keyword": return palette[5]
+      case "string": return palette[2]
+      case "comment": return muted
+      case "number", "literal": return palette[3]
+      case "title", "function": return palette[4]
+      case "type", "built_in": return palette[6]
+      default: continue
+      }
     }
+    return foreground
   }
 }
 

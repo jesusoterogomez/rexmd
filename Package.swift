@@ -22,7 +22,12 @@ let package = Package(
         .product(name: "cmark-gfm-extensions", package: "swift-cmark"),
       ]
     ),
-    .target(name: "RexmdLayout", dependencies: ["RexmdDocument", "RexmdTerminal"]),
+    .target(
+      name: "RexmdLayout",
+      dependencies: ["RexmdDocument", "RexmdTerminal"],
+      // highlight.js and its licence, loaded through `Bundle.module`.
+      resources: [.copy("Resources/highlight.min.js"), .copy("Resources/THIRD_PARTY_NOTICES")]
+    ),
     .target(name: "RexmdScroll"),
     .target(name: "RexmdRender", dependencies: ["RexmdLayout", "RexmdScroll"]),
     .target(

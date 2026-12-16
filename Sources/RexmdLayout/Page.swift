@@ -1,5 +1,6 @@
 import AppKit
 import RexmdDocument
+import os
 
 public enum PageKind: Sendable {
   case preview, raw
@@ -23,13 +24,82 @@ public struct HighlightToken: Equatable, Sendable {
 }
 
 /// Syntax-highlighting results for code blocks, by language and code text.
-public final class HighlightStore: @unchecked Sendable {
+///
+/// `request(language:code:onReady:)` highlights on a serial background queue with highlight.js, whose
+/// `JSContext` is made on the first request; results are kept for the store's life. The cache and the callbacks
+/// waiting for it are guarded by a lock, so the store can be used from any thread.
+public final class HighlightStore: Sendable {
+  /// Code longer than this, in UTF-16 code units, is not highlighted: its tokens are empty.
+  static let maximumCodeLength = 200_000
+
+  private struct Key: Hashable {
+    var language: String
+    var code: String
+  }
+
+  private struct State {
+    var tokens: [Key: [HighlightToken]] = [:]
+    /// Callbacks for the pairs being highlighted.
+    var waiting: [Key: [@MainActor () -> Void]] = [:]
+    var highlightCount = 0
+  }
+
+  private let state = OSAllocatedUnfairLock(initialState: State())
+  private let queue = DispatchQueue(label: "rexmd.highlight", qos: .utility)
+  /// Used only on `queue`.
+  private let highlighter = Highlighter()
+
   public init() {}
 
-  /// The tokens for `code` in `language`, or `nil` when none are known yet. Nothing is highlighted yet;
-  /// the highlighter fills the store in a later task.
+  /// The tokens for `code` in `language`, or `nil` when none are known yet. Empty for a language highlight.js
+  /// does not know and for code over the size limit.
   public func tokens(language: String, code: String) -> [HighlightToken]? {
-    nil
+    let key = Key(language: language, code: code)
+    return state.withLock { $0.tokens[key] }
+  }
+
+  /// Highlights run so far. A pair is highlighted at most once.
+  var highlightCount: Int { state.withLock { $0.highlightCount } }
+
+  /// Starts highlighting on a background queue; calls `onReady` on the main queue when new tokens exist.
+  ///
+  /// A pair already known or being highlighted is not highlighted again; `onReady` is still called exactly once,
+  /// on the main queue, once its tokens are known.
+  public func request(language: String, code: String, onReady: @escaping @MainActor () -> Void) {
+    enum Next { case notify, wait, highlight }
+    let key = Key(language: language, code: code)
+    let isTooLong = code.utf16.count > Self.maximumCodeLength
+    let next = state.withLock { state -> Next in
+      if state.tokens[key] != nil { return .notify }
+      if state.waiting[key] != nil {
+        state.waiting[key]?.append(onReady)
+        return .wait
+      }
+      if isTooLong {
+        state.tokens[key] = []
+        return .notify
+      }
+      state.waiting[key] = [onReady]
+      state.highlightCount += 1
+      return .highlight
+    }
+    switch next {
+    case .notify:
+      DispatchQueue.main.async { onReady() }
+    case .wait:
+      break
+    case .highlight:
+      queue.async { [self] in
+        let tokens = highlighter.tokens(language: language, code: code)
+        let callbacks = state.withLock { state in
+          state.tokens[key] = tokens
+          return state.waiting.removeValue(forKey: key) ?? []
+        }
+        DispatchQueue.main.async {
+          for callback in callbacks { callback() }
+        }
+      }
+    }
   }
 }
 
@@ -80,6 +150,14 @@ public final class Page {
   private var layoutStepCharacters = 1_000
   /// Measured speed of building, in source lines per second.
   private var buildLinesPerSecond = 100_000.0
+  /// Highlighting results; `nil` for the raw page.
+  private let highlights: HighlightStore?
+  /// Built code blocks whose tokens were not known when they were built, in page order.
+  private var pendingHighlights: [PageCodeBlock] = []
+
+  /// Called on the main queue when tokens for one of the page's code blocks have arrived; call
+  /// `applyPendingHighlights()` then and redraw the rects it returns.
+  public var onHighlightsReady: (@MainActor () -> Void)?
 
   /// Source lines built when the page is made.
   private static let initialLines = 2_000
@@ -104,7 +182,8 @@ public final class Page {
     self.init(
       kind: .preview, theme: theme, typography: typography, lineCount: document.lineCount,
       builder: AttributedBuilder(
-        blocks: document.blocks, theme: theme, typography: typography, images: images, highlights: highlights))
+        blocks: document.blocks, theme: theme, typography: typography, images: images, highlights: highlights),
+      highlights: highlights)
   }
 
   /// The document's source as written: one monospaced paragraph per source line, numbered in a gutter on the left
@@ -116,12 +195,16 @@ public final class Page {
       builder: RawBuilder(document: document, theme: theme, typography: typography))
   }
 
-  private init(kind: PageKind, theme: Theme, typography: Typography, lineCount: Int, builder: any PageTextBuilder) {
+  private init(
+    kind: PageKind, theme: Theme, typography: Typography, lineCount: Int, builder: any PageTextBuilder,
+    highlights: HighlightStore? = nil
+  ) {
     self.kind = kind
     self.theme = theme
     self.typography = typography
     self.lineCount = lineCount
     self.builder = builder
+    self.highlights = highlights
     container = NSTextContainer(size: CGSize(width: typography.contentWidth, height: .greatestFiniteMagnitude))
     container.lineFragmentPadding = 0
     layoutManager.allowsNonContiguousLayout = true
@@ -331,6 +414,47 @@ public final class Page {
     layoutManager.drawGlyphs(forGlyphRange: glyphs, at: origin)
   }
 
+  // MARK: Highlighting
+
+  /// Re-applies colours for code blocks whose tokens have arrived. Returns the page-coordinate rects that changed.
+  ///
+  /// Only colours change, never layout, so every position stays as it was. A rect covers the laid-out lines of a
+  /// code block that received colours, across the content column; parts not laid out yet are not drawn yet either.
+  public func applyPendingHighlights() -> [CGRect] {
+    guard let highlights, !pendingHighlights.isEmpty else { return [] }
+    var rects: [CGRect] = []
+    var applied = 0
+    defer { pendingHighlights.removeFirst(applied) }
+    // Each lookup hashes the whole code, so the scan stops at the first block still waiting. The store highlights in
+    // the order of requests and the page requests in page order, so the blocks after it wait at most until its
+    // tokens arrive and bring another call.
+    for code in pendingHighlights {
+      guard let tokens = highlights.tokens(language: code.language, code: code.text) else { break }
+      applied += 1
+      guard !tokens.isEmpty else { continue }
+      // Temporary attributes change drawing only. Changing the text storage's colours would invalidate the
+      // layout of the code's lines, which would then be laid out again.
+      AttributedBuilder.forEachHighlight(
+        tokens, codeStart: code.characters.location, codeLength: code.characters.length, theme: theme
+      ) { range, color in
+        layoutManager.addTemporaryAttribute(.foregroundColor, value: color, forCharacterRange: range)
+      }
+      if let rect = laidOutRect(of: code.characters) { rects.append(rect) }
+    }
+    return rects
+  }
+
+  /// The first character TextKit has not laid out, for tests that check layout is not invalidated.
+  var firstUnlaidCharacterIndex: Int { layoutManager.firstUnlaidCharacterIndex() }
+
+  /// The page rect of the laid-out lines of `characters`, across the content column, or `nil` when none is laid out.
+  private func laidOutRect(of characters: NSRange) -> CGRect? {
+    let last = min(characters.upperBound, laidCharacters) - 1
+    guard characters.length > 0, last >= characters.location else { return nil }
+    let top = lineFragment(ofCharacter: characters.location).minY, bottom = lineFragment(ofCharacter: last).maxY
+    return CGRect(x: typography.contentX, y: textTop + top, width: typography.contentWidth, height: bottom - top)
+  }
+
   // MARK: Building
 
   /// Builds units not built yet, at least one, while they start at or before `line` (all when `nil`) and the
@@ -356,6 +480,12 @@ public final class Page {
       attachmentHeightsThrough.append((attachmentHeightsThrough.last ?? 0) + attachment.height)
     }
     storage.append(batch.text)
+    if let highlights {
+      for code in batch.unhighlightedCode {
+        pendingHighlights.append(code)
+        highlights.request(language: code.language, code: code.text) { [weak self] in self?.onHighlightsReady?() }
+      }
+    }
   }
 
   // MARK: Layout state

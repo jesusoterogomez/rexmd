@@ -20,6 +20,14 @@ struct PageAttachment {
   var height: CGFloat
 }
 
+/// A code block's code on the page, for colouring once its tokens arrive.
+struct PageCodeBlock {
+  /// The code's characters, without the newline that ends its last line; a token's offset counts from `location`.
+  var characters: NSRange
+  var language: String
+  var text: String
+}
+
 /// Text built since the previous batch, with the spans, links and attachments in it. Ranges and characters count
 /// from the page's first character.
 struct BuiltBatch {
@@ -28,6 +36,8 @@ struct BuiltBatch {
   var links: [PageLink]
   /// In page order.
   var attachments: [PageAttachment] = []
+  /// Code blocks with a language whose tokens were not known yet when they were built, in page order.
+  var unhighlightedCode: [PageCodeBlock] = []
 }
 
 /// Turns blocks into styled text for the preview page, one top-level block at a time.
@@ -49,6 +59,7 @@ struct AttributedBuilder: PageTextBuilder {
   private var spans: [BlockSpan] = []
   private var links: [PageLink] = []
   private var attachments: [PageAttachment] = []
+  private var unhighlightedCode: [PageCodeBlock] = []
   /// Paragraphs of the top-level block being built, with ranges in `output`.
   private var paragraphs: [(range: NSRange, spec: ParagraphSpec)] = []
   /// Padding of decorated blocks that have started but have no paragraph yet.
@@ -81,12 +92,14 @@ struct AttributedBuilder: PageTextBuilder {
 
   /// Hands over everything built since the previous call.
   mutating func finishBatch() -> BuiltBatch {
-    let batch = BuiltBatch(text: output, spans: spans, links: links, attachments: attachments)
+    let batch = BuiltBatch(
+      text: output, spans: spans, links: links, attachments: attachments, unhighlightedCode: unhighlightedCode)
     offset += output.length
     output = NSMutableAttributedString()
     spans = []
     links = []
     attachments = []
+    unhighlightedCode = []
     paragraphs = []
     return batch
   }
@@ -211,8 +224,20 @@ struct AttributedBuilder: PageTextBuilder {
       endParagraph(start: start, spec: spec, newlineStyle: style, lines: nil)
     }
     recordSpan(from: block.start, lines: lines)
-    if let language, let tokens = highlights.tokens(language: language, code: text) {
-      applyHighlights(tokens, codeStart: block.start, codeLength: (text as NSString).length)
+    // The code's lines, each ended by `\n`, start at `block.start`, so a token's UTF-16 offset in `text` is its
+    // offset from there.
+    if let language, !text.isEmpty {
+      let codeLength = (text as NSString).length
+      if let tokens = highlights.tokens(language: language, code: text) {
+        let built = output
+        Self.forEachHighlight(tokens, codeStart: block.start, codeLength: codeLength, theme: theme) { range, color in
+          built.addAttribute(.foregroundColor, value: color, range: range)
+        }
+      } else {
+        unhighlightedCode.append(
+          PageCodeBlock(
+            characters: NSRange(location: offset + block.start, length: codeLength), language: language, text: text))
+      }
     }
     setTrailingGap(context.gap)
     finishDecoratedBlock(block, style: .codeBox(fill: theme.codeBackground.cgColor), padding: typography.codePaddingY, indent: context.indent)
@@ -443,10 +468,16 @@ struct AttributedBuilder: PageTextBuilder {
     return text
   }
 
-  private mutating func applyHighlights(_ tokens: [HighlightToken], codeStart: Int, codeLength: Int) {
+  /// Calls `body` with the characters and colour of each of `tokens`, for code that starts at character `codeStart`
+  /// and is `codeLength` UTF-16 code units long. Tokens reaching outside the code are skipped.
+  static func forEachHighlight(
+    _ tokens: [HighlightToken], codeStart: Int, codeLength: Int, theme: Theme, _ body: (NSRange, NSColor) -> Void
+  ) {
+    var colors: [String: NSColor] = [:]
     for token in tokens where token.range.lowerBound >= 0 && token.range.upperBound <= codeLength {
-      let range = NSRange(location: codeStart + token.range.lowerBound, length: token.range.count)
-      output.addAttribute(.foregroundColor, value: theme.color(forScope: token.scope).nsColor, range: range)
+      let color = colors[token.scope] ?? theme.color(forScope: token.scope).nsColor
+      colors[token.scope] = color
+      body(NSRange(location: codeStart + token.range.lowerBound, length: token.range.count), color)
     }
   }
 
