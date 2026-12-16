@@ -7,6 +7,7 @@ import RexmdDocument
 import RexmdTerminal
 import Testing
 import UniformTypeIdentifiers
+import os
 
 @Suite struct AttachmentTests {
   // MARK: Image loading
@@ -66,15 +67,136 @@ import UniformTypeIdentifiers
     #expect(images.image(source: "data:image/png;base64,AAAA") == nil)
   }
 
+  @Test func svgRasterIsAtMostSixteenMegapixels() throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let svg = #"<svg xmlns="http://www.w3.org/2000/svg" width="10000" height="5000"><rect width="10000" height="5000" fill="red"/></svg>"#
+    try Data(svg.utf8).write(to: directory.appendingPathComponent("big.svg"))
+    let image = try #require(FileImageProvider(baseDirectory: directory).image(source: "big.svg"))
+    #expect(image.width * image.height <= 16_000_000)
+    #expect(image.width >= 5_600 && abs(image.width - 2 * image.height) <= 1, "\(image.width)x\(image.height)")
+  }
+
   // MARK: Images in the page
 
-  @MainActor @Test func imageCellDrawsFromOneBitmapAtItsDisplaySize() {
-    let context = CGContext(
-      data: nil, width: 1000, height: 1000, bitsPerComponent: 8, bytesPerRow: 0,
-      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-    let cell = ImageAttachmentCell(picture: context.makeImage()!, pixelsPerPoint: 2, maximumWidth: 500)
-    #expect(cell.cellSize() == NSSize(width: 500, height: 500))
-    #expect(cell.displayBitmap.width == 500 && cell.displayBitmap.height == 500)
+  @MainActor @Test func twentyLargeImagesBuildWithoutDecoding() throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    writeImage(directory.appendingPathComponent("photo.png"), width: 4000, height: 3000, type: .png)
+    let images = CountingImages(directory: directory)
+    let markdown = (1...20).map { "Photo \($0):\n\n![photo \($0)](photo.png)" }.joined(separator: "\n\n")
+    let document = parseMarkdown(Data(markdown.utf8))
+    var p: Page?
+    let elapsed = ContinuousClock().measure {
+      p = Page(
+        preview: document, theme: .fallbackDark, metrics: LayoutMetrics(widthPx: 1200, scale: 2, zoom: 1),
+        images: images, highlights: HighlightStore())
+    }
+    #expect(elapsed < .milliseconds(100))
+    #expect(p?.images.count == 20)
+    #expect(images.decodedSizes.isEmpty)
+  }
+
+  @MainActor @Test func imageShowsAPlaceholderUntilItsBitmapIsReady() async {
+    let p = Page(
+      preview: parseMarkdown(Data("![r](pixel.png)\n".utf8)), theme: .fallbackDark,
+      metrics: LayoutMetrics(widthPx: 1200, scale: 2, zoom: 1),
+      images: FileImageProvider(baseDirectory: fixturesDirectory), highlights: HighlightStore())
+    let ready = Count()
+    p.onImagesReady = { ready.value += 1 }
+    let red = RGB(r: 255, g: 0, b: 0)
+    let first = drawWhole(p)
+    let height = p.heightPx, laidOut = p.laidOutHeightPx
+    #expect(!containsColor(first, red))
+    #expect(containsColor(first, Theme.fallbackDark.codeBackground))
+    await waitUntil { ready.value > 0 }
+    #expect(ready.value == 1)
+    let rects = p.takeReadyImageRects()
+    #expect(p.takeReadyImageRects().isEmpty)
+    let second = drawWhole(p)
+    #expect(p.heightPx == height && p.laidOutHeightPx == laidOut)
+    let redRows = rows(of: red, in: second), redColumns = columns(of: red, in: second, rows: 0..<second.height)
+    #expect(!containsColor(second, Theme.fallbackDark.codeBackground))
+    if let redRows, let redColumns {
+      let drawn = CGRect(x: redColumns.lowerBound, y: redRows.lowerBound, width: redColumns.count, height: redRows.count)
+      #expect(rects == [drawn], "\(rects) \(drawn)")
+      #expect(drawn.size == CGSize(width: 400, height: 200))
+    } else {
+      Issue.record("the image was not drawn once ready")
+    }
+  }
+
+  @MainActor @Test func imageNeverDrawnIsNeverDecoded() async {
+    let text = (1...200).map { "Paragraph \($0)." }.joined(separator: "\n\n")
+    let images = CountingImages(directory: fixturesDirectory)
+    let p = Page(
+      preview: parseMarkdown(Data("![a](pixel.png)\n\n\(text)\n\n![b](pixel.png)\n".utf8)), theme: .fallbackDark,
+      metrics: LayoutMetrics(widthPx: 1200, scale: 2, zoom: 1), images: images, highlights: HighlightStore())
+    p.ensureLayout(throughY: .infinity)
+    p.draw(rect: CGRect(x: 0, y: 0, width: 1200, height: 512), in: bitmap(width: 1200, height: 512))
+    await waitForImages(p)
+    #expect(images.decodedSizes.count == 1)
+    #expect(p.images.count == 2)
+    #expect(p.images[0].readyBitmap != nil && p.images[1].readyBitmap == nil)
+  }
+
+  @MainActor @Test func pageDecodesImagesAtTheirDisplaySize() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    writeImage(directory.appendingPathComponent("photo.png"), width: 4000, height: 3000, type: .png)
+    let images = CountingImages(directory: directory)
+    let p = Page(
+      preview: parseMarkdown(Data("![photo](photo.png)\n".utf8)), theme: .fallbackDark,
+      metrics: LayoutMetrics(widthPx: 1200, scale: 2, zoom: 1), images: images, highlights: HighlightStore())
+    _ = await drawWholeWithImages(p)
+    let cell = try #require(p.images.first)
+    // The content column is 1,088 px wide at this width and scale.
+    #expect(cell.cellSize() == NSSize(width: 1088, height: 816))
+    #expect(images.decodedSizes == [CGSize(width: 1088, height: 816)])
+    #expect(cell.readyBitmap?.width == 1088 && cell.readyBitmap?.height == 816)
+  }
+
+  @MainActor @Test func pageFreedWhileAnImageDecodesIsReleased() async throws {
+    weak var freedPage: Page?
+    weak var freedCell: ImageAttachmentCell?
+    autoreleasepool {
+      let p = Page(
+        preview: parseMarkdown(Data("![t](tall.png)\n".utf8)), theme: .fallbackDark,
+        metrics: LayoutMetrics(widthPx: 1200, scale: 2, zoom: 1),
+        images: FileImageProvider(baseDirectory: fixturesDirectory), highlights: HighlightStore())
+      p.onImagesReady = { Issue.record("a freed page was told its images are ready") }
+      p.draw(rect: CGRect(x: 0, y: 0, width: 1200, height: 512), in: bitmap(width: 1200, height: 512))
+      #expect(p.isDecodingImages)
+      freedPage = p
+      freedCell = p.images.first
+    }
+    #expect(freedPage == nil)
+    #expect(freedCell == nil)
+    // The decode finishes and reports to a cell that no longer exists.
+    try await Task.sleep(for: .milliseconds(300))
+  }
+
+  @MainActor @Test func imageThatFailsToDecodeShowsAltText() async {
+    let p = Page(
+      preview: parseMarkdown(Data("![alt text](pixel.png)\n".utf8)), theme: .fallbackDark,
+      metrics: LayoutMetrics(widthPx: 1200, scale: 2, zoom: 1),
+      images: CountingImages(directory: fixturesDirectory, failsDecoding: true), highlights: HighlightStore())
+    let ctx = await drawWholeWithImages(p)
+    #expect(containsColor(ctx, Theme.fallbackDark.muted))
+    // The image's 400x200 frame starts at the top-left margin, (56, 56); its lower right holds no text, and shows
+    // the background rather than the placeholder.
+    #expect(pixel(ctx, x: 56 + 390, y: 56 + 190) == Theme.fallbackDark.background)
+  }
+
+  @MainActor @Test func hugeLineNumberOnAPageWithImagesDoesNotTrap() {
+    let text = (1...3000).map { "Paragraph \($0)." }.joined(separator: "\n\n")
+    let p = Page(
+      preview: parseMarkdown(Data("![r](pixel.png)\n\n\(text)".utf8)), theme: .fallbackDark,
+      metrics: LayoutMetrics(widthPx: 1200, scale: 2, zoom: 1),
+      images: FileImageProvider(baseDirectory: fixturesDirectory), highlights: HighlightStore())
+    #expect(!p.isLayoutComplete)
+    let y = p.y(forSourceLine: .max)
+    #expect(y.isFinite && y >= p.y(forSourceLine: 1))
   }
 
   @MainActor @Test func tallImageDoesNotSkewTheHeightEstimate() {
@@ -90,13 +212,13 @@ import UniformTypeIdentifiers
     #expect(abs(estimate - exact) / exact < 0.1, "estimate \(estimate), exact \(exact)")
   }
 
-  @MainActor @Test func linkedImagesShowPicturesAndRecordTheirLinks() {
+  @MainActor @Test func linkedImagesShowPicturesAndRecordTheirLinks() async {
     let markdown = "[![one](pixel.png)](https://a.example)\n[![two](pixel.png)](https://b.example)\n"
     let p = Page(
       preview: parseMarkdown(Data(markdown.utf8)), theme: .fallbackDark,
       metrics: LayoutMetrics(widthPx: 1200, scale: 2, zoom: 1),
       images: FileImageProvider(baseDirectory: fixturesDirectory), highlights: HighlightStore())
-    #expect(containsColor(drawWhole(p), RGB(r: 255, g: 0, b: 0)))
+    #expect(containsColor(await drawWholeWithImages(p), RGB(r: 255, g: 0, b: 0)))
     #expect(p.links.map(\.destination) == ["https://a.example", "https://b.example"])
   }
 
@@ -132,25 +254,26 @@ import UniformTypeIdentifiers
     #expect(containsColor(ctx, Theme.fallbackDark.codeBackground))
   }
 
-  @MainActor @Test func imageIsDrawnAndCapped() {
+  @MainActor @Test func imageIsDrawnAndCapped() async {
     let images = FileImageProvider(baseDirectory: fixturesDirectory)
     let p = Page(
       preview: parseMarkdown(Data("![r](pixel.png)\n\n![t](tall.png)\n".utf8)), theme: .fallbackDark,
       metrics: LayoutMetrics(widthPx: 1200, scale: 2, zoom: 1), images: images, highlights: HighlightStore())
     p.ensureLayout(throughY: .infinity)
     #expect(p.heightPx < 9000 + 400 + 600)
+    let rect = CGRect(x: 0, y: 0, width: 1200, height: 400)
+    p.draw(rect: rect, in: bitmap(width: 1200, height: 400))
+    await waitForImages(p)
     let ctx = bitmap(width: 1200, height: 400)
-    p.draw(rect: CGRect(x: 0, y: 0, width: 1200, height: 400), in: ctx)
+    p.draw(rect: rect, in: ctx)
     #expect(containsColor(ctx, RGB(r: 255, g: 0, b: 0)))
   }
 
-  @MainActor @Test func imageIsDrawnUpright() {
+  @MainActor @Test func imageIsDrawnUpright() async {
     let p = Page(
       preview: parseMarkdown(Data("![two tone](any)\n".utf8)), theme: .fallbackDark,
       metrics: LayoutMetrics(widthPx: 1200, scale: 2, zoom: 1), images: TwoToneImage(), highlights: HighlightStore())
-    p.ensureLayout(throughY: .infinity)
-    let ctx = bitmap(width: 1200, height: p.heightPx)
-    p.draw(rect: CGRect(x: 0, y: 0, width: 1200, height: p.heightPx), in: ctx)
+    let ctx = await drawWholeWithImages(p)
     let red = rows(of: RGB(r: 255, g: 0, b: 0), in: ctx), blue = rows(of: RGB(r: 0, g: 0, b: 255), in: ctx)
     #expect(red != nil && blue != nil)
     if let red, let blue { #expect(red.upperBound < blue.lowerBound) }
@@ -218,6 +341,40 @@ private func blankPNG(width: Int, height: Int) throws -> Data {
   let header = bigEndian(UInt32(width)) + bigEndian(UInt32(height)) + [1, 0, 0, 0, 0]
   let idat = [0x78, 0x01] + [UInt8](deflated) + bigEndian(adler)
   return Data([137, 80, 78, 71, 13, 10, 26, 10] + chunk("IHDR", header) + chunk("IDAT", idat) + chunk("IEND", []))
+}
+
+/// Images from a folder through `FileImageProvider`, recording the pixel size of every image decoded, from any thread.
+private final class CountingImages: SizingImageProviding {
+  private let files: FileImageProvider
+  /// When set, decoding at a pixel size yields no image although the header was read.
+  private let failsDecoding: Bool
+  private let decoded = OSAllocatedUnfairLock<[CGSize]>(initialState: [])
+
+  init(directory: URL, failsDecoding: Bool = false) {
+    files = FileImageProvider(baseDirectory: directory)
+    self.failsDecoding = failsDecoding
+  }
+
+  /// The size of every image decoded so far, `.zero` for a decode that yielded none.
+  var decodedSizes: [CGSize] { decoded.withLock { $0 } }
+
+  func image(source: String) -> CGImage? { record(files.image(source: source)) }
+
+  func naturalSize(source: String) -> CGSize? { files.naturalSize(source: source) }
+
+  func image(source: String, pixelSize: CGSize) -> CGImage? {
+    record(failsDecoding ? nil : files.image(source: source, pixelSize: pixelSize))
+  }
+
+  private func record(_ image: CGImage?) -> CGImage? {
+    decoded.withLock { $0.append(image.map { CGSize(width: $0.width, height: $0.height) } ?? .zero) }
+    return image
+  }
+}
+
+/// A counter changed from main-actor callbacks.
+@MainActor private final class Count {
+  var value = 0
 }
 
 /// A 100x100 image whose top half is red and bottom half blue, for any source.

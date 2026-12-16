@@ -1,12 +1,16 @@
 import AppKit
 import ImageIO
 
-/// An image provider that decodes an image straight at the size it is shown, which for a large image costs far
-/// less time and memory than decoding it whole and scaling it down afterwards.
+/// An image provider that reports an image's size without decoding it, and decodes it straight at the size it is
+/// shown. The page then lays images out without decoding them, and decodes each one only when it is first drawn,
+/// at a fraction of the time and memory a whole large image would cost.
 protocol SizingImageProviding: ImageProviding {
-  /// The image `source` names, decoded at the size, in pixels, that `displaySize` returns for its natural size in
-  /// pixels (orientation applied), or as close above it as the decoder allows.
-  func image(source: String, sizedBy displaySize: (CGSize) -> CGSize) -> CGImage?
+  /// The natural size, in pixels with orientation applied, of the image `source` names, read from the file's header
+  /// without decoding it; `nil` when the source yields no image.
+  func naturalSize(source: String) -> CGSize?
+  /// The image `source` names, decoded at `pixelSize` or as close above it as the decoder allows, and never above its
+  /// natural size. Called from a background queue.
+  func image(source: String, pixelSize: CGSize) -> CGImage?
 }
 
 /// Loads the images a Markdown file shows from local files.
@@ -16,13 +20,15 @@ protocol SizingImageProviding: ImageProviding {
 /// sources yield no image.
 ///
 /// A file declaring more than 100 megapixels yields no image, and is never decoded. Others are decoded with their
-/// EXIF orientation applied, scaled down as they are decoded so that neither side exceeds 10,000 pixels, or the
-/// displayed size when the page asks for it.
+/// EXIF orientation applied, scaled down as they are decoded so that neither side exceeds 10,000 pixels, or to the
+/// displayed size when the page asks for it. An SVG is rasterised at no more than 16 megapixels.
 public final class FileImageProvider: SizingImageProviding {
   /// The most pixels an image file may declare.
   static let maximumPixelCount = 100_000_000.0
   /// The longest side, in pixels, an image is decoded at.
   static let maximumSide: CGFloat = 10_000
+  /// The most pixels an SVG is rasterised at.
+  static let maximumSVGPixelCount: CGFloat = 16_000_000
 
   private let baseDirectory: URL
 
@@ -35,14 +41,38 @@ public final class FileImageProvider: SizingImageProviding {
   /// point. `nil` for http(s) and data URLs, for files that are missing, unreadable or cannot be decoded, and for
   /// files over the size limit.
   public func image(source: String) -> CGImage? {
-    image(source: source) { $0 }
+    image(source: source, pixelSize: nil)
   }
 
-  func image(source: String, sizedBy displaySize: (CGSize) -> CGSize) -> CGImage? {
+  func naturalSize(source: String) -> CGSize? {
     guard let url = fileURL(for: source) else { return nil }
-    return url.pathExtension.lowercased() == "svg"
-      ? svgImage(at: url, sizedBy: displaySize) : rasterImage(at: url, sizedBy: displaySize)
+    if Self.isSVG(url) { return svg(at: url)?.size }
+    return raster(at: url)?.natural
   }
+
+  func image(source: String, pixelSize: CGSize) -> CGImage? {
+    image(source: source, pixelSize: Optional(pixelSize))
+  }
+
+  /// The image `source` names at `pixelSize`, or at its natural size when that is `nil`.
+  private func image(source: String, pixelSize: CGSize?) -> CGImage? {
+    guard let url = fileURL(for: source) else { return nil }
+    if Self.isSVG(url) {
+      guard let image = svg(at: url) else { return nil }
+      return Self.rasterise(image, at: pixelSize ?? image.size)
+    }
+    guard let (imageSource, natural) = raster(at: url) else { return nil }
+    let target = pixelSize ?? natural
+    let longest = min(max(target.width, target.height).rounded(.up), max(natural.width, natural.height), Self.maximumSide)
+    let options: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceThumbnailMaxPixelSize: max(1, longest),
+    ]
+    return CGImageSourceCreateThumbnailAtIndex(imageSource, 0, options as CFDictionary)
+  }
+
+  private static func isSVG(_ url: URL) -> Bool { url.pathExtension.lowercased() == "svg" }
 
   // MARK: Sources
 
@@ -87,8 +117,9 @@ public final class FileImageProvider: SizingImageProviding {
 
   // MARK: Decoding
 
-  /// Reads the size from the file's header, then decodes the first image once, already scaled down.
-  private func rasterImage(at url: URL, sizedBy displaySize: (CGSize) -> CGSize) -> CGImage? {
+  /// The image source at `url` and its natural size with orientation applied, read from the header only; `nil` when
+  /// the file is not an image or declares more than the pixel limit.
+  private func raster(at url: URL) -> (source: CGImageSource, natural: CGSize)? {
     guard
       let imageSource = CGImageSourceCreateWithURL(url as CFURL, nil),
       let properties = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any],
@@ -98,25 +129,22 @@ public final class FileImageProvider: SizingImageProviding {
     else { return nil }
     // Orientations 5 to 8 turn the image a quarter, swapping its sides.
     let turned = ((properties[kCGImagePropertyOrientation] as? Int) ?? 1) >= 5
-    let natural = turned ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
-    let target = displaySize(natural)
-    let longest = min(max(target.width, target.height).rounded(.up), max(natural.width, natural.height), Self.maximumSide)
-    let options: [CFString: Any] = [
-      kCGImageSourceCreateThumbnailFromImageAlways: true,
-      kCGImageSourceCreateThumbnailWithTransform: true,
-      kCGImageSourceThumbnailMaxPixelSize: max(1, longest),
-    ]
-    return CGImageSourceCreateThumbnailAtIndex(imageSource, 0, options as CFDictionary)
+    return (imageSource, turned ? CGSize(width: height, height: width) : CGSize(width: width, height: height))
   }
 
-  /// The SVG at `url` rasterised at the size asked for, where its natural size is one pixel per point, and scaled
-  /// down to the size limit. `NSImage.cgImage(forProposedRect:context:hints:)` would use the screen's scale instead.
-  private func svgImage(at url: URL, sizedBy displaySize: (CGSize) -> CGSize) -> CGImage? {
+  /// The SVG at `url`, whose size in points is its natural size in pixels.
+  private func svg(at url: URL) -> NSImage? {
     guard let image = NSImage(contentsOf: url), image.size.width > 0, image.size.height > 0 else { return nil }
-    let target = displaySize(image.size)
+    return image
+  }
+
+  /// `image` rasterised at `target` pixels, scaled down to at most 10,000 pixels a side and 16 megapixels.
+  /// `NSImage.cgImage(forProposedRect:context:hints:)` would use the screen's scale instead.
+  private static func rasterise(_ image: NSImage, at target: CGSize) -> CGImage? {
     guard target.width > 0, target.height > 0 else { return nil }
-    let fit = min(1, Self.maximumSide / max(target.width, target.height))
-    let width = Int((target.width * fit).rounded(.up)), height = Int((target.height * fit).rounded(.up))
+    let fit = min(
+      1, maximumSide / max(target.width, target.height), (maximumSVGPixelCount / (target.width * target.height)).squareRoot())
+    let width = max(1, Int((target.width * fit).rounded(.down))), height = max(1, Int((target.height * fit).rounded(.down)))
     guard
       let context = CGContext(
         data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,

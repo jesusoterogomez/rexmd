@@ -18,6 +18,8 @@ struct PageLink {
 struct PageAttachment {
   var character: Int
   var height: CGFloat
+  /// The cell, when the attachment is an image.
+  var image: ImageAttachmentCell?
 }
 
 /// A code block's code on the page, for colouring once its tokens arrive.
@@ -164,28 +166,31 @@ struct AttributedBuilder: PageTextBuilder {
 
   /// The image at its natural size, scaled down to fit the content column; its alt text in `muted` when the
   /// source yields no image.
+  ///
+  /// With a `SizingImageProviding` provider, building reads only the file's header: the cell decodes the image, at
+  /// the size it is shown, when it is first drawn. Any other provider's `image(source:)` is called here, and the
+  /// cell resamples what it returns when first drawn.
   private mutating func appendImage(source: String, alt: String, _ style: TextStyle, _ context: Context) {
-    let pixelsPerPoint = typography.px(1), maximumWidth = typography.contentWidth - context.indent
-    let cell: ImageAttachmentCell?
+    var muted = style
+    muted.color = theme.muted.packed
+    let natural: CGSize?, decode: (CGSize) -> @Sendable () -> CGImage?
     if let sizing = images as? any SizingImageProviding {
-      // Decoded straight at the size it is shown.
-      var size = CGSize.zero
-      let picture = sizing.image(source: source) { natural in
-        size = ImageAttachmentCell.displaySize(natural: natural, pixelsPerPoint: pixelsPerPoint, maximumWidth: maximumWidth)
-        return size
-      }
-      cell = picture.map { ImageAttachmentCell(picture: $0, size: size) }
+      natural = sizing.naturalSize(source: source)
+      decode = { size in { sizing.image(source: source, pixelSize: size) } }
     } else {
-      cell = images.image(source: source).map {
-        ImageAttachmentCell(picture: $0, pixelsPerPoint: pixelsPerPoint, maximumWidth: maximumWidth)
-      }
+      let picture = images.image(source: source)
+      natural = picture.map { CGSize(width: $0.width, height: $0.height) }
+      decode = { _ in { picture } }
     }
-    guard let cell else {
-      var muted = style
-      muted.color = theme.muted.packed
+    guard let natural else {
       append(alt, muted)
       return
     }
+    let size = ImageAttachmentCell.displaySize(
+      natural: natural, pixelsPerPoint: typography.px(1), maximumWidth: typography.contentWidth - context.indent)
+    let cell = ImageAttachmentCell(
+      size: size, placeholder: theme.codeBackground.cgColor,
+      alt: NSAttributedString(string: alt, attributes: attributes(muted)), decode: decode(size))
     appendAttachment(cell, style)
   }
 
@@ -449,7 +454,9 @@ struct AttributedBuilder: PageTextBuilder {
 
   /// One attachment character drawn by `cell`, in `style`'s font, recorded with its height for the page's estimates.
   private mutating func appendAttachment(_ cell: NSTextAttachmentCell, _ style: TextStyle) {
-    attachments.append(PageAttachment(character: offset + output.length, height: cell.cellSize().height))
+    attachments.append(
+      PageAttachment(
+        character: offset + output.length, height: cell.cellSize().height, image: cell as? ImageAttachmentCell))
     let attachment = NSTextAttachment()
     attachment.attachmentCell = cell
     let text = NSMutableAttributedString(attachment: attachment)

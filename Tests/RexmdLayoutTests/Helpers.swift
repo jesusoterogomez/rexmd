@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 import RexmdDocument
-import RexmdLayout
+@testable import RexmdLayout
 import RexmdTerminal
 
 /// The URL of `Tests/Fixtures`, found from this file's location so every test target can use it.
@@ -124,6 +124,26 @@ func columns(of color: RGB, in ctx: CGContext, rows: Range<Int>) -> ClosedRange<
   let ctx = bitmap(width: widthPx, height: page.heightPx)
   page.draw(rect: CGRect(x: 0, y: 0, width: widthPx, height: page.heightPx), in: ctx)
   return ctx
+}
+
+/// Waits, up to 5 seconds, until `condition` holds, letting the main queue run meanwhile.
+@MainActor func waitUntil(_ condition: () -> Bool) async {
+  let deadline = ContinuousClock.now + .seconds(5)
+  while !condition() && ContinuousClock.now < deadline {
+    try? await Task.sleep(for: .milliseconds(2))
+  }
+}
+
+/// Waits until every image `page` has started decoding is ready or has failed.
+@MainActor func waitForImages(_ page: Page) async {
+  await waitUntil { !page.isDecodingImages }
+}
+
+/// `page` drawn whole once, which starts decoding its images, then, once they are ready, drawn whole again.
+@MainActor func drawWholeWithImages(_ page: Page, widthPx: Int = 1200) async -> CGContext {
+  _ = drawWhole(page, widthPx: widthPx)
+  await waitForImages(page)
+  return drawWhole(page, widthPx: widthPx)
 }
 
 /// A preview page of `markdown` in the fallback dark theme at scale 2.

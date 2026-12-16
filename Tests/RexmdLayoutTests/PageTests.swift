@@ -51,6 +51,27 @@ import Testing
     #expect(p.heightPx > 100_000)
   }
 
+  @Test func hugeFiniteLayoutTargetLaysOutEverything() {
+    let p = page((1...3000).map { "Paragraph \($0)." }.joined(separator: "\n\n"))
+    #expect(!p.isLayoutComplete)
+    p.ensureLayout(throughY: Double(CGFloat.greatestFiniteMagnitude))
+    #expect(p.isLayoutComplete)
+  }
+
+  @Test func hugeFiniteLayoutTargetBuildsBeyondTheBuiltText() {
+    // Only `x` is built when the page is made, and it is laid out at once; `y` starts past the first 2,000 lines.
+    let p = page("x\n" + String(repeating: "\n", count: 2_500) + "y\n")
+    #expect(!p.isLayoutComplete)
+    p.ensureLayout(throughY: Double(CGFloat.greatestFiniteMagnitude))
+    #expect(p.isLayoutComplete)
+  }
+
+  @Test func hugeFinitePositionMapsToALine() {
+    let p = page((1...3000).map { "Paragraph \($0)." }.joined(separator: "\n\n"))
+    #expect(!p.isLayoutComplete)
+    #expect(p.sourceLine(atY: Double(CGFloat.greatestFiniteMagnitude)) <= 5_999)
+  }
+
   @Test func themeDerivation() {
     let t = Theme(
       foreground: RGB(r: 255, g: 255, b: 255), background: RGB(r: 0, g: 0, b: 0),

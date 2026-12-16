@@ -158,6 +158,14 @@ public final class Page {
   /// Called on the main queue when tokens for one of the page's code blocks have arrived; call
   /// `applyPendingHighlights()` then and redraw the rects it returns.
   public var onHighlightsReady: (@MainActor () -> Void)?
+  /// Every built image's cell, in page order.
+  private var imageCells: [ImageAttachmentCell] = []
+  /// Characters of images whose decode finished since the last `takeReadyImageRects()`.
+  private var finishedImages: [Int] = []
+
+  /// Called on the main queue each time one or more images finished decoding, after being drawn for the first time
+  /// with a placeholder; call `takeReadyImageRects()` then and redraw the rects it returns.
+  public var onImagesReady: (@MainActor () -> Void)?
 
   /// Source lines built when the page is made.
   private static let initialLines = 2_000
@@ -256,7 +264,9 @@ public final class Page {
       if laidCharacters < storage.length {
         // One call through the estimated character at the target: each layout call has a fixed cost.
         let before = laidCharacters
-        let estimated = heightPerCharacter > 0 ? Int((target - laidHeight) / heightPerCharacter) : 0
+        // Clamped before converting, so a huge finite target cannot overflow `Int`.
+        let estimated =
+          heightPerCharacter > 0 ? Int(min((target - laidHeight) / heightPerCharacter, CGFloat(storage.length))) : 0
         layOut(throughCharacter: min(storage.length, before + max(estimated, 0) + Self.layoutChunk))
         if laidCharacters == before { break }
       } else if !isFullyBuilt {
@@ -378,7 +388,8 @@ public final class Page {
       let unlaid = unlaidAttachments(before: CGFloat(storage.length))
       let character =
         CGFloat(laidCharacters) + (target - laidHeight - unlaid.height) / heightPerCharacter + CGFloat(unlaid.count)
-      let lines = (character - CGFloat(storage.length)) / charactersPerLine
+      // Clamped before converting, so a huge finite `y` cannot overflow `Int`.
+      let lines = min((character - CGFloat(storage.length)) / charactersPerLine, CGFloat(lineCount))
       let line = builtThroughLine + Int((lines + Self.tolerance).rounded(.down))
       return min(max(line, span.lines.end), max(lineCount, span.lines.end))
     }
@@ -447,6 +458,40 @@ public final class Page {
   /// The first character TextKit has not laid out, for tests that check layout is not invalidated.
   var firstUnlaidCharacterIndex: Int { layoutManager.firstUnlaidCharacterIndex() }
 
+  // MARK: Images
+
+  /// The page-coordinate rects of laid-out images whose decode finished since the last call: each now draws its
+  /// bitmap, or its alt text when the decode failed, instead of the placeholder. Never changes layout: an image's size
+  /// is fixed when its text is built.
+  public func takeReadyImageRects() -> [CGRect] {
+    defer { finishedImages.removeAll() }
+    return finishedImages.compactMap { character in
+      character < laidCharacters ? imageRect(at: character) : nil
+    }
+  }
+
+  /// The page rect an image at `character` is drawn in: its cell sits on the baseline of its line, and its origin is
+  /// rounded to whole pixels as the cell rounds it when drawing.
+  private func imageRect(at character: Int) -> CGRect? {
+    guard let cell = layoutManager.textStorage?.attribute(.attachment, at: character, effectiveRange: nil)
+      .flatMap({ ($0 as? NSTextAttachment)?.attachmentCell as? ImageAttachmentCell })
+    else { return nil }
+    let glyph = layoutManager.glyphIndexForCharacter(at: character)
+    let fragment = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil, withoutAdditionalLayout: true)
+    let baseline = layoutManager.location(forGlyphAt: glyph)
+    let size = cell.cellSize()
+    let origin = CGPoint(
+      x: (typography.contentX + fragment.minX + baseline.x).rounded(),
+      y: (textTop + fragment.minY + baseline.y - size.height).rounded())
+    return CGRect(origin: origin, size: size)
+  }
+
+  /// Whether an image has started decoding and not finished, for tests that wait for images.
+  var isDecodingImages: Bool { imageCells.contains { $0.isDecoding } }
+
+  /// The page's image cells, in page order, for tests.
+  var images: [ImageAttachmentCell] { imageCells }
+
   /// The page rect of the laid-out lines of `characters`, across the content column, or `nil` when none is laid out.
   private func laidOutRect(of characters: NSRange) -> CGRect? {
     let last = min(characters.upperBound, laidCharacters) - 1
@@ -478,6 +523,15 @@ public final class Page {
     for attachment in batch.attachments {
       attachmentCharacters.append(attachment.character)
       attachmentHeightsThrough.append((attachmentHeightsThrough.last ?? 0) + attachment.height)
+      if let cell = attachment.image {
+        imageCells.append(cell)
+        let character = attachment.character
+        cell.onFinished = { [weak self] in
+          guard let self else { return }
+          finishedImages.append(character)
+          onImagesReady?()
+        }
+      }
     }
     storage.append(batch.text)
     if let highlights {
@@ -509,7 +563,8 @@ public final class Page {
     let pixelsPerLine = heightPerCharacter * charactersPerLine
     guard pixelsPerLine > 0 else { return 0 }
     let builtEnd = estimatedY(forCharacter: storage.length)
-    return Int((max(0, y - builtEnd) / pixelsPerLine).rounded(.up))
+    // Clamped before converting, so a huge finite `y` cannot overflow `Int`.
+    return Int(min((max(0, y - builtEnd) / pixelsPerLine).rounded(.up), CGFloat(lineCount)))
   }
 
   private func refreshLaidState() {
@@ -542,7 +597,10 @@ public final class Page {
   /// The number and summed height of attachments from the first unlaid character up to `character`.
   private func unlaidAttachments(before character: CGFloat) -> (count: Int, height: CGFloat) {
     guard !attachmentCharacters.isEmpty, character > CGFloat(laidCharacters) else { return (0, 0) }
-    let laid = attachments(before: laidCharacters), end = attachments(before: Int(character.rounded(.up)))
+    // Every attachment is before the end of the text, so positions past it count the same; clamping there also keeps
+    // a huge position from overflowing `Int`.
+    let end = attachments(before: Int(min(character, CGFloat(storage.length)).rounded(.up)))
+    let laid = attachments(before: laidCharacters)
     return (end.count - laid.count, end.height - laid.height)
   }
 
