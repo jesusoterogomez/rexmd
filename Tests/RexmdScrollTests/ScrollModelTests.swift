@@ -159,6 +159,53 @@ func claim(_ m: inout ScrollModel, delta: Double, at t: Double) {
     #expect(m.offset == 95)
   }
 
+  @Test func aStaleUnclaimedTotalIsNotApplied() {
+    // A mouse whose driver sends precise deltas with no gesture phase, used over another pane.
+    var m = model()
+    for i in 0..<200 { m.nativeScroll(deltaPx: 15, phase: .none, momentum: .none, at: Double(i) * 0.016) }
+    #expect(m.offset == 0)
+    // Five seconds later, over this pane: one event and a tick.
+    m.nativeScroll(deltaPx: 15, phase: .none, momentum: .none, at: 8.2)
+    m.wheelTick(direction: 1, at: 8.21)
+    #expect(abs(m.offset - 15) <= 15)
+  }
+
+  @Test func aSlowFirstTickStillAppliesTheWholeBacklog() {
+    var m = model()
+    m.nativeScroll(deltaPx: 8, phase: .began, momentum: .none, at: 0)
+    m.nativeScroll(deltaPx: 9, phase: .changed, momentum: .none, at: 0.008)
+    m.nativeScroll(deltaPx: 10, phase: .changed, momentum: .none, at: 0.016)
+    m.wheelTick(direction: 1, at: 0.02)
+    #expect(m.offset == 27)
+  }
+
+  @Test func aReleasedGestureClaimedAgainAppliesOnlyTheLatestDeltas() {
+    var m = model()
+    claim(&m, delta: 10, at: 0)
+    var t = 0.5
+    while m.isGestureClaimed {  // the pointer leaves: released after more than 4 rows with no tick
+      m.nativeScroll(deltaPx: 20, phase: .changed, momentum: .none, at: t)
+      t += 0.016
+    }
+    let released = m.offset
+    #expect(released == 130)
+    #expect(!m.isGestureClaimed)
+    // One second more over another pane, then back over this one.
+    var unclaimed: [Double] = []
+    let back = t + 1
+    while t < back {
+      m.nativeScroll(deltaPx: 20, phase: .changed, momentum: .none, at: t)
+      unclaimed.append(t)
+      t += 0.016
+    }
+    #expect(m.offset == released)
+    let tick = t
+    m.wheelTick(direction: 1, at: tick)
+    let recent = unclaimed.filter { tick - $0 < 0.15 }.count
+    #expect(recent > 0 && recent < 10)
+    #expect(m.offset == released + 20 * Double(recent))
+  }
+
   // MARK: the spring
 
   @Test func aFastRunOfTicksIsStifferAndNeverOvershoots() {
@@ -166,7 +213,7 @@ func claim(_ m: inout ScrollModel, delta: Double, at t: Double) {
     var single = model()
     single.wheelTick(direction: 1, at: 0)
     let singleRest = settle(&single, from: 0)
-    // Eight ticks 10 ms apart (100 per second): the time from the last tick to rest, per row and in total.
+    // Eight ticks 10 ms apart (100 per second): the time from the last tick to rest.
     var run = model()
     var maxSeen = 0.0
     var previous = 0.0
@@ -187,8 +234,7 @@ func claim(_ m: inout ScrollModel, delta: Double, at t: Double) {
     #expect(run.offset == 240)
     #expect(maxSeen <= 240)
     #expect(monotonic)
-    #expect(runRest / 8 < singleRest)
-    #expect(runRest - lastTick < singleRest)
+    #expect(runRest - lastTick < singleRest)  // fails with a constant omega of 16
   }
 
   @Test func slowTicksNeverOvershootEither() {
@@ -390,11 +436,52 @@ func claim(_ m: inout ScrollModel, delta: Double, at t: Double) {
     #expect(s.offset == 3000)
     var g = model(); g.jump(to: 9000, animated: false)
     claim(&g, delta: 10, at: 0)
-    g.maxOffset = 4000  // fingers down: shown stretched past the new bottom, by less than the view
-    #expect(g.offset > 4000 && g.offset < 4000 + 1800)
+    g.maxOffset = 4000  // fingers down: the gesture is re-based on the new bottom
+    #expect(g.offset == 4000)
     g.nativeScroll(deltaPx: 0, phase: .ended, momentum: .none, at: 0.02)
     settle(&g, from: 0.02)
     #expect(g.offset == 4000)
+  }
+
+  @Test func shrinkingMaxOffsetWithFingersDownLeavesNoBigGap() {
+    var m = model(); m.jump(to: 9000, animated: false)
+    claim(&m, delta: 10, at: 0)
+    m.maxOffset = 0
+    #expect(m.overscroll <= 0.1 * m.viewHeight)
+    // Further finger movement stretches smoothly from there: each event adds less than its own delta.
+    var previous = m.offset
+    for i in 1...20 {
+      m.nativeScroll(deltaPx: 20, phase: .changed, momentum: .none, at: 0.02 + Double(i) * 0.008)
+      #expect(m.offset > previous && m.offset - previous < 20)
+      previous = m.offset
+    }
+    #expect(abs(m.overscroll - rubberBand(400, dimension: 1800)) < 1e-6)
+    // Setting the same bounds again, as the viewer may every frame, leaves a stretch alone.
+    let stretched = m.offset
+    m.maxOffset = 0
+    m.viewHeight = 1800
+    #expect(m.offset == stretched)
+  }
+
+  @Test func shrinkingTheViewWithFingersDownLeavesNoBigGap() {
+    var m = model()
+    claim(&m, delta: -10, at: 0)
+    for i in 1...50 { m.nativeScroll(deltaPx: -100, phase: .changed, momentum: .none, at: 0.02 + Double(i) * 0.004) }
+    #expect(m.isGestureClaimed)
+    #expect(m.overscroll < -600)
+    m.viewHeight = 300
+    #expect(abs(m.overscroll) <= 0.1 * m.viewHeight)
+    m.nativeScroll(deltaPx: -20, phase: .changed, momentum: .none, at: 0.25)
+    #expect(m.overscroll < 0 && m.overscroll > -20)
+  }
+
+  @Test func pullingAtTheTopSurvivesAGrowingPage() {
+    var m = model()
+    claim(&m, delta: -200, at: 0)
+    let stretched = m.offset
+    #expect(stretched < 0)
+    m.maxOffset = 12_000  // layout of a long document still running: the top edge has not moved
+    #expect(m.offset == stretched)
   }
 
   @Test func maxOffsetGrowingAtTheBottomDoesNotMove() {

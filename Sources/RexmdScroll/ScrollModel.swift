@@ -6,8 +6,9 @@ public enum GesturePhase: Sendable { case none, began, changed, ended }
 ///
 /// Trackpad events come from a system-wide monitor, so they say how far the fingers moved but not over which pane.
 /// The terminal's wheel ticks, one per row, say that a gesture is over this pane. A gesture starts unclaimed: its
-/// distance is summed and not applied. A tick within 0.15 s of the latest trackpad event claims it: the sum is applied
-/// at once and later events move the page 1:1. A claimed gesture is released when more than 0.35 s have passed since
+/// events are kept and not applied. A tick within 0.15 s of the latest trackpad event claims it: the unclaimed deltas
+/// of the last 0.15 s are applied at once (older ones were scrolled with the pointer elsewhere) and later events move
+/// the page 1:1. A claimed gesture is released when more than 0.35 s have passed since
 /// the latest tick and it has moved more than 4 rows since then (the pointer has left the pane). A tick with no
 /// trackpad event in the previous 0.15 s (a plain mouse wheel) moves the page one row through the spring.
 ///
@@ -27,16 +28,17 @@ public struct ScrollModel {
   public private(set) var offset: Double = 0
 
   /// The largest offset at rest: the page height minus the view height, 0 for a page shorter than the view.
-  /// When it falls below the offset, the offset moves to it at once, unless an animation or a claimed gesture's
-  /// fingers are moving the page; when it grows, nothing moves.
+  /// When it falls below the offset, the offset moves to it at once (re-basing a gesture whose fingers are down on
+  /// the new bottom), unless an animation is running, which brings the page back; when it grows, nothing moves.
   public var maxOffset: Double {
     get { maxOffsetStorage }
     set { setMaxOffset(newValue) }
   }
-  /// The height of the view, which bounds how far the page can be stretched past an edge.
+  /// The height of the view, which bounds how far the page can be stretched past an edge. A change re-bases a
+  /// stretch shown by fingers that are down at the edge.
   public var viewHeight: Double {
     get { viewHeightStorage }
-    set { viewHeightStorage = Self.sanitizedSize(newValue) ?? viewHeightStorage }
+    set { setViewHeight(newValue) }
   }
   /// The height of one terminal row: how far a wheel tick moves the page.
   public var rowHeight: Double {
@@ -63,7 +65,7 @@ public struct ScrollModel {
     if phase != .none {
       if phase == .began {
         isGestureClaimed = false
-        unclaimedSum = 0
+        unclaimed.removeAll()
         sinceTick = 0
         // Momentum still arriving belongs to the previous gesture until this gesture's fingers lift.
         ignoresMomentum = momentumRunning
@@ -90,8 +92,9 @@ public struct ScrollModel {
         apply(delta, stretching: fingersDown)
       }
     } else {
-      let sum = unclaimedSum + delta
-      if sum.isFinite { unclaimedSum = sum }
+      forgetOldUnclaimed(at: now)
+      if delta != 0 { unclaimed.append((now, delta)) }
+      if unclaimed.count > Self.maxUnclaimedKept { unclaimed.removeFirst(unclaimed.count - Self.maxUnclaimedKept) }
     }
     springBackIfStranded(at: now)
   }
@@ -107,8 +110,9 @@ public struct ScrollModel {
     if now - lastNative < Self.claimWindow {
       if !isGestureClaimed {
         isGestureClaimed = true
-        let backlog = unclaimedSum
-        unclaimedSum = 0
+        forgetOldUnclaimed(at: now)
+        let backlog = unclaimed.reduce(0) { $0 + $1.delta }
+        unclaimed.removeAll()
         apply(backlog, stretching: fingersDown)
         springBackIfStranded(at: now)
       }
@@ -174,6 +178,8 @@ public struct ScrollModel {
   private static let springBackOmega = 18.0
   /// The most ticks kept for the rate: 6 ticks in 0.12 s already give the stiffest spring.
   private static let maxTicksKept = 16
+  /// The most unclaimed deltas kept: a trackpad sends about 18 in 0.15 s.
+  private static let maxUnclaimedKept = 256
   /// Sizes are capped here (well past any page) so the spring's arithmetic stays finite.
   private static let maxSize = 1e15
   /// A stretch shown this close to the view height is treated as this, so the distance behind it stays finite.
@@ -195,7 +201,8 @@ public struct ScrollModel {
   private var latestTime = -Double.infinity
   private var tickTimes: [Double] = []
 
-  private var unclaimedSum = 0.0
+  /// Deltas of the unclaimed gesture from the last 0.15 s: what a claiming tick applies.
+  private var unclaimed: [(time: Double, delta: Double)] = []
   private var lastNative = -Double.infinity
   private var lastTick = -Double.infinity
   /// Distance moved by the claimed gesture since the latest tick.
@@ -235,6 +242,13 @@ public struct ScrollModel {
   private mutating func forgetOldTicks(at now: Double) {
     tickTimes.removeAll { now - $0 >= Self.rateWindow }
     if tickTimes.count > Self.maxTicksKept { tickTimes.removeFirst(tickTimes.count - Self.maxTicksKept) }
+  }
+
+  /// Keeps the unclaimed deltas a tick at `now` could claim: those of the last 0.15 s. This departs from the
+  /// prototype, which kept one total since `.began`, on purpose: deltas scrolled with the pointer over another pane
+  /// (by a gesture released earlier, or by precise events with no phase) are never applied later in one jump.
+  private mutating func forgetOldUnclaimed(at now: Double) {
+    unclaimed.removeAll { now - $0.time >= Self.claimWindow }
   }
 
   /// Stiffer while ticks arrive quickly, so a fast wheel keeps up: from 16 up to 46 at 48 ticks per second.
@@ -318,14 +332,25 @@ public struct ScrollModel {
   }
 
   private mutating func setMaxOffset(_ newValue: Double) {
-    guard let newMax = Self.sanitizedSize(newValue) else { return }
-    let position = unstretchedOffset  // measured against the old bottom
+    guard let newMax = Self.sanitizedSize(newValue), newMax != maxOffsetStorage else { return }
     maxOffsetStorage = newMax
     target = clamped(target)
     if motion == .springBack, !isOutOfBounds { stopMotion() }
+    // Past the new bottom with nothing animating: move to it at once. With the fingers down this re-bases the gesture
+    // on the new bottom, so its stretch starts again from what the fingers move next. A stretch above the top is
+    // left alone: the top edge has not moved.
     guard offset > newMax, motion == .idle else { return }
-    // Fingers down: keep the gesture's position and show it stretched past the new bottom. Otherwise move at once.
-    offset = isGestureClaimed && fingersDown ? stretched(position) : newMax
+    offset = newMax
     target = clampedOffset
+  }
+
+  private mutating func setViewHeight(_ newValue: Double) {
+    guard let newHeight = Self.sanitizedSize(newValue), newHeight != viewHeightStorage else { return }
+    viewHeightStorage = newHeight
+    // A stretch shown by the fingers was measured against the old view: re-base the gesture at the edge, so its
+    // stretch starts again from what the fingers move next. A spring-back returns to the edge on its own.
+    guard isGestureClaimed, fingersDown, motion == .idle, isOutOfBounds else { return }
+    offset = clampedOffset
+    target = offset
   }
 }
