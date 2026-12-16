@@ -17,11 +17,14 @@ public struct Theme: Equatable, Sendable {
     self.background = background
     self.palette = palette
     isDark = background.luma < 0.5
-    // Less of the way on a light background, where the same blend leaves muted text near 3.5:1 against it; 32 % keeps
-    // it above the 4.5:1 that body text needs.
+    // Less of the way on a light background, where the same blend leaves muted text near 3.5:1 against it. 32 % reaches
+    // the 4.5:1 that body text needs for the fallback light theme; for a theme the terminal reports it is a target,
+    // not a guarantee.
     muted = foreground.blended(toward: background, by: isDark ? 0.45 : 0.32)
-    codeBackground = background.blended(toward: foreground, by: 0.06)
-    border = background.blended(toward: foreground, by: 0.14)
+    // A light background shows the same blend more faintly, so both go further there. For the fallback themes the code
+    // box reaches 1.25:1 against the background and the border 1.6:1.
+    codeBackground = background.blended(toward: foreground, by: isDark ? 0.10 : 0.12)
+    border = background.blended(toward: foreground, by: isDark ? 0.20 : 0.26)
     accent = palette[4]
   }
 
@@ -56,6 +59,23 @@ public struct Theme: Equatable, Sendable {
     }
   }
 
+  /// The fill behind a GitHub alert.
+  func alertTint(for alert: AlertKind) -> RGB {
+    background.blended(toward: color(for: alert), by: 0.1)
+  }
+
+  /// The colour of a GitHub alert's title: the alert's colour, moved toward the foreground in 5 % steps until it
+  /// reaches 4.5:1 on the alert's tint. That darkens it on a light theme and lightens it on a dark one; the palette is
+  /// unchanged.
+  func alertTitleColor(for alert: AlertKind) -> RGB {
+    let color = color(for: alert), tint = alertTint(for: alert)
+    var title = color
+    for step in 1...20 where title.contrastRatio(with: tint) < 4.5 {
+      title = color.blended(toward: foreground, by: Double(step) / 20)
+    }
+    return title
+  }
+
   /// The colour of a highlight.js scope such as `keyword` or `title.function`: that of the first dot-separated
   /// part that has one, so `title.function` takes `title`'s.
   func color(forScope scope: String) -> RGB {
@@ -78,6 +98,21 @@ extension RGB {
   /// Perceived brightness from 0 to 1: Rec. 709 weights on the gamma-encoded channels.
   var luma: Double {
     (0.2126 * Double(r) + 0.7152 * Double(g) + 0.0722 * Double(b)) / 255
+  }
+
+  /// The WCAG 2 contrast ratio of this colour and `other`, from 1 to 21.
+  func contrastRatio(with other: RGB) -> Double {
+    let (a, b) = (relativeLuminance, other.relativeLuminance)
+    return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+  }
+
+  /// The WCAG 2 relative luminance: Rec. 709 weights on the linear channels.
+  private var relativeLuminance: Double {
+    func linear(_ channel: UInt8) -> Double {
+      let c = Double(channel) / 255
+      return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+    }
+    return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
   }
 
   /// This colour moved `fraction` of the way toward `other`, channel by channel.

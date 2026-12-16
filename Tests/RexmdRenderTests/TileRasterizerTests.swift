@@ -60,11 +60,21 @@ import Testing
     }
   }
 
+  /// Every tile matches its reference, and no reference is left for a tile the page no longer has.
   @Test func matchesReference() async throws {
     for (name, theme) in [("dark", Theme.fallbackDark), ("light", Theme.fallbackLight)] {
       let p = try await settledSamplePage(theme: theme)
-      for index in 0..<TileRasterizer.tileCount(pageHeightPx: p.heightPx) {
+      let count = TileRasterizer.tileCount(pageHeightPx: p.heightPx)
+      for index in 0..<count {
         try expectMatchesReference(tile(p, index), "sample-\(name)-\(index).png", tolerance: 2)
+      }
+      for stale in try staleReferences(in: referencesDirectory, prefix: "sample-\(name)-", tileCount: count) {
+        if isRecordingReferences {
+          try removeIfPresent(referencesDirectory.appendingPathComponent(stale))
+          Issue.record("Removed \(stale): the \(name) page has \(count) tiles")
+        } else {
+          Issue.record("\(stale) is a reference for a tile the \(name) page, with \(count) tiles, does not have")
+        }
       }
     }
   }

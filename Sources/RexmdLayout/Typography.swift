@@ -65,8 +65,30 @@ struct Typography {
   var codePaddingX: CGFloat { px(12) }
   var codePaddingY: CGFloat { px(10) }
   var codeCornerRadius: CGFloat { px(8) }
-  /// Indent of a list item's content from the item's left edge.
-  var listIndent: CGFloat { px(22) }
+  /// Inline code's chip: its corner radius, its inset from the top and bottom of the line, and how far it reaches
+  /// past the code on either side, which is also the extra space between the code and the text around it.
+  var inlineCodeCornerRadius: CGFloat { px(4) }
+  var inlineCodeInsetY: CGFloat { px(1) }
+  var inlineCodePaddingX: CGFloat { px(3) }
+
+  /// How far a list in body text sets its marker column in from the margin. A nested list's marker column starts at
+  /// its item's text instead.
+  var listMarkerInset: CGFloat { px(8) }
+  /// The marker column's width, which is also how far each nesting level moves the text: wider only for ordered
+  /// lists whose numbers need it.
+  var listMarkerColumn: CGFloat { px(24) }
+  /// Space between a marker's right edge and the item's text.
+  var listMarkerGap: CGFloat { px(10) }
+  /// The diameter of a disc or ring bullet; a square bullet's side is 0.9 of it.
+  var bulletSize: CGFloat { px(5) }
+  var taskBoxSize: CGFloat { px(14) }
+  var taskBoxCornerRadius: CGFloat { px(3) }
+  /// The outline of an open task box: 1.5 px at scale 2, never under one pixel.
+  var taskBoxLine: CGFloat { max(1, px(0.75)) }
+
+  /// Footnote text, relative to body text.
+  var footnoteScale: CGFloat { 0.9 }
+
   /// Indent of quoted and alert text from the bar's left edge.
   var quoteIndent: CGFloat { px(16) }
   var barWidth: CGFloat { px(3) }

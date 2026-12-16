@@ -45,6 +45,42 @@ struct Greeting {
 
 ---
 
-![red](pixel.png)
+![corners](corners.png)
 
 [^note]: The footnote text.
+
+## More constructs
+
+A long paragraph that wraps across several lines of the content column, so the line height, the measure and the space between wrapped lines can be judged at a glance. It also cites a second footnote.[^second] Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to copy,<br>then carry on reading.
+
+- Level one bullet
+  - Level two bullet
+    1. Level three number
+    2. Another level three number
+  - Another level two bullet
+    - Level three bullet
+- Back at level one
+
+An indented code block follows.
+
+    indented code block
+    second line of indented code
+
+<div align="center">
+  <b>An HTML block</b>
+</div>
+
+> [!TIP]
+> A helpful suggestion.
+
+> [!IMPORTANT]
+> Key information the reader needs.
+
+> [!CAUTION]
+> Negative consequences of an action.
+
+| Name | Example |
+| ---- | ------- |
+| Code | `let x = 1` and a [link](https://example.com) |
+
+[^second]: The second footnote, with a little more text.

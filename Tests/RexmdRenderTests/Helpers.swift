@@ -96,22 +96,40 @@ struct Pixels: Equatable {
   return Pixels(width: widthPx, height: TileRasterizer.tileHeightPx, bytes: bytes)
 }
 
-/// The URL of the reference image `name`, in `Tests/Fixtures/references`.
-func reference(_ name: String) -> URL {
-  fixturesDirectory.appendingPathComponent("references").appendingPathComponent(name)
+/// `Tests/Fixtures/references`, where the reference images are.
+let referencesDirectory = fixturesDirectory.appendingPathComponent("references")
+
+/// Whether `REXMD_RECORD=1` is set, so reference images are written rather than compared.
+var isRecordingReferences: Bool { ProcessInfo.processInfo.environment["REXMD_RECORD"] == "1" }
+
+/// The names of reference images `<prefix><n>.png` in `directory` with an `n` of `tileCount` or more: references for
+/// tiles a page no longer has. Sorted by `n`.
+func staleReferences(in directory: URL, prefix: String, tileCount: Int) throws -> [String] {
+  let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+  let stale = names.compactMap { name -> (Int, String)? in
+    guard name.hasPrefix(prefix), name.hasSuffix(".png") else { return nil }
+    // `Int` rejects anything but digits, so `<prefix><n>.actual.png` is not a reference.
+    guard let index = Int(name.dropFirst(prefix.count).dropLast(".png".count)), index >= tileCount else { return nil }
+    return (index, name)
+  }
+  return stale.sorted { $0.0 < $1.0 }.map(\.1)
 }
 
-/// Checks that `pixels` match the reference image `name` within `tolerance` in every channel. On a mismatch, writes
-/// `pixels` beside the reference as `<name>.actual.png`.
+/// Checks that `pixels` match the reference image `name` in `directory` within `tolerance` in every channel. On a
+/// mismatch, writes `pixels` beside the reference as `<name>.actual.png`; on a match, deletes a `<name>.actual.png`
+/// left by an earlier mismatch.
 ///
 /// With `REXMD_RECORD=1` in the environment, writes `pixels` as the reference instead, and records an issue so a run
 /// with the variable left set cannot pass.
 func expectMatchesReference(
-  _ pixels: Pixels, _ name: String, tolerance: Int, sourceLocation: SourceLocation = #_sourceLocation
+  _ pixels: Pixels, _ name: String, tolerance: Int, in directory: URL = referencesDirectory,
+  sourceLocation: SourceLocation = #_sourceLocation
 ) throws {
-  let url = reference(name)
-  if ProcessInfo.processInfo.environment["REXMD_RECORD"] == "1" {
+  let url = directory.appendingPathComponent(name)
+  let actual = url.deletingPathExtension().appendingPathExtension("actual.png")
+  if isRecordingReferences {
     try writePNG(pixels, to: url)
+    try removeIfPresent(actual)
     Issue.record("Recorded \(url.path); unset REXMD_RECORD and run again", sourceLocation: sourceLocation)
     return
   }
@@ -131,14 +149,22 @@ func expectMatchesReference(
       if difference > tolerance { differing += 1 }
       largest = max(largest, difference)
     }
-    guard differing > 0 else { return }
+    guard differing > 0 else {
+      try removeIfPresent(actual)
+      return
+    }
     mismatch = "\(differing) channels of \(name) differ by more than \(tolerance); the largest difference is \(largest)"
   }
-  let actual = url.deletingPathExtension().appendingPathExtension("actual.png")
   try writePNG(pixels, to: actual)
   Issue.record(
     "\(mismatch). The drawing is at \(actual.path); if the change is intended, run again with REXMD_RECORD=1",
     sourceLocation: sourceLocation)
+}
+
+/// Deletes the file at `url` when there is one.
+func removeIfPresent(_ url: URL) throws {
+  guard FileManager.default.fileExists(atPath: url.path) else { return }
+  try FileManager.default.removeItem(at: url)
 }
 
 struct ReferenceImageError: Error, CustomStringConvertible {

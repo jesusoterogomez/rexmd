@@ -5,7 +5,8 @@ import RexmdDocument
 ///
 /// Each column is as wide as its widest cell on one line. When the columns are wider than the space for the
 /// table, every column no wider than an equal share of that space keeps its width, the others shrink in
-/// proportion to their widths, and their text wraps. Drawn for a y-down graphics context, as `Page.draw` sets up.
+/// proportion to their widths, and their text wraps. The outer corners are rounded. Drawn for a y-down graphics
+/// context, as `Page.draw` sets up.
 final class TableAttachmentCell: NSTextAttachmentCell {
   struct Style {
     var paddingX: CGFloat
@@ -14,6 +15,8 @@ final class TableAttachmentCell: NSTextAttachmentCell {
     var line: CGFloat
     var border: CGColor
     var headerFill: CGColor
+    /// The radius of the table's outer corners.
+    var cornerRadius: CGFloat
     /// The text height of a cell, at least: one line of body text, so empty cells keep their row's height.
     var minimumTextHeight: CGFloat
   }
@@ -22,6 +25,10 @@ final class TableAttachmentCell: NSTextAttachmentCell {
 
   /// Row 0 is the header. Every row has one cell per column.
   private let cells: [[NSAttributedString]]
+  /// Cells holding inline code, as `row * columns + column`. Only a `PageLayoutManager` draws inline code's chips, so
+  /// these cells are drawn through text systems of their own, made when each is first drawn.
+  private let cellsWithChips: Set<Int>
+  private var chipTextStorages: [Int: NSTextStorage] = [:]
   private let style: Style
   /// The space left and right of each cell's text: `style.paddingX`, or less when the columns are many.
   private let paddingX: CGFloat
@@ -51,6 +58,17 @@ final class TableAttachmentCell: NSTextAttachmentCell {
         Self.aligned(text, column < alignments.count ? alignments[column] : .left)
       }
     }
+    var withChips = Set<Int>()
+    for (row, texts) in grid.enumerated() {
+      for (column, text) in texts.enumerated() {
+        text.enumerateAttribute(.inlineCodeChip, in: NSRange(location: 0, length: text.length)) { value, _, stop in
+          guard value != nil else { return }
+          withChips.insert(row * columns + column)
+          stop.pointee = true
+        }
+      }
+    }
+    cellsWithChips = withChips
     let natural = (0..<columns).map { column in oneLine.map { $0[column].width }.max() ?? 0 }
     // With many columns the padding gives way first: at most a quarter of each column's equal share of the room,
     // and not under 2 px a side unless the room is too small even for that.
@@ -97,14 +115,27 @@ final class TableAttachmentCell: NSTextAttachmentCell {
       y += height + line
     }
 
+    // The header fill and the inner lines inside the rounded outline, then the outline, drawn as the front-matter
+    // table's is.
+    let radius = min(style.cornerRadius, frame.width / 2, frame.height / 2)
     context.saveGState()
+    context.addPath(CGPath(roundedRect: frame, cornerWidth: radius, cornerHeight: radius, transform: nil))
+    context.clip()
     context.setFillColor(style.headerFill)
     context.fill(CGRect(x: frame.minX, y: tops[0], width: frame.width, height: rowHeights[0]))
     context.setFillColor(style.border)
-    for left in lefts { context.fill(CGRect(x: left - line, y: frame.minY, width: line, height: frame.height)) }
-    context.fill(CGRect(x: frame.maxX - line, y: frame.minY, width: line, height: frame.height))
-    for top in tops { context.fill(CGRect(x: frame.minX, y: top - line, width: frame.width, height: line)) }
-    context.fill(CGRect(x: frame.minX, y: frame.maxY - line, width: frame.width, height: line))
+    for left in lefts.dropFirst() {
+      context.fill(CGRect(x: left - line, y: frame.minY, width: line, height: frame.height))
+    }
+    for top in tops.dropFirst() { context.fill(CGRect(x: frame.minX, y: top - line, width: frame.width, height: line)) }
+    context.restoreGState()
+    context.saveGState()
+    let outline = frame.insetBy(dx: line / 2, dy: line / 2)
+    let corner = max(0, min(radius - line / 2, outline.width / 2, outline.height / 2))
+    context.setStrokeColor(style.border)
+    context.setLineWidth(line)
+    context.addPath(CGPath(roundedRect: outline, cornerWidth: corner, cornerHeight: corner, transform: nil))
+    context.strokePath()
     context.restoreGState()
 
     // Only the rows in the clip, so a long table drawn a tile at a time costs about one tile of text each time.
@@ -118,9 +149,33 @@ final class TableAttachmentCell: NSTextAttachmentCell {
         let rect = CGRect(
           x: lefts[column] + paddingX, y: top + style.paddingY, width: max(1, textWidths[column]),
           height: rowHeights[row] - 2 * style.paddingY)
-        text.draw(with: rect, options: Self.measuring, context: nil)
+        if let storage = chipTextStorage(row: row, column: column, width: rect.width),
+          let layoutManager = storage.layoutManagers.first, let container = layoutManager.textContainers.first
+        {
+          let glyphs = layoutManager.glyphRange(for: container)
+          layoutManager.drawBackground(forGlyphRange: glyphs, at: rect.origin)
+          layoutManager.drawGlyphs(forGlyphRange: glyphs, at: rect.origin)
+        } else {
+          text.draw(with: rect, options: Self.measuring, context: nil)
+        }
       }
     }
+  }
+
+  /// The text system that draws the cell at `row` and `column`, `width` wide, when the cell holds inline code;
+  /// otherwise `nil`, and the cell's text is drawn directly.
+  private func chipTextStorage(row: Int, column: Int, width: CGFloat) -> NSTextStorage? {
+    let key = row * textWidths.count + column
+    guard cellsWithChips.contains(key) else { return nil }
+    if let storage = chipTextStorages[key] { return storage }
+    let storage = NSTextStorage(attributedString: cells[row][column])
+    let layoutManager = PageLayoutManager()
+    let container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
+    container.lineFragmentPadding = 0
+    layoutManager.addTextContainer(container)
+    storage.addLayoutManager(layoutManager)
+    chipTextStorages[key] = storage
+    return storage
   }
 
   /// Column text widths that fit `available`: unchanged when they already fit; otherwise columns no wider than an
