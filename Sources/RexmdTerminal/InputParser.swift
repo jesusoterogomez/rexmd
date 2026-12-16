@@ -19,7 +19,8 @@ public enum MouseKind: Equatable, Sendable { case press, release, move, wheelUp,
 
 public struct MouseEvent: Equatable, Sendable {
   public var kind: MouseKind
-  /// 0-based pixel position inside the pane.
+  /// 0-based pixel position, never negative. During a drag it can go past the
+  /// pane's right or bottom edge, so callers must bounds-check.
   public var xPx, yPx: Int
 
   public init(kind: MouseKind, xPx: Int, yPx: Int) {
@@ -45,11 +46,21 @@ public enum InputEvent: Equatable, Sendable {
 /// protocol keys (mode 1), SGR mouse reports with pixel coordinates, kitty
 /// graphics replies, OSC 4/10/11 colour replies and colour scheme reports.
 /// An incomplete sequence is kept for the next `feed`; a complete sequence it
-/// does not understand is dropped.
+/// does not understand is dropped. A sequence that grows past its length limit
+/// without ending (4 KiB, or 64 KiB for a graphics reply) is dropped, and
+/// parsing resumes at the byte after the limit.
 public struct InputParser {
   /// Bytes received but not yet turned into events: the start of a sequence or
   /// of a UTF-8 character.
   private var pending: [UInt8] = []
+
+  /// Longest control sequence or string sequence kept, introducer included.
+  static let sequenceLimit = 4096
+  /// Longest APC (kitty graphics reply) kept, introducer included.
+  static let graphicsReplyLimit = 65536
+
+  /// Number of bytes held for the next `feed`.
+  var pendingCount: Int { pending.count }
 
   public init() {}
 
@@ -100,21 +111,23 @@ public struct InputParser {
       guard (0x40...0x7E).contains(final) else { return (nil, 2) }
       return (cursorKey(final).map { .key($0) }, 3)
     case UInt8(ascii: "]"):
-      return stringSequence(buf, at: i, belEnds: true, event: osc)
+      return stringSequence(buf, at: i, belEnds: true, limit: sequenceLimit, event: osc)
     case UInt8(ascii: "_"):
-      return stringSequence(buf, at: i, belEnds: false, event: apc)
+      return stringSequence(buf, at: i, belEnds: false, limit: graphicsReplyLimit, event: apc)
     case UInt8(ascii: "P"), UInt8(ascii: "X"), UInt8(ascii: "^"):
-      return stringSequence(buf, at: i, belEnds: false) { _ in nil }
+      return stringSequence(buf, at: i, belEnds: false, limit: sequenceLimit) { _ in nil }
     default:
       return (.key(.escape), 1)
     }
   }
 
   /// `ESC [` parameters and a final byte. A byte that cannot belong to the
-  /// sequence ends it early; the bytes before it are dropped.
+  /// sequence ends it early; the bytes before it are dropped. So are the first
+  /// `sequenceLimit` bytes of a sequence that has not ended by then.
   private static func controlSequence(_ buf: [UInt8], at i: Int) -> Step? {
     var j = i + 2
     while j < buf.count {
+      if j - i >= sequenceLimit { return (nil, j - i) }
       switch buf[j] {
       case 0x20...0x3F: j += 1
       case 0x40...0x7E: return (csi(buf[(i + 2)..<j], final: buf[j]), j + 1 - i)
@@ -126,12 +139,14 @@ public struct InputParser {
 
   /// A string sequence (OSC, APC, DCS, SOS, PM) ended by ST (`ESC \`), or by BEL
   /// when `belEnds`. An ESC followed by anything else cancels it, and parsing
-  /// resumes at that ESC.
+  /// resumes at that ESC. The first `limit` bytes of a sequence that has not
+  /// ended by then are dropped.
   private static func stringSequence(
-    _ buf: [UInt8], at i: Int, belEnds: Bool, event: (ArraySlice<UInt8>) -> InputEvent?
+    _ buf: [UInt8], at i: Int, belEnds: Bool, limit: Int, event: (ArraySlice<UInt8>) -> InputEvent?
   ) -> Step? {
     var j = i + 2
     while j < buf.count {
+      if j - i >= limit { return (nil, j - i) }
       if buf[j] == 0x07 && belEnds { return (event(buf[(i + 2)..<j]), j + 1 - i) }
       if buf[j] == esc {
         guard j + 1 < buf.count else { return nil }
@@ -234,7 +249,8 @@ public struct InputParser {
   }
 
   /// An SGR mouse report: button code bits are the button (low 2 bits), shift 4,
-  /// alt 8, ctrl 16, motion 32 and wheel 64. Coordinates are 1-based pixels.
+  /// alt 8, ctrl 16, motion 32 and wheel 64. Coordinates are 1-based pixels;
+  /// a reported 0 is clamped to 0 after conversion to 0-based.
   /// Press and release are reported for the left button only.
   private static func mouse(button: Int, x: Int, y: Int, released: Bool) -> MouseEvent? {
     let kind: MouseKind
@@ -251,7 +267,7 @@ public struct InputParser {
       guard button & 3 == 0 else { return nil }
       kind = released ? .release : .press
     }
-    return MouseEvent(kind: kind, xPx: x - 1, yPx: y - 1)
+    return MouseEvent(kind: kind, xPx: max(0, x - 1), yPx: max(0, y - 1))
   }
 
   /// A kitty keyboard protocol `CSI code ; modifiers u` key.
@@ -269,7 +285,7 @@ public struct InputParser {
     }
   }
 
-  /// OSC 10 (foreground), 11 (background) and 4 (palette) colour replies.
+  /// OSC 10 (foreground), 11 (background) and 4 (palette, index 0 to 255) colour replies.
   private static func osc(_ content: ArraySlice<UInt8>) -> InputEvent? {
     let parts = String(decoding: content, as: UTF8.self).split(separator: ";", omittingEmptySubsequences: false)
     guard let code = parts.first else { return nil }
@@ -277,7 +293,7 @@ public struct InputParser {
     case ("10", 2): return rgb(parts[1]).map { .color(.foreground, $0) }
     case ("11", 2): return rgb(parts[1]).map { .color(.background, $0) }
     case ("4", 3):
-      guard let index = Int(parts[1]), index >= 0 else { return nil }
+      guard let index = Int(parts[1]), (0...255).contains(index) else { return nil }
       return rgb(parts[2]).map { .color(.palette(index), $0) }
     default: return nil
     }

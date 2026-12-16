@@ -55,6 +55,37 @@ import Testing
     #expect(p.feed(Array("\u{1b}[13;2uj".utf8)) == [.key(.char("j"))])
   }
 
+  @Test func enter() {
+    var p = InputParser()
+    #expect(p.feed([0x0D] + Array("\u{1b}[13u".utf8)) == [.key(.enter), .key(.enter)])
+  }
+
+  @Test func motionWithButtonHeld() {
+    var p = InputParser()
+    #expect(p.feed(Array("\u{1b}[<32;512;470M".utf8)) == [.mouse(.init(kind: .move, xPx: 511, yPx: 469))])
+  }
+
+  @Test func flushKeepsIncompleteSequence() {
+    var p = InputParser()
+    #expect(p.feed(Array("\u{1b}[<0;1".utf8)) == [])
+    #expect(p.flush() == [])
+    #expect(p.feed(Array(";1M".utf8)) == [.mouse(.init(kind: .press, xPx: 0, yPx: 0))])
+  }
+
+  @Test func strayEscapeCancelsStringSequence() {
+    var p = InputParser()
+    #expect(p.feed(Array("\u{1b}]11;rgb:\u{1b}[A".utf8)) == [.key(.up)])
+  }
+
+  @Test func unterminatedSequenceIsBounded() {
+    var p = InputParser()
+    #expect(p.feed(Array("\u{1b}]".utf8) + Array(repeating: 0x01, count: 4000)) == [])
+    #expect(p.pendingCount <= InputParser.sequenceLimit)
+    #expect(p.feed(Array(repeating: 0x01, count: 6000)) == [])
+    #expect(p.pendingCount <= InputParser.sequenceLimit)
+    #expect(p.feed(Array("j".utf8)) == [.key(.char("j"))])
+  }
+
   @Test func rexDefaultSize() {
     #expect(PaneSize(columns: 80, rows: 24, widthPx: 640, heightPx: 384).isRexDefault)
     #expect(!PaneSize(columns: 80, rows: 24, widthPx: 1280, heightPx: 720).isRexDefault)
