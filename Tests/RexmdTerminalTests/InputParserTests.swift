@@ -1,0 +1,62 @@
+import Testing
+@testable import RexmdTerminal
+
+@Suite struct InputParserTests {
+  @Test func wheelAndPixelMouse() {
+    var p = InputParser()
+    #expect(p.feed(Array("\u{1b}[<65;120;300M".utf8)) == [.mouse(.init(kind: .wheelDown, xPx: 119, yPx: 299))])
+    #expect(p.feed(Array("\u{1b}[<0;10;20M\u{1b}[<0;10;20m".utf8))
+      == [.mouse(.init(kind: .press, xPx: 9, yPx: 19)), .mouse(.init(kind: .release, xPx: 9, yPx: 19))])
+    #expect(p.feed(Array("\u{1b}[<35;5;6M".utf8)) == [.mouse(.init(kind: .move, xPx: 4, yPx: 5))])
+  }
+
+  @Test func splitAcrossFeeds() {
+    var p = InputParser()
+    #expect(p.feed(Array("\u{1b}[<64;1".utf8)) == [])
+    #expect(p.feed(Array(";1M".utf8)) == [.mouse(.init(kind: .wheelUp, xPx: 0, yPx: 0))])
+  }
+
+  @Test func utf8SplitAcrossFeeds() {
+    var p = InputParser()
+    #expect(p.feed([0xC3]) == [])
+    #expect(p.feed([0xA6]) == [.key(.char("æ"))])
+  }
+
+  @Test func graphicsReplies() {
+    var p = InputParser()
+    #expect(p.feed(Array("\u{1b}_Gi=1004,p=1;ENOENT: image not found\u{1b}\\".utf8))
+      == [.graphicsReply(id: 1004, ok: false, message: "ENOENT: image not found")])
+  }
+
+  @Test func colorsAndAppearance() {
+    var p = InputParser()
+    #expect(p.feed(Array("\u{1b}]11;rgb:1717/1919/1e1e\u{1b}\\".utf8)) == [.color(.background, RGB(r: 0x17, g: 0x19, b: 0x1e))])
+    #expect(p.feed(Array("\u{1b}]4;3;rgb:ffff/0000/8080\u{7}".utf8)) == [.color(.palette(3), RGB(r: 0xff, g: 0, b: 0x80))])
+    #expect(p.feed(Array("\u{1b}[?997;1n".utf8)) == [.appearanceChanged(dark: true)])
+  }
+
+  @Test func keys() {
+    var p = InputParser()
+    #expect(p.feed(Array("jq\u{1b}[5~\u{1b}[A".utf8)) == [.key(.char("j")), .key(.char("q")), .key(.pageUp), .key(.up)])
+    #expect(p.feed(Array("\u{1b}[99;9u".utf8)) == [.key(.command("c"))])
+  }
+
+  @Test func loneEscapeWaitsForNextByteOrFlush() {
+    var p = InputParser()
+    #expect(p.feed([0x1b]) == [])
+    #expect(p.feed(Array("j".utf8)) == [.key(.escape), .key(.char("j"))])
+    #expect(p.feed([0x1b]) == [])
+    #expect(p.flush() == [.key(.escape)])
+    #expect(p.feed(Array("\u{1b}[27u".utf8)) == [.key(.escape)])
+  }
+
+  @Test func unrecognisedSequenceIsDropped() {
+    var p = InputParser()
+    #expect(p.feed(Array("\u{1b}[13;2uj".utf8)) == [.key(.char("j"))])
+  }
+
+  @Test func rexDefaultSize() {
+    #expect(PaneSize(columns: 80, rows: 24, widthPx: 640, heightPx: 384).isRexDefault)
+    #expect(!PaneSize(columns: 80, rows: 24, widthPx: 1280, heightPx: 720).isRexDefault)
+  }
+}

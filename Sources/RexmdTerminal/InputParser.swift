@@ -1,0 +1,321 @@
+/// An 8-bit-per-channel colour.
+public struct RGB: Equatable, Sendable {
+  public var r, g, b: UInt8
+
+  public init(r: UInt8, g: UInt8, b: UInt8) {
+    self.r = r
+    self.g = g
+    self.b = b
+  }
+}
+
+public enum Key: Equatable, Sendable {
+  case char(Character), up, down, pageUp, pageDown, home, end, escape, enter
+  /// A key pressed with Cmd and no other modifier.
+  case command(Character)
+}
+
+public enum MouseKind: Equatable, Sendable { case press, release, move, wheelUp, wheelDown }
+
+public struct MouseEvent: Equatable, Sendable {
+  public var kind: MouseKind
+  /// 0-based pixel position inside the pane.
+  public var xPx, yPx: Int
+
+  public init(kind: MouseKind, xPx: Int, yPx: Int) {
+    self.kind = kind
+    self.xPx = xPx
+    self.yPx = yPx
+  }
+}
+
+public enum ColorSlot: Equatable, Sendable { case foreground, background, palette(Int) }
+
+public enum InputEvent: Equatable, Sendable {
+  case key(Key), mouse(MouseEvent)
+  /// A kitty graphics protocol reply; `ok` is true when the message is `OK`.
+  case graphicsReply(id: UInt32, ok: Bool, message: String)
+  case color(ColorSlot, RGB)
+  case appearanceChanged(dark: Bool)
+}
+
+/// Turns the bytes the terminal sends into events.
+///
+/// Understands UTF-8 text, Enter, cursor and paging keys, kitty keyboard
+/// protocol keys (mode 1), SGR mouse reports with pixel coordinates, kitty
+/// graphics replies, OSC 4/10/11 colour replies and colour scheme reports.
+/// An incomplete sequence is kept for the next `feed`; a complete sequence it
+/// does not understand is dropped.
+public struct InputParser {
+  /// Bytes received but not yet turned into events: the start of a sequence or
+  /// of a UTF-8 character.
+  private var pending: [UInt8] = []
+
+  public init() {}
+
+  public mutating func feed(_ bytes: [UInt8]) -> [InputEvent] {
+    pending += bytes
+    var events: [InputEvent] = []
+    var i = 0
+    while i < pending.count, let (event, length) = Self.step(pending, at: i) {
+      if let event { events.append(event) }
+      i += length
+    }
+    pending.removeFirst(i)
+    return events
+  }
+
+  /// A lone ESC cannot be told apart from the start of a sequence until more
+  /// bytes arrive. Call this once no more bytes have come for a while: a
+  /// pending lone ESC becomes `.key(.escape)`. Other incomplete sequences are kept.
+  public mutating func flush() -> [InputEvent] {
+    guard pending == [esc] else { return [] }
+    pending = []
+    return [.key(.escape)]
+  }
+
+  /// An event (nil to drop the bytes) and how many bytes it used.
+  private typealias Step = (event: InputEvent?, length: Int)
+
+  /// Reads one event starting at `i`; nil when the bytes from `i` are incomplete.
+  private static func step(_ buf: [UInt8], at i: Int) -> Step? {
+    let byte = buf[i]
+    switch byte {
+    case esc: return escapeSequence(buf, at: i)
+    case 0x0D: return (.key(.enter), 1)
+    case 0x20...0x7E: return (.key(.char(Character(Unicode.Scalar(byte)))), 1)
+    case 0x80...: return utf8Character(buf, at: i)
+    default: return (nil, 1)
+    }
+  }
+
+  private static func escapeSequence(_ buf: [UInt8], at i: Int) -> Step? {
+    guard i + 1 < buf.count else { return nil }
+    switch buf[i + 1] {
+    case UInt8(ascii: "["):
+      return controlSequence(buf, at: i)
+    case UInt8(ascii: "O"):
+      guard i + 2 < buf.count else { return nil }
+      let final = buf[i + 2]
+      guard (0x40...0x7E).contains(final) else { return (nil, 2) }
+      return (cursorKey(final).map { .key($0) }, 3)
+    case UInt8(ascii: "]"):
+      return stringSequence(buf, at: i, belEnds: true, event: osc)
+    case UInt8(ascii: "_"):
+      return stringSequence(buf, at: i, belEnds: false, event: apc)
+    case UInt8(ascii: "P"), UInt8(ascii: "X"), UInt8(ascii: "^"):
+      return stringSequence(buf, at: i, belEnds: false) { _ in nil }
+    default:
+      return (.key(.escape), 1)
+    }
+  }
+
+  /// `ESC [` parameters and a final byte. A byte that cannot belong to the
+  /// sequence ends it early; the bytes before it are dropped.
+  private static func controlSequence(_ buf: [UInt8], at i: Int) -> Step? {
+    var j = i + 2
+    while j < buf.count {
+      switch buf[j] {
+      case 0x20...0x3F: j += 1
+      case 0x40...0x7E: return (csi(buf[(i + 2)..<j], final: buf[j]), j + 1 - i)
+      default: return (nil, j - i)
+      }
+    }
+    return nil
+  }
+
+  /// A string sequence (OSC, APC, DCS, SOS, PM) ended by ST (`ESC \`), or by BEL
+  /// when `belEnds`. An ESC followed by anything else cancels it, and parsing
+  /// resumes at that ESC.
+  private static func stringSequence(
+    _ buf: [UInt8], at i: Int, belEnds: Bool, event: (ArraySlice<UInt8>) -> InputEvent?
+  ) -> Step? {
+    var j = i + 2
+    while j < buf.count {
+      if buf[j] == 0x07 && belEnds { return (event(buf[(i + 2)..<j]), j + 1 - i) }
+      if buf[j] == esc {
+        guard j + 1 < buf.count else { return nil }
+        guard buf[j + 1] == UInt8(ascii: "\\") else { return (nil, j - i) }
+        return (event(buf[(i + 2)..<j]), j + 2 - i)
+      }
+      j += 1
+    }
+    return nil
+  }
+
+  private static func utf8Character(_ buf: [UInt8], at i: Int) -> Step? {
+    let lead = buf[i]
+    let length: Int, minimum: UInt32
+    switch lead {
+    case 0xC2...0xDF: (length, minimum) = (2, 0x80)
+    case 0xE0...0xEF: (length, minimum) = (3, 0x800)
+    case 0xF0...0xF4: (length, minimum) = (4, 0x10000)
+    default: return (nil, 1)
+    }
+    var value = UInt32(lead & (0x7F >> length))
+    for k in 1..<length {
+      guard i + k < buf.count else { return nil }
+      let byte = buf[i + k]
+      guard byte & 0xC0 == 0x80 else { return (nil, k) }
+      value = value << 6 | UInt32(byte & 0x3F)
+    }
+    guard value >= minimum, let scalar = Unicode.Scalar(value),
+      scalar.properties.generalCategory != .control
+    else { return (nil, length) }
+    return (.key(.char(Character(scalar))), length)
+  }
+
+  private static func cursorKey(_ final: UInt8) -> Key? {
+    switch final {
+    case UInt8(ascii: "A"): .up
+    case UInt8(ascii: "B"): .down
+    case UInt8(ascii: "H"): .home
+    case UInt8(ascii: "F"): .end
+    default: nil
+    }
+  }
+
+  // MARK: - Sequence contents
+
+  private static func csi(_ params: ArraySlice<UInt8>, final: UInt8) -> InputEvent? {
+    var text = Substring(String(decoding: params, as: UTF8.self))
+    var prefix: Character?
+    if let first = text.first, "<=>?".contains(first) {
+      prefix = first
+      text = text.dropFirst()
+    }
+    let fields = text.isEmpty ? [] : text.split(separator: ";", omittingEmptySubsequences: false)
+
+    /// The first `:`-separated number of field `n`; `fallback` when the field is
+    /// missing or empty, nil when it is not a non-negative number.
+    func param(_ n: Int, _ fallback: Int? = nil) -> Int? {
+      guard n < fields.count, let text = fields[n].split(separator: ":").first, !text.isEmpty else {
+        return fallback
+      }
+      guard let value = Int(text), value >= 0 else { return nil }
+      return value
+    }
+    /// Kitty keyboard modifier bits from field 1 (shift 1, alt 2, ctrl 4,
+    /// super 8), ignoring caps lock and num lock.
+    func modifiers() -> Int? {
+      guard let encoded = param(1, 1), encoded >= 1 else { return nil }
+      return (encoded - 1) & ~(64 | 128)
+    }
+
+    switch (prefix, final) {
+    case ("<", UInt8(ascii: "M")), ("<", UInt8(ascii: "m")):
+      guard fields.count == 3, let button = param(0), let x = param(1), let y = param(2) else { return nil }
+      return mouse(button: button, x: x, y: y, released: final == UInt8(ascii: "m")).map { .mouse($0) }
+    case ("?", UInt8(ascii: "n")):
+      guard param(0) == 997 else { return nil }
+      switch param(1) {
+      case 1: return .appearanceChanged(dark: true)
+      case 2: return .appearanceChanged(dark: false)
+      default: return nil
+      }
+    case (nil, UInt8(ascii: "u")):
+      guard let code = param(0), let mods = modifiers() else { return nil }
+      return kittyKey(code: code, modifiers: mods).map { .key($0) }
+    case (nil, UInt8(ascii: "~")):
+      guard modifiers() == 0 else { return nil }
+      switch param(0) {
+      case 1, 7: return .key(.home)
+      case 4, 8: return .key(.end)
+      case 5: return .key(.pageUp)
+      case 6: return .key(.pageDown)
+      default: return nil
+      }
+    case (nil, _):
+      guard param(0, 1) == 1, modifiers() == 0 else { return nil }
+      return cursorKey(final).map { .key($0) }
+    default:
+      return nil
+    }
+  }
+
+  /// An SGR mouse report: button code bits are the button (low 2 bits), shift 4,
+  /// alt 8, ctrl 16, motion 32 and wheel 64. Coordinates are 1-based pixels.
+  /// Press and release are reported for the left button only.
+  private static func mouse(button: Int, x: Int, y: Int, released: Bool) -> MouseEvent? {
+    let kind: MouseKind
+    if button & 64 != 0 {
+      guard !released else { return nil }
+      switch button & 3 {
+      case 0: kind = .wheelUp
+      case 1: kind = .wheelDown
+      default: return nil
+      }
+    } else if button & 32 != 0 {
+      kind = .move
+    } else {
+      guard button & 3 == 0 else { return nil }
+      kind = released ? .release : .press
+    }
+    return MouseEvent(kind: kind, xPx: x - 1, yPx: y - 1)
+  }
+
+  /// A kitty keyboard protocol `CSI code ; modifiers u` key.
+  private static func kittyKey(code: Int, modifiers: Int) -> Key? {
+    switch (code, modifiers) {
+    case (27, 0): return .escape
+    case (13, 0): return .enter
+    case (_, 8):
+      guard let value = UInt32(exactly: code), let scalar = Unicode.Scalar(value),
+        ![.control, .privateUse].contains(scalar.properties.generalCategory)
+      else { return nil }
+      return .command(Character(scalar))
+    default:
+      return nil
+    }
+  }
+
+  /// OSC 10 (foreground), 11 (background) and 4 (palette) colour replies.
+  private static func osc(_ content: ArraySlice<UInt8>) -> InputEvent? {
+    let parts = String(decoding: content, as: UTF8.self).split(separator: ";", omittingEmptySubsequences: false)
+    guard let code = parts.first else { return nil }
+    switch (code, parts.count) {
+    case ("10", 2): return rgb(parts[1]).map { .color(.foreground, $0) }
+    case ("11", 2): return rgb(parts[1]).map { .color(.background, $0) }
+    case ("4", 3):
+      guard let index = Int(parts[1]), index >= 0 else { return nil }
+      return rgb(parts[2]).map { .color(.palette(index), $0) }
+    default: return nil
+    }
+  }
+
+  /// `rgb:R/G/B` with 1 to 4 hex digits per channel, scaled to 8 bits.
+  private static func rgb(_ text: Substring) -> RGB? {
+    guard text.hasPrefix("rgb:") else { return nil }
+    let channels = text.dropFirst(4).split(separator: "/", omittingEmptySubsequences: false)
+    guard channels.count == 3 else { return nil }
+    var values: [UInt8] = []
+    for channel in channels {
+      guard (1...4).contains(channel.count), channel.allSatisfy(\.isHexDigit),
+        let value = UInt32(channel, radix: 16)
+      else { return nil }
+      let max = (UInt32(1) << (4 * channel.count)) - 1
+      values.append(UInt8((value * 255 + max / 2) / max))
+    }
+    return RGB(r: values[0], g: values[1], b: values[2])
+  }
+
+  /// A kitty graphics reply: `G` control keys `;` message.
+  private static func apc(_ content: ArraySlice<UInt8>) -> InputEvent? {
+    let text = String(decoding: content, as: UTF8.self)
+    guard text.hasPrefix("G") else { return nil }
+    let body = text.dropFirst()
+    let control: Substring, message: Substring
+    if let semicolon = body.firstIndex(of: ";") {
+      (control, message) = (body[..<semicolon], body[body.index(after: semicolon)...])
+    } else {
+      (control, message) = (body, "")
+    }
+    for pair in control.split(separator: ",") where pair.hasPrefix("i=") {
+      guard let id = UInt32(pair.dropFirst(2)) else { return nil }
+      return .graphicsReply(id: id, ok: message == "OK", message: String(message))
+    }
+    return nil
+  }
+}
+
+private let esc: UInt8 = 0x1B
