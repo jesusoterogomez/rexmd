@@ -1,0 +1,82 @@
+import AppKit
+import RexmdDocument
+import RexmdTerminal
+
+/// The colours a page is drawn in, taken from the terminal's theme.
+public struct Theme: Equatable, Sendable {
+  public var background, foreground, muted, accent, codeBackground, border: RGB
+  /// The 16 ANSI colours: 0–7 normal, 8–15 bright. Index 4 is blue.
+  public var palette: [RGB]
+  public var isDark: Bool
+
+  /// Derives the other colours from the terminal's foreground, background and palette.
+  /// `palette` must hold 16 entries.
+  public init(foreground: RGB, background: RGB, palette: [RGB]) {
+    precondition(palette.count == 16, "a theme palette has 16 colours")
+    self.foreground = foreground
+    self.background = background
+    self.palette = palette
+    isDark = background.luma < 0.5
+    muted = foreground.blended(toward: background, by: 0.45)
+    codeBackground = background.blended(toward: foreground, by: 0.06)
+    border = background.blended(toward: foreground, by: 0.14)
+    accent = palette[4]
+  }
+
+  /// Used until the terminal reports its colours.
+  public static let fallbackDark = Theme(
+    foreground: RGB(r: 220, g: 223, b: 228), background: RGB(r: 30, g: 32, b: 36),
+    palette: [
+      RGB(r: 40, g: 42, b: 46), RGB(r: 224, g: 108, b: 117), RGB(r: 152, g: 195, b: 121), RGB(r: 229, g: 192, b: 123),
+      RGB(r: 97, g: 175, b: 239), RGB(r: 198, g: 120, b: 221), RGB(r: 86, g: 182, b: 194), RGB(r: 200, g: 204, b: 212),
+      RGB(r: 92, g: 99, b: 112), RGB(r: 240, g: 128, b: 136), RGB(r: 170, g: 214, b: 140), RGB(r: 240, g: 206, b: 140),
+      RGB(r: 125, g: 190, b: 245), RGB(r: 214, g: 146, b: 232), RGB(r: 110, g: 200, b: 212), RGB(r: 236, g: 239, b: 244),
+    ])
+
+  /// The colour of a GitHub alert's bar, title and tint.
+  func color(for alert: AlertKind) -> RGB {
+    switch alert {
+    case .note: palette[4]
+    case .tip: palette[2]
+    case .important: palette[5]
+    case .warning: palette[3]
+    case .caution: palette[1]
+    }
+  }
+
+  /// The colour of a highlight.js scope such as `keyword` or `title.function`.
+  func color(forScope scope: String) -> RGB {
+    switch scope.split(separator: ".").first.map(String.init) ?? scope {
+    case "keyword": palette[5]
+    case "string": palette[2]
+    case "comment": muted
+    case "number", "literal": palette[3]
+    case "title", "function": palette[4]
+    case "type", "built_in": palette[6]
+    default: foreground
+    }
+  }
+}
+
+extension RGB {
+  /// Perceived brightness from 0 to 1: Rec. 709 weights on the gamma-encoded channels.
+  var luma: Double {
+    (0.2126 * Double(r) + 0.7152 * Double(g) + 0.0722 * Double(b)) / 255
+  }
+
+  /// This colour moved `fraction` of the way toward `other`, channel by channel.
+  func blended(toward other: RGB, by fraction: Double) -> RGB {
+    func mix(_ a: UInt8, _ b: UInt8) -> UInt8 {
+      UInt8((Double(a) + (Double(b) - Double(a)) * fraction).rounded())
+    }
+    return RGB(r: mix(r, other.r), g: mix(g, other.g), b: mix(b, other.b))
+  }
+
+  var cgColor: CGColor {
+    CGColor(srgbRed: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: 1)
+  }
+
+  var nsColor: NSColor {
+    NSColor(srgbRed: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: 1)
+  }
+}

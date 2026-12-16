@@ -1,0 +1,310 @@
+import AppKit
+import RexmdDocument
+
+public enum PageKind: Sendable {
+  case preview, raw
+}
+
+/// Supplies the images a page shows.
+public protocol ImageProviding: Sendable {
+  func image(source: String) -> CGImage?
+}
+
+/// A highlighted stretch of a code block. `range` counts UTF-16 code units from the start of the code.
+public struct HighlightToken: Equatable, Sendable {
+  public var range: Range<Int>
+  /// A highlight.js scope, such as `keyword` or `title.function`.
+  public var scope: String
+
+  public init(range: Range<Int>, scope: String) {
+    self.range = range
+    self.scope = scope
+  }
+}
+
+/// Syntax-highlighting results for code blocks, by language and code text.
+public final class HighlightStore: @unchecked Sendable {
+  public init() {}
+
+  /// The tokens for `code` in `language`, or `nil` when none are known yet. Nothing is highlighted yet;
+  /// the highlighter fills the store in a later task.
+  public func tokens(language: String, code: String) -> [HighlightToken]? {
+    nil
+  }
+}
+
+/// A document laid out for drawing, in device pixels with y increasing downward.
+///
+/// The text is built and laid out from the top. The source's first 2,000 lines are built when the page is
+/// made; the rest is built as layout reaches it, or in `continueLayout(budget:)`. Until everything is laid out,
+/// heights and positions below the laid-out part are estimates from the average height per character so far.
+@MainActor
+public final class Page {
+  public let kind: PageKind
+  private let theme: Theme
+  private let typography: Typography
+  private let storage = NSTextStorage()
+  private let layoutManager = PageLayoutManager()
+  private let container: NSTextContainer
+  private var builder: AttributedBuilder
+  /// Top-level blocks not built yet.
+  private var pending: ArraySlice<Block>
+  private let lineCount: Int
+  /// The last source line of any built top-level block.
+  private var builtThroughLine = 0
+  /// Every block's characters and source lines, in page order.
+  private var spans: [BlockSpan] = []
+  /// False when a block comes before one with lower line numbers, as footnote definitions can.
+  private var spansAreInLineOrder = true
+  /// Every link's characters and destination, in page order. Links are not followed yet.
+  private(set) var links: [PageLink] = []
+  /// Characters before this one are laid out.
+  private var laidCharacters = 0
+  /// The bottom of the laid-out text, from the top of the text container.
+  private var laidHeight: CGFloat = 0
+  /// The page position of the text container's top: the top margin, plus room for a decoration that
+  /// reaches above the first line, such as the front-matter table's border.
+  private var textTop: CGFloat = 0
+
+  /// Source lines built when the page is made.
+  private static let initialLines = 2_000
+  /// Source lines built at a time once layout reaches the end of the built text.
+  private static let batchLines = 100
+  /// Characters laid out at a time.
+  private static let layoutChunk = 1_000
+
+  public init(
+    preview document: Document, theme: Theme, metrics: LayoutMetrics, images: any ImageProviding,
+    highlights: HighlightStore
+  ) {
+    kind = .preview
+    self.theme = theme
+    typography = Typography(metrics: metrics)
+    lineCount = document.lineCount
+    pending = document.blocks[...]
+    builder = AttributedBuilder(
+      document: document, theme: theme, typography: typography, images: images, highlights: highlights)
+    container = NSTextContainer(size: CGSize(width: typography.contentWidth, height: .greatestFiniteMagnitude))
+    container.lineFragmentPadding = 0
+    layoutManager.allowsNonContiguousLayout = true
+    // Layout happens only when asked for, so its cost lands where the caller expects it.
+    layoutManager.backgroundLayoutEnabled = false
+    layoutManager.cornerRadius = typography.codeCornerRadius
+    layoutManager.barWidth = typography.barWidth
+    layoutManager.ruleThickness = typography.ruleThickness
+    layoutManager.hairline = typography.hairline
+    layoutManager.addTextContainer(container)
+    storage.addLayoutManager(layoutManager)
+    buildBlocks(startingAtOrBefore: Self.initialLines, until: nil)
+    textTop = typography.margin + builder.leadingPad
+    // A first measured stretch gives the height estimate its average.
+    layOutNextChunk()
+  }
+
+  /// The page's height: margins and the laid-out text, plus an estimate for the rest until layout completes.
+  public var heightPx: Int {
+    let content = estimatedY(forCharacter: storage.length + estimatedUnbuiltCharacters)
+    return max(1, Int((textTop + content + typography.margin).rounded(.up)))
+  }
+
+  public var isLayoutComplete: Bool {
+    pending.isEmpty && laidCharacters >= storage.length
+  }
+
+  /// Lays out the page from the top until the text reaches page position `y`, or to the end for `.infinity`.
+  public func ensureLayout(throughY y: Double) {
+    guard y.isFinite else {
+      buildBlocks(startingAtOrBefore: nil, until: nil)
+      layoutManager.ensureLayout(forCharacterRange: NSRange(location: 0, length: storage.length))
+      refreshLaidState()
+      return
+    }
+    let target = CGFloat(y) - textTop
+    while laidHeight < target {
+      if laidCharacters < storage.length {
+        layOutNextChunk()
+      } else if !pending.isEmpty {
+        buildBlocks(startingAtOrBefore: builtThroughLine + Self.batchLines, until: nil)
+      } else {
+        break
+      }
+    }
+  }
+
+  /// Builds and lays out more of the page for about `budget`, at least one step. Returns true when the page
+  /// is complete.
+  @discardableResult public func continueLayout(budget: Duration) -> Bool {
+    let clock = ContinuousClock()
+    let deadline = clock.now.advanced(by: budget)
+    while !isLayoutComplete {
+      let started = clock.now
+      if laidCharacters < storage.length {
+        layOutNextChunk()
+      } else {
+        buildBlocks(startingAtOrBefore: builtThroughLine + Self.batchLines, until: deadline)
+      }
+      // Stop when another step costing as much as this one would run past the deadline.
+      let now = clock.now
+      if now + (now - started) > deadline { break }
+    }
+    return isLayoutComplete
+  }
+
+  /// The page position of the top of source line `line`. A line between blocks maps to the next block's top.
+  public func y(forSourceLine line: Int) -> Double {
+    let y: CGFloat
+    if let index = spanIndex(forLine: line) {
+      let span = spans[index]
+      let (top, bottom) = verticalExtent(of: span)
+      let lineCount = span.lines.end - span.lines.start + 1
+      let fraction = CGFloat(max(0, line - span.lines.start)) / CGFloat(lineCount)
+      y = top + fraction * (bottom - top)
+    } else if pending.isEmpty {
+      y = laidHeight
+    } else {
+      let character = CGFloat(storage.length) + CGFloat(line - builtThroughLine) * charactersPerLine
+      y = estimatedY(forCharacter: character)
+    }
+    return Double(textTop + y)
+  }
+
+  /// The source line shown at page position `y`.
+  public func sourceLine(atY y: Double) -> Int {
+    guard !spans.isEmpty else { return 1 }
+    let target = CGFloat(y) - textTop
+    // The last span whose top is at or above the target.
+    var low = 0, high = spans.count
+    while low < high {
+      let middle = (low + high) / 2
+      if verticalExtent(of: spans[middle]).top <= target { low = middle + 1 } else { high = middle }
+    }
+    guard low > 0 else { return spans[0].lines.start }
+    let index = low - 1
+    let span = spans[index]
+    let (top, bottom) = verticalExtent(of: span)
+    if target < bottom {
+      let lineCount = span.lines.end - span.lines.start + 1
+      let offset = Int((target - top) / (bottom - top) * CGFloat(lineCount))
+      return span.lines.start + min(max(offset, 0), lineCount - 1)
+    }
+    if index == spans.count - 1, !pending.isEmpty, heightPerCharacter > 0, charactersPerLine > 0 {
+      let character = CGFloat(laidCharacters) + (target - laidHeight) / heightPerCharacter
+      let line = builtThroughLine + Int((character - CGFloat(storage.length)) / charactersPerLine)
+      return min(max(line, span.lines.end), max(lineCount, span.lines.end))
+    }
+    return span.lines.end
+  }
+
+  /// Draws the part of the page in `rect`, given in page pixels, so that `rect`'s top-left corner lands on the
+  /// context's origin. The context's user space must have its origin at the top-left with y increasing downward.
+  /// Fills `rect` with the background, then draws block decorations, then text.
+  public func draw(rect: CGRect, in context: CGContext) {
+    ensureLayout(throughY: Double(rect.maxY))
+    context.saveGState()
+    defer { context.restoreGState() }
+    context.translateBy(x: -rect.minX, y: -rect.minY)
+    context.clip(to: rect)
+    context.setFillColor(theme.background.cgColor)
+    context.fill(rect)
+
+    let origin = CGPoint(x: typography.contentX, y: textTop)
+    let glyphs = layoutManager.glyphRange(
+      forBoundingRectWithoutAdditionalLayout: rect.offsetBy(dx: -origin.x, dy: -origin.y), in: container)
+    guard glyphs.length > 0 else { return }
+    NSGraphicsContext.saveGraphicsState()
+    defer { NSGraphicsContext.restoreGraphicsState() }
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+    layoutManager.drawBackground(forGlyphRange: glyphs, at: origin)
+    layoutManager.drawGlyphs(forGlyphRange: glyphs, at: origin)
+  }
+
+  // MARK: Building
+
+  /// Builds pending top-level blocks, at least one, while they start at or before `line` (all when `nil`)
+  /// and the clock is before `deadline`, then appends them to the text.
+  private func buildBlocks(startingAtOrBefore line: Int?, until deadline: ContinuousClock.Instant?) {
+    guard !pending.isEmpty else { return }
+    let clock = ContinuousClock()
+    repeat {
+      let block = pending.removeFirst()
+      builder.append(block)
+      builtThroughLine = max(builtThroughLine, block.lines.end)
+    } while !pending.isEmpty && line.map({ pending[pending.startIndex].lines.start <= $0 }) ?? true
+      && deadline.map({ clock.now < $0 }) ?? true
+    let batch = builder.finishBatch()
+    if spansAreInLineOrder, let previous = spans.last, let next = batch.spans.first {
+      spansAreInLineOrder = next.lines.start >= previous.lines.end
+    }
+    if spansAreInLineOrder {
+      spansAreInLineOrder = zip(batch.spans, batch.spans.dropFirst()).allSatisfy { $1.lines.start >= $0.lines.end }
+    }
+    spans += batch.spans
+    links += batch.links
+    storage.append(batch.text)
+  }
+
+  // MARK: Layout state
+
+  private func layOutNextChunk() {
+    guard laidCharacters < storage.length else { return }
+    let length = min(Self.layoutChunk, storage.length - laidCharacters)
+    layoutManager.ensureLayout(forCharacterRange: NSRange(location: laidCharacters, length: length))
+    refreshLaidState()
+  }
+
+  private func refreshLaidState() {
+    laidCharacters = layoutManager.firstUnlaidCharacterIndex()
+    laidHeight = laidCharacters > 0 ? lineFragment(ofCharacter: laidCharacters - 1).maxY : 0
+  }
+
+  private func lineFragment(ofCharacter character: Int) -> CGRect {
+    let glyph = layoutManager.glyphIndexForCharacter(at: character)
+    return layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil, withoutAdditionalLayout: true)
+  }
+
+  private var heightPerCharacter: CGFloat {
+    laidCharacters > 0 ? laidHeight / CGFloat(laidCharacters) : 0
+  }
+
+  private var charactersPerLine: CGFloat {
+    builtThroughLine > 0 ? CGFloat(storage.length) / CGFloat(builtThroughLine) : 0
+  }
+
+  /// Characters expected from the blocks not built yet, from the source lines they cover.
+  private var estimatedUnbuiltCharacters: Int {
+    pending.isEmpty ? 0 : Int(CGFloat(max(0, lineCount - builtThroughLine)) * charactersPerLine)
+  }
+
+  /// The y of character `character` from the top of the text container, past the laid-out text: the laid-out
+  /// height plus the characters beyond it at the average height per character so far.
+  private func estimatedY(forCharacter character: Int) -> CGFloat {
+    estimatedY(forCharacter: CGFloat(character))
+  }
+
+  private func estimatedY(forCharacter character: CGFloat) -> CGFloat {
+    laidHeight + max(0, character - CGFloat(laidCharacters)) * heightPerCharacter
+  }
+
+  /// The top and bottom of `span`'s line fragments, from the top of the text container.
+  private func verticalExtent(of span: BlockSpan) -> (top: CGFloat, bottom: CGFloat) {
+    let first = span.characters.location, last = span.characters.upperBound - 1
+    let top = first < laidCharacters ? lineFragment(ofCharacter: first).minY : estimatedY(forCharacter: first)
+    let bottom =
+      last < laidCharacters ? lineFragment(ofCharacter: last).maxY : estimatedY(forCharacter: span.characters.upperBound)
+    return (top, bottom)
+  }
+
+  /// The block holding `line`, or else the first block after it; `nil` when every built block is above it.
+  private func spanIndex(forLine line: Int) -> Int? {
+    if spansAreInLineOrder {
+      var low = 0, high = spans.count
+      while low < high {
+        let middle = (low + high) / 2
+        if spans[middle].lines.end < line { low = middle + 1 } else { high = middle }
+      }
+      return low < spans.count ? low : nil
+    }
+    if let holding = spans.firstIndex(where: { $0.lines.start <= line && line <= $0.lines.end }) { return holding }
+    return spans.indices.filter { spans[$0].lines.start > line }.min { spans[$0].lines.start < spans[$1].lines.start }
+  }
+}
