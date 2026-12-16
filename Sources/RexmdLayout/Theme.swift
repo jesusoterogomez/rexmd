@@ -33,6 +33,16 @@ public struct Theme: Equatable, Sendable {
       RGB(r: 125, g: 190, b: 245), RGB(r: 214, g: 146, b: 232), RGB(r: 110, g: 200, b: 212), RGB(r: 236, g: 239, b: 244),
     ])
 
+  /// Used until the terminal reports its colours, when the terminal is known to be light.
+  public static let fallbackLight = Theme(
+    foreground: RGB(r: 36, g: 41, b: 47), background: RGB(r: 255, g: 255, b: 255),
+    palette: [
+      RGB(r: 56, g: 58, b: 66), RGB(r: 202, g: 18, b: 67), RGB(r: 56, g: 132, b: 56), RGB(r: 160, g: 106, b: 0),
+      RGB(r: 34, g: 98, b: 220), RGB(r: 150, g: 36, b: 160), RGB(r: 0, g: 120, b: 150), RGB(r: 160, g: 161, b: 167),
+      RGB(r: 105, g: 108, b: 119), RGB(r: 228, g: 86, b: 73), RGB(r: 80, g: 161, b: 79), RGB(r: 193, g: 132, b: 1),
+      RGB(r: 64, g: 120, b: 242), RGB(r: 166, g: 38, b: 164), RGB(r: 1, g: 132, b: 188), RGB(r: 250, g: 250, b: 250),
+    ])
+
   /// The colour of a GitHub alert's bar, title and tint.
   func color(for alert: AlertKind) -> RGB {
     switch alert {

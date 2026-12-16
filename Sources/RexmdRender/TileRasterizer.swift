@@ -1,0 +1,49 @@
+import CoreGraphics
+import RexmdLayout
+
+/// Draws a page as tiles: bands `tileHeightPx` tall and the page's width, numbered from 0 at the top.
+public enum TileRasterizer {
+  public static let tileHeightPx = 512
+
+  /// Draws tile `index` of `page` into `buffer`, which must hold widthPx * tileHeightPx * 4 bytes. RGBA, opaque.
+  ///
+  /// Four bytes per pixel, red first and alpha 255, sRGB; the top row first, `widthPx * 4` bytes per row. Every byte
+  /// is written, including below the end of the page, which is the page's background, so a buffer can be reused.
+  /// Lays out the page through the tile's bottom first, as `Page.draw(rect:in:)` does.
+  @MainActor public static func draw(page: Page, index: Int, widthPx: Int, into buffer: UnsafeMutableRawPointer) {
+    precondition(widthPx > 0 && index >= 0, "a tile has a positive width and a non-negative index")
+    guard
+      let context = CGContext(
+        data: buffer, width: widthPx, height: tileHeightPx, bitsPerComponent: 8, bytesPerRow: widthPx * 4,
+        space: sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { preconditionFailure("an 8-bit sRGB RGBA context of \(widthPx)x\(tileHeightPx) px is always supported") }
+    // The first row in memory is the context's top; flip so y grows downward from there, as `Page.draw` expects.
+    context.translateBy(x: 0, y: CGFloat(tileHeightPx))
+    context.scaleBy(x: 1, y: -1)
+    let rect = CGRect(x: 0, y: index * tileHeightPx, width: widthPx, height: tileHeightPx)
+    page.draw(rect: rect, in: context)
+  }
+
+  /// The tiles a page `pageHeightPx` tall needs; at least one. `Page.heightPx` is an estimate until the page is laid
+  /// out whole, so the count can change as layout proceeds.
+  public static func tileCount(pageHeightPx: Int) -> Int {
+    max(1, (pageHeightPx + tileHeightPx - 1) / tileHeightPx)
+  }
+
+  /// Tile indexes whose pixels intersect `rect` (page pixel coordinates).
+  ///
+  /// Empty for a rect with no area, including one whose width or height is negative, and for one wholly above the
+  /// page. Not bounded below by the page's end, whose height the rect does not know.
+  public static func tileIndexes(intersecting rect: CGRect) -> Range<Int> {
+    guard rect.size.width > 0, rect.size.height > 0 else { return 0..<0 }
+    let top = max(0, rect.minY), bottom = rect.maxY
+    guard bottom > top else { return 0..<0 }
+    let height = CGFloat(tileHeightPx)
+    // Clamped before converting, so a huge rect cannot overflow `Int`.
+    let limit = CGFloat(Int.max / 2)
+    let first = Int(min((top / height).rounded(.down), limit)), end = Int(min((bottom / height).rounded(.up), limit))
+    return first..<max(first, end)
+  }
+
+  private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+}
