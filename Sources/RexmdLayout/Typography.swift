@@ -78,6 +78,8 @@ struct Typography {
   var frontMatterPaddingY: CGFloat { px(5) }
   var frontMatterCornerRadius: CGFloat { px(6) }
   var hairline: CGFloat { max(1, (unit / 2).rounded()) }
+  var tableCellPaddingX: CGFloat { px(8) }
+  var tableCellPaddingY: CGFloat { px(5) }
 
   // MARK: Fonts
 

@@ -27,10 +27,8 @@ struct BuiltBatch {
 /// block is built by its own function, called from `appendBlock(_:_:)`.
 @MainActor
 struct AttributedBuilder {
-  private let document: Document
   private let theme: Theme
   private let typography: Typography
-  /// Kept for the image attachments that replace alt text in a later task.
   private let images: any ImageProviding
   private let highlights: HighlightStore
 
@@ -45,15 +43,13 @@ struct AttributedBuilder {
   private var pendingPadBefore: CGFloat = 0
   /// A list marker or footnote label waiting for the first paragraph of its item.
   private var pendingMarker: Marker?
-  private var sourceLines: [Substring]?
   /// Padding above the page's first paragraph. TextKit drops space before the first paragraph in a
   /// container, so the page adds this above the text itself.
   private(set) var leadingPad: CGFloat = 0
   private var attributesCache: [TextStyle: [NSAttributedString.Key: Any]] = [:]
   private var paragraphStyleCache: [ParagraphSpec: NSParagraphStyle] = [:]
 
-  init(document: Document, theme: Theme, typography: Typography, images: any ImageProviding, highlights: HighlightStore) {
-    self.document = document
+  init(theme: Theme, typography: Typography, images: any ImageProviding, highlights: HighlightStore) {
     self.theme = theme
     self.typography = typography
     self.images = images
@@ -87,7 +83,7 @@ struct AttributedBuilder {
     case .blockQuote(let blocks): appendQuote(blocks, context)
     case .alert(let kind, let blocks): appendAlert(kind, blocks: blocks, lines: block.lines, context)
     case .list(let ordered, let start, let items): appendList(ordered: ordered, start: start, items: items, context)
-    case .table: appendTable(lines: block.lines, context)
+    case .table(let table): appendTable(table, lines: block.lines, context)
     case .thematicBreak: appendRule(lines: block.lines, context)
     case .footnoteDefinition(let label, let blocks): appendFootnoteDefinition(label, blocks: blocks, lines: block.lines, context)
     case .frontMatter(let entries): appendFrontMatter(entries, lines: block.lines, context)
@@ -104,16 +100,54 @@ struct AttributedBuilder {
     endParagraph(start: start, spec: spec, newlineStyle: style, lines: lines)
   }
 
+  /// A paragraph of only images, apart from spaces and line breaks, shows the images; any other paragraph shows
+  /// its images' alt text.
   private mutating func appendParagraph(_ content: [Inline], lines: LineRange?, _ context: Context) {
     let style = TextStyle(size: typography.bodySize, color: context.color)
     let start = output.length
     let spec = beginParagraph(context)
-    appendInlines(content, style)
+    if Self.isImagesOnly(content) {
+      for inline in content {
+        if case .image(let source, let alt) = inline {
+          appendImage(source: source, alt: alt, style, context)
+        } else {
+          appendInlines([inline], style)
+        }
+      }
+    } else {
+      appendInlines(content, style)
+    }
     endParagraph(start: start, spec: spec, newlineStyle: style, lines: lines)
   }
 
-  /// A code block, or until tables are drawn as tables, a table's source: monospaced lines in a rounded box,
-  /// cut off at the right edge rather than wrapped.
+  /// The image at its natural size, scaled down to fit the content column; its alt text in `muted` when the
+  /// source yields no image.
+  private mutating func appendImage(source: String, alt: String, _ style: TextStyle, _ context: Context) {
+    guard let picture = images.image(source: source) else {
+      var muted = style
+      muted.color = theme.muted.packed
+      append(alt, muted)
+      return
+    }
+    let cell = ImageAttachmentCell(
+      picture: picture, pixelsPerPoint: typography.px(1), maximumWidth: typography.contentWidth - context.indent)
+    appendAttachment(cell, style)
+  }
+
+  private static func isImagesOnly(_ content: [Inline]) -> Bool {
+    var hasImage = false
+    for inline in content {
+      switch inline {
+      case .image: hasImage = true
+      case .softBreak, .lineBreak: continue
+      case .text(let text) where text.allSatisfy(\.isWhitespace): continue
+      default: return false
+      }
+    }
+    return hasImage
+  }
+
+  /// A code block: monospaced lines in a rounded box, cut off at the right edge rather than wrapped.
   private mutating func appendCodeBox(_ text: String, language: String?, lines: LineRange, _ context: Context) {
     flushMarker(context)
     let block = beginDecoratedBlock(padding: typography.codePaddingY)
@@ -195,9 +229,23 @@ struct AttributedBuilder {
     setTrailingGap(context.gap)
   }
 
-  /// Until tables are drawn as grids, a table shows its Markdown source in a code box.
-  private mutating func appendTable(lines: LineRange, _ context: Context) {
-    appendCodeBox(sourceText(lines), language: nil, lines: lines, context)
+  /// A grid in a paragraph of its own: the header row bold on `codeBackground`, `border` lines one pixel thick.
+  private mutating func appendTable(_ table: TableData, lines: LineRange, _ context: Context) {
+    let bodyStyle = TextStyle(size: typography.bodySize, color: context.color)
+    let headerStyle = TextStyle(size: typography.bodySize, color: context.color, bold: true)
+    let font = typography.font(size: typography.bodySize, bold: false, italic: false, monospaced: false)
+    let cell = TableAttachmentCell(
+      header: table.header.map { inlineText($0, headerStyle) },
+      rows: table.rows.map { row in row.map { inlineText($0, bodyStyle) } },
+      alignments: table.alignments, maximumWidth: typography.contentWidth - context.indent,
+      style: TableAttachmentCell.Style(
+        paddingX: typography.tableCellPaddingX, paddingY: typography.tableCellPaddingY, line: 1,
+        border: theme.border.cgColor, headerFill: theme.codeBackground.cgColor,
+        minimumTextHeight: (font.ascender - font.descender + font.leading).rounded(.up)))
+    let start = output.length
+    let spec = beginParagraph(context)
+    appendAttachment(cell, bodyStyle)
+    endParagraph(start: start, spec: spec, newlineStyle: bodyStyle, lines: lines)
   }
 
   private mutating func appendRule(lines: LineRange, _ context: Context) {
@@ -325,6 +373,26 @@ struct AttributedBuilder {
 
   private mutating func append(_ text: String, _ style: TextStyle) {
     output.append(NSAttributedString(string: text, attributes: attributes(style)))
+  }
+
+  /// One attachment character drawn by `cell`, in `style`'s font.
+  private mutating func appendAttachment(_ cell: NSTextAttachmentCell, _ style: TextStyle) {
+    let attachment = NSTextAttachment()
+    attachment.attachmentCell = cell
+    let text = NSMutableAttributedString(attachment: attachment)
+    text.addAttributes(attributes(style), range: NSRange(location: 0, length: text.length))
+    output.append(text)
+  }
+
+  /// `inlines` styled on their own, as for a table cell. Links in them are not recorded as page links.
+  private mutating func inlineText(_ inlines: [Inline], _ style: TextStyle) -> NSAttributedString {
+    let pageOutput = output, pageLinks = links
+    output = NSMutableAttributedString()
+    appendInlines(inlines, style)
+    let text = output
+    output = pageOutput
+    links = pageLinks
+    return text
   }
 
   private mutating func applyHighlights(_ tokens: [HighlightToken], codeStart: Int, codeLength: Int) {
@@ -470,19 +538,6 @@ struct AttributedBuilder {
     }
     paragraphStyleCache[spec] = style
     return style
-  }
-
-  // MARK: Source
-
-  /// The source text of `lines`, joined with `\n`.
-  private mutating func sourceText(_ lines: LineRange) -> String {
-    if sourceLines == nil {
-      sourceLines = document.source.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" || $0 == "\r" }
-    }
-    let all = sourceLines ?? []
-    let lower = max(lines.start, 1) - 1, upper = min(lines.end, all.count)
-    guard lower < upper else { return "" }
-    return all[lower..<upper].joined(separator: "\n")
   }
 
   private static func title(of kind: AlertKind) -> String {

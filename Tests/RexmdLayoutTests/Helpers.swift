@@ -4,13 +4,15 @@ import RexmdDocument
 import RexmdLayout
 import RexmdTerminal
 
-/// The URL of `Tests/Fixtures/<name>`, found from this file's location so every test target can use it.
+/// The URL of `Tests/Fixtures`, found from this file's location so every test target can use it.
+let fixturesDirectory = URL(fileURLWithPath: #filePath)
+  .deletingLastPathComponent()
+  .deletingLastPathComponent()
+  .appendingPathComponent("Fixtures")
+
+/// The URL of `Tests/Fixtures/<name>`.
 func fixture(_ name: String) -> URL {
-  URL(fileURLWithPath: #filePath)
-    .deletingLastPathComponent()
-    .deletingLastPathComponent()
-    .appendingPathComponent("Fixtures")
-    .appendingPathComponent(name)
+  fixturesDirectory.appendingPathComponent(name)
 }
 
 /// The URL of `Tests/Fixtures/large.md`, written by `scripts/make-large-fixture.sh` first if it is missing.
@@ -58,6 +60,36 @@ func pixel(_ ctx: CGContext, x: Int, y: Int) -> RGB {
   let bytes = ctx.data!.assumingMemoryBound(to: UInt8.self)
   let offset = y * ctx.bytesPerRow + x * 4
   return RGB(r: bytes[offset], g: bytes[offset + 1], b: bytes[offset + 2])
+}
+
+/// The x of the rightmost pixel in `ctx`, made by `bitmap(width:height:)`, that is not the fallback dark
+/// background, or -1 when every pixel is background.
+func rightmostNonBackgroundX(_ ctx: CGContext) -> Int {
+  let background = Theme.fallbackDark.background
+  for x in stride(from: ctx.width - 1, through: 0, by: -1) {
+    for y in 0..<ctx.height where pixel(ctx, x: x, y: y) != background { return x }
+  }
+  return -1
+}
+
+/// Whether any pixel of `ctx`, made by `bitmap(width:height:)`, is exactly `color`.
+func containsColor(_ ctx: CGContext, _ color: RGB) -> Bool {
+  rows(of: color, in: ctx) != nil
+}
+
+/// The first and last rows of `ctx`, made by `bitmap(width:height:)`, holding a pixel that is exactly
+/// `color`, or `nil` when no pixel is.
+func rows(of color: RGB, in ctx: CGContext) -> ClosedRange<Int>? {
+  var first: Int?, last: Int?
+  for y in 0..<ctx.height {
+    for x in 0..<ctx.width where pixel(ctx, x: x, y: y) == color {
+      if first == nil { first = y }
+      last = y
+      break
+    }
+  }
+  guard let first, let last else { return nil }
+  return first...last
 }
 
 /// A preview page of `markdown` in the fallback dark theme at scale 2.

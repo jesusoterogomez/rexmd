@@ -99,8 +99,7 @@ public final class Page {
     typography = Typography(metrics: metrics)
     lineCount = document.lineCount
     pending = document.blocks[...]
-    builder = AttributedBuilder(
-      document: document, theme: theme, typography: typography, images: images, highlights: highlights)
+    builder = AttributedBuilder(theme: theme, typography: typography, images: images, highlights: highlights)
     container = NSTextContainer(size: CGSize(width: typography.contentWidth, height: .greatestFiniteMagnitude))
     container.lineFragmentPadding = 0
     layoutManager.allowsNonContiguousLayout = true

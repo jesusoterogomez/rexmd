@@ -1,0 +1,149 @@
+import AppKit
+import RexmdDocument
+
+/// A table in the page: one attachment cell that measures and draws the whole grid, sized when its text is built.
+///
+/// Each column is as wide as its widest cell on one line. When the columns are wider than the space for the
+/// table, every column no wider than an equal share of that space keeps its width, the others shrink in
+/// proportion to their widths, and their text wraps. Drawn for a y-down graphics context, as `Page.draw` sets up.
+final class TableAttachmentCell: NSTextAttachmentCell {
+  struct Style {
+    var paddingX: CGFloat
+    var paddingY: CGFloat
+    /// The thickness of the grid lines.
+    var line: CGFloat
+    var border: CGColor
+    var headerFill: CGColor
+    /// The text height of a cell, at least: one line of body text, so empty cells keep their row's height.
+    var minimumTextHeight: CGFloat
+  }
+
+  private static let measuring: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+
+  /// Row 0 is the header. Every row has one cell per column.
+  private let cells: [[NSAttributedString]]
+  private let style: Style
+  /// Each column's text width, without padding.
+  private let textWidths: [CGFloat]
+  /// Each row's height, with padding and without grid lines.
+  private let rowHeights: [CGFloat]
+  private let size: CGSize
+
+  /// `header` has one cell per column; a row with fewer cells is filled with empty ones and extra cells are
+  /// dropped. The table is at most `maximumWidth` wide, grid lines included.
+  init(
+    header: [NSAttributedString], rows: [[NSAttributedString]], alignments: [TableAlignment], maximumWidth: CGFloat,
+    style: Style
+  ) {
+    let columns = header.count
+    let grid = ([header] + rows).map { row in
+      (0..<columns).map { $0 < row.count ? row[$0] : NSAttributedString() }
+    }
+    let natural = (0..<columns).map { column in
+      grid.map { Self.measure($0[column], width: .greatestFiniteMagnitude).width }.max() ?? 0
+    }
+    let available = maximumWidth - CGFloat(columns) * 2 * style.paddingX - CGFloat(columns + 1) * style.line
+    let widths = Self.fit(natural, into: max(CGFloat(columns), available))
+    cells = grid.map { row in
+      row.enumerated().map { column, text in
+        Self.aligned(text, column < alignments.count ? alignments[column] : .left)
+      }
+    }
+    rowHeights = cells.map { row in
+      let text = zip(row, widths).map { Self.measure($0, width: $1).height }.max() ?? 0
+      return max(text, style.minimumTextHeight).rounded(.up) + 2 * style.paddingY
+    }
+    textWidths = widths
+    self.style = style
+    size = CGSize(
+      width: widths.reduce(0, +) + CGFloat(columns) * 2 * style.paddingX + CGFloat(columns + 1) * style.line,
+      height: rowHeights.reduce(0, +) + CGFloat(rowHeights.count + 1) * style.line)
+    super.init()
+  }
+
+  required init(coder: NSCoder) {
+    fatalError("TableAttachmentCell is not archived")
+  }
+
+  override func cellSize() -> NSSize { size }
+
+  override func cellBaselineOffset() -> NSPoint { .zero }
+
+  override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
+    guard let context = NSGraphicsContext.current?.cgContext, !textWidths.isEmpty else { return }
+    let frame = CGRect(origin: CGPoint(x: cellFrame.minX.rounded(), y: cellFrame.minY.rounded()), size: size)
+    let line = style.line
+    var lefts: [CGFloat] = [], x = frame.minX + line
+    for width in textWidths {
+      lefts.append(x)
+      x += width + 2 * style.paddingX + line
+    }
+    var tops: [CGFloat] = [], y = frame.minY + line
+    for height in rowHeights {
+      tops.append(y)
+      y += height + line
+    }
+
+    context.saveGState()
+    context.setFillColor(style.headerFill)
+    context.fill(CGRect(x: frame.minX, y: tops[0], width: frame.width, height: rowHeights[0]))
+    context.setFillColor(style.border)
+    for left in lefts { context.fill(CGRect(x: left - line, y: frame.minY, width: line, height: frame.height)) }
+    context.fill(CGRect(x: frame.maxX - line, y: frame.minY, width: line, height: frame.height))
+    for top in tops { context.fill(CGRect(x: frame.minX, y: top - line, width: frame.width, height: line)) }
+    context.fill(CGRect(x: frame.minX, y: frame.maxY - line, width: frame.width, height: line))
+    context.restoreGState()
+
+    // Only the rows in the clip, so a long table drawn a tile at a time costs about one tile of text each time.
+    let visible = context.boundingBoxOfClipPath
+    for (row, top) in tops.enumerated() where top < visible.maxY && top + rowHeights[row] > visible.minY {
+      for (column, text) in cells[row].enumerated() {
+        let rect = CGRect(
+          x: lefts[column] + style.paddingX, y: top + style.paddingY, width: textWidths[column],
+          height: rowHeights[row] - 2 * style.paddingY)
+        text.draw(with: rect, options: Self.measuring, context: nil)
+      }
+    }
+  }
+
+  /// Column text widths that fit `available`: unchanged when they already fit; otherwise columns no wider than an
+  /// equal share of the width left keep their width, and the rest share what remains in proportion to their widths.
+  static func fit(_ natural: [CGFloat], into available: CGFloat) -> [CGFloat] {
+    guard natural.reduce(0, +) > available else { return natural }
+    var flexible = Array(natural.indices), remaining = available
+    while true {
+      let share = remaining / CGFloat(flexible.count)
+      let keeping = flexible.filter { natural[$0] <= share }
+      // The flexible columns are always wider in total than `remaining`, so at least one stays flexible.
+      guard !keeping.isEmpty else { break }
+      remaining -= keeping.reduce(0) { $0 + natural[$1] }
+      flexible.removeAll { keeping.contains($0) }
+    }
+    let total = flexible.reduce(0) { $0 + natural[$1] }
+    var widths = natural
+    for column in flexible { widths[column] = max(1, (natural[column] * remaining / total).rounded(.down)) }
+    return widths
+  }
+
+  /// The size of `text` wrapped to `width`, rounded up to whole pixels.
+  private static func measure(_ text: NSAttributedString, width: CGFloat) -> CGSize {
+    guard text.length > 0 else { return .zero }
+    let bounds = text.boundingRect(
+      with: CGSize(width: width, height: .greatestFiniteMagnitude), options: measuring, context: nil)
+    return CGSize(width: bounds.width.rounded(.up), height: bounds.height.rounded(.up))
+  }
+
+  /// `text`, wrapping by word and aligned as its column is.
+  private static func aligned(_ text: NSAttributedString, _ alignment: TableAlignment) -> NSAttributedString {
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.lineBreakMode = .byWordWrapping
+    switch alignment {
+    case .left: paragraph.alignment = .left
+    case .center: paragraph.alignment = .center
+    case .right: paragraph.alignment = .right
+    }
+    let result = NSMutableAttributedString(attributedString: text)
+    result.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: result.length))
+    return result
+  }
+}
