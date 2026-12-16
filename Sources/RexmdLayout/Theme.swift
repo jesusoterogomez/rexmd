@@ -17,7 +17,9 @@ public struct Theme: Equatable, Sendable {
     self.background = background
     self.palette = palette
     isDark = background.luma < 0.5
-    muted = foreground.blended(toward: background, by: 0.45)
+    // Less of the way on a light background, where the same blend leaves muted text near 3.5:1 against it; 32 % keeps
+    // it above the 4.5:1 that body text needs.
+    muted = foreground.blended(toward: background, by: isDark ? 0.45 : 0.32)
     codeBackground = background.blended(toward: foreground, by: 0.06)
     border = background.blended(toward: foreground, by: 0.14)
     accent = palette[4]

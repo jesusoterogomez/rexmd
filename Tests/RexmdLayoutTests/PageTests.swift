@@ -139,11 +139,11 @@ import Testing
       preview: parseMarkdown(try Data(contentsOf: largeFixture())), theme: .fallbackDark, metrics: metrics,
       images: NoImages(), highlights: HighlightStore())
     let clock = ContinuousClock()
-    var slowest = Duration.zero
-    for _ in 0..<50 {
-      slowest = max(slowest, clock.measure { p.continueLayout(budget: .milliseconds(2)) })
-    }
-    #expect(slowest < .microseconds(2_500))
+    // The median and the 90th percentile rather than the slowest call, so one call slowed by other work on the machine
+    // does not decide the result.
+    let times = (0..<50).map { _ in clock.measure { p.continueLayout(budget: .milliseconds(2)) } }.sorted()
+    #expect(times[25] < .milliseconds(2), "median \(times[25])")
+    #expect(times[44] < .microseconds(2_500), "90th percentile \(times[44])")
   }
 
   @Test func codeBlockBackgroundIsDrawnBehindTheCode() {

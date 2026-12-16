@@ -2,4 +2,5 @@
 .superpowers/
 .swiftpm/
 Tests/Fixtures/large.md
+*.actual.png
 .DS_Store

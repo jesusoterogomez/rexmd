@@ -7,8 +7,10 @@ public enum TileRasterizer {
 
   /// Draws tile `index` of `page` into `buffer`, which must hold widthPx * tileHeightPx * 4 bytes. RGBA, opaque.
   ///
-  /// Four bytes per pixel, red first and alpha 255, sRGB; the top row first, `widthPx * 4` bytes per row. Every byte
-  /// is written, including below the end of the page, which is the page's background, so a buffer can be reused.
+  /// Four bytes per pixel, red first and alpha 255, sRGB; the top row first, `widthPx * 4` bytes per row. Text is
+  /// antialiased without font smoothing, whatever the user's preference, so the pixels depend only on the page.
+  /// Every byte is written, including below the end of the page, which is the page's background, so a buffer can be
+  /// reused.
   /// Lays out the page through the tile's bottom first, as `Page.draw(rect:in:)` does.
   @MainActor public static func draw(page: Page, index: Int, widthPx: Int, into buffer: UnsafeMutableRawPointer) {
     precondition(widthPx > 0 && index >= 0, "a tile has a positive width and a non-negative index")
@@ -17,6 +19,12 @@ public enum TileRasterizer {
         data: buffer, width: widthPx, height: tileHeightPx, bitsPerComponent: 8, bytesPerRow: widthPx * 4,
         space: sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
     else { preconditionFailure("an 8-bit sRGB RGBA context of \(widthPx)x\(tileHeightPx) px is always supported") }
+    // Font smoothing otherwise follows the user's "Use font smoothing when available" preference, and turning it on
+    // is ignored when that preference is off, so off is the only setting that gives the same pixels for everyone.
+    context.setAllowsFontSmoothing(false)
+    context.setShouldSmoothFonts(false)
+    context.setAllowsAntialiasing(true)
+    context.setShouldAntialias(true)
     // The first row in memory is the context's top; flip so y grows downward from there, as `Page.draw` expects.
     context.translateBy(x: 0, y: CGFloat(tileHeightPx))
     context.scaleBy(x: 1, y: -1)

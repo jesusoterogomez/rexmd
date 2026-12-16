@@ -20,8 +20,8 @@ import Testing
     #expect(TileRasterizer.tileIndexes(intersecting: CGRect(x: 0, y: -100, width: 100, height: 50)).isEmpty)
   }
 
-  @Test func tilesStitchToTheWholePage() async {
-    let p = await settledSamplePage(theme: .fallbackDark)  // sample.md at 1200 px
+  @Test func tilesStitchToTheWholePage() async throws {
+    let p = try await settledSamplePage(theme: .fallbackDark)  // sample.md at 1200 px
     let whole = bitmap(width: 1200, height: 1024)
     p.draw(rect: CGRect(x: 0, y: 0, width: 1200, height: 1024), in: whole)
     var stitched = [UInt8](repeating: 0, count: 1200 * 1024 * 4)
@@ -34,8 +34,8 @@ import Testing
 
   /// Tile buffers are reused, so a tile overwrites every byte, with opaque RGBA in that byte order, even past the
   /// end of the page.
-  @Test func tileWritesEveryPixelAsOpaqueRGBA() {
-    let p = samplePage(theme: .fallbackDark)
+  @Test func tileWritesEveryPixelAsOpaqueRGBA() throws {
+    let p = try samplePage(theme: .fallbackDark)
     p.ensureLayout(throughY: .infinity)
     let last = TileRasterizer.tileCount(pageHeightPx: p.heightPx) - 1
     let byteCount = 1200 * TileRasterizer.tileHeightPx * 4
@@ -52,28 +52,42 @@ import Testing
     #expect(beyond == [[UInt8]](repeating: pixel, count: byteCount / 4).flatMap { $0 })
   }
 
-  @Test func matchesReference() async throws {
-    for (name, theme) in [("dark", Theme.fallbackDark), ("light", Theme.fallbackLight)] {
-      try expectMatchesReference(tile(await settledSamplePage(theme: theme), 0), "sample-\(name)-0.png", tolerance: 2)
+  /// Text is drawn without font smoothing, whatever the user's preference, so a tile's pixels depend only on the page.
+  @Test func drawingATileTwiceGivesTheSameBytes() async throws {
+    let p = try await settledSamplePage(theme: .fallbackDark)
+    for index in 0..<TileRasterizer.tileCount(pageHeightPx: p.heightPx) {
+      #expect(tile(p, index) == tile(p, index), "tile \(index)")
     }
   }
 
-  /// No single tile may hold a frame for more than 4 ms. The median of single draws, so a draw slowed by other work on
-  /// the machine does not decide the result.
-  @Test func tileCostIsWithinBudget() async {
-    let p = await settledSamplePage(theme: .fallbackDark, widthPx: 2400)
+  @Test func matchesReference() async throws {
+    for (name, theme) in [("dark", Theme.fallbackDark), ("light", Theme.fallbackLight)] {
+      let p = try await settledSamplePage(theme: theme)
+      for index in 0..<TileRasterizer.tileCount(pageHeightPx: p.heightPx) {
+        try expectMatchesReference(tile(p, index), "sample-\(name)-\(index).png", tolerance: 2)
+      }
+    }
+  }
+
+  /// No single tile may hold a frame for more than 4 ms. Each tile's median of single draws, so a draw slowed by other
+  /// work on the machine does not decide the result; the slowest tile's median must be within the budget.
+  @Test func tileCostIsWithinBudget() async throws {
+    let p = try await settledSamplePage(theme: .fallbackDark, widthPx: 2400)
     var buffer = [UInt8](repeating: 0, count: 2400 * 512 * 4)
     let clock = ContinuousClock()
-    var times: [Duration] = []
-    for _ in 0..<21 {
-      times.append(
-        clock.measure {
-          buffer.withUnsafeMutableBytes {
-            TileRasterizer.draw(page: p, index: 0, widthPx: 2400, into: $0.baseAddress!)
-          }
-        })
+    var medians: [Duration] = []
+    for index in 0..<TileRasterizer.tileCount(pageHeightPx: p.heightPx) {
+      var times: [Duration] = []
+      for _ in 0..<21 {
+        times.append(
+          clock.measure {
+            buffer.withUnsafeMutableBytes {
+              TileRasterizer.draw(page: p, index: index, widthPx: 2400, into: $0.baseAddress!)
+            }
+          })
+      }
+      medians.append(times.sorted()[times.count / 2])
     }
-    let median = times.sorted()[times.count / 2]
-    #expect(median < .milliseconds(4), "the median tile took \(median)")
+    #expect(medians.max()! < .milliseconds(4), "median per tile: \(medians)")
   }
 }

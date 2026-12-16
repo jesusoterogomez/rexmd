@@ -45,11 +45,16 @@ struct NoImages: ImageProviding {
 }
 
 /// An RGBA bitmap whose user space has its origin at the top-left corner and y increasing downward,
-/// as `Page.draw(rect:in:)` expects.
+/// as `Page.draw(rect:in:)` expects. Text is antialiased without font smoothing, as `TileRasterizer` draws it, so the
+/// user's font-smoothing preference does not change the pixels.
 func bitmap(width: Int, height: Int) -> CGContext {
   let context = CGContext(
     data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
     space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+  context.setAllowsFontSmoothing(false)
+  context.setShouldSmoothFonts(false)
+  context.setAllowsAntialiasing(true)
+  context.setShouldAntialias(true)
   context.translateBy(x: 0, y: CGFloat(height))
   context.scaleBy(x: 1, y: -1)
   return context

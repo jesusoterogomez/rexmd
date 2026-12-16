@@ -14,8 +14,8 @@ let fixturesDirectory = URL(fileURLWithPath: #filePath)
   .appendingPathComponent("Fixtures")
 
 /// A preview page of `Tests/Fixtures/sample.md` at scale 2, with its images loaded from `Tests/Fixtures`.
-@MainActor func samplePage(theme: Theme, widthPx: Int = 1200) -> Page {
-  let markdown = (try? Data(contentsOf: fixturesDirectory.appendingPathComponent("sample.md"))) ?? Data()
+@MainActor func samplePage(theme: Theme, widthPx: Int = 1200) throws -> Page {
+  let markdown = try Data(contentsOf: fixturesDirectory.appendingPathComponent("sample.md"))
   return Page(
     preview: parseMarkdown(markdown), theme: theme, metrics: LayoutMetrics(widthPx: widthPx, scale: 2, zoom: 1),
     images: FileImageProvider(baseDirectory: fixturesDirectory), highlights: HighlightStore())
@@ -23,8 +23,8 @@ let fixturesDirectory = URL(fileURLWithPath: #filePath)
 
 /// `samplePage(theme:widthPx:)` laid out whole and drawn once, which starts decoding its image, then returned once its
 /// image is ready and its code block's colours are applied, so drawing it again gives its final pixels.
-@MainActor func settledSamplePage(theme: Theme, widthPx: Int = 1200) async -> Page {
-  let page = samplePage(theme: theme, widthPx: widthPx)
+@MainActor func settledSamplePage(theme: Theme, widthPx: Int = 1200) async throws -> Page {
+  let page = try samplePage(theme: theme, widthPx: widthPx)
   let arrived = Arrivals()
   page.onImagesReady = { arrived.images = true }
   page.onHighlightsReady = { arrived.highlights = true }
@@ -61,9 +61,14 @@ func unflippedBitmap(width: Int, height: Int) -> CGContext {
 }
 
 /// An RGBA bitmap whose user space has its origin at the top-left corner and y increasing downward,
-/// as `Page.draw(rect:in:)` expects.
+/// as `Page.draw(rect:in:)` expects. Text is antialiased without font smoothing, as `TileRasterizer` draws it, so the
+/// user's font-smoothing preference does not change the pixels.
 func bitmap(width: Int, height: Int) -> CGContext {
   let context = unflippedBitmap(width: width, height: height)
+  context.setAllowsFontSmoothing(false)
+  context.setShouldSmoothFonts(false)
+  context.setAllowsAntialiasing(true)
+  context.setShouldAntialias(true)
   context.translateBy(x: 0, y: CGFloat(height))
   context.scaleBy(x: 1, y: -1)
   return context
@@ -96,14 +101,18 @@ func reference(_ name: String) -> URL {
   fixturesDirectory.appendingPathComponent("references").appendingPathComponent(name)
 }
 
-/// Checks that `pixels` match the reference image `name` within `tolerance` in every channel. With `REXMD_RECORD=1`
-/// in the environment, writes `pixels` as the reference instead.
+/// Checks that `pixels` match the reference image `name` within `tolerance` in every channel. On a mismatch, writes
+/// `pixels` beside the reference as `<name>.actual.png`.
+///
+/// With `REXMD_RECORD=1` in the environment, writes `pixels` as the reference instead, and records an issue so a run
+/// with the variable left set cannot pass.
 func expectMatchesReference(
   _ pixels: Pixels, _ name: String, tolerance: Int, sourceLocation: SourceLocation = #_sourceLocation
 ) throws {
   let url = reference(name)
   if ProcessInfo.processInfo.environment["REXMD_RECORD"] == "1" {
     try writePNG(pixels, to: url)
+    Issue.record("Recorded \(url.path); unset REXMD_RECORD and run again", sourceLocation: sourceLocation)
     return
   }
   guard FileManager.default.fileExists(atPath: url.path) else {
@@ -112,21 +121,23 @@ func expectMatchesReference(
     return
   }
   let expected = try readPNG(url)
-  guard expected.width == pixels.width && expected.height == pixels.height else {
-    Issue.record(
-      "\(name) is \(expected.width)x\(expected.height) px; the drawing is \(pixels.width)x\(pixels.height) px",
-      sourceLocation: sourceLocation)
-    return
+  let mismatch: String
+  if expected.width != pixels.width || expected.height != pixels.height {
+    mismatch = "\(name) is \(expected.width)x\(expected.height) px; the drawing is \(pixels.width)x\(pixels.height) px"
+  } else {
+    var differing = 0, largest = 0
+    for (a, b) in zip(expected.bytes, pixels.bytes) {
+      let difference = abs(Int(a) - Int(b))
+      if difference > tolerance { differing += 1 }
+      largest = max(largest, difference)
+    }
+    guard differing > 0 else { return }
+    mismatch = "\(differing) channels of \(name) differ by more than \(tolerance); the largest difference is \(largest)"
   }
-  var differing = 0, largest = 0
-  for (a, b) in zip(expected.bytes, pixels.bytes) {
-    let difference = abs(Int(a) - Int(b))
-    if difference > tolerance { differing += 1 }
-    largest = max(largest, difference)
-  }
-  #expect(
-    differing == 0,
-    "\(differing) channels of \(name) differ by more than \(tolerance); the largest difference is \(largest)",
+  let actual = url.deletingPathExtension().appendingPathExtension("actual.png")
+  try writePNG(pixels, to: actual)
+  Issue.record(
+    "\(mismatch). The drawing is at \(actual.path); if the change is intended, run again with REXMD_RECORD=1",
     sourceLocation: sourceLocation)
 }
 
