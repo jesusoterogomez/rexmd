@@ -92,6 +92,40 @@ func rows(of color: RGB, in ctx: CGContext) -> ClosedRange<Int>? {
   return first...last
 }
 
+/// The leftmost and rightmost columns of `ctx`, made by `bitmap(width:height:)`, holding a pixel that is exactly
+/// `color` within `rows`, or `nil` when no pixel there is.
+func columns(of color: RGB, in ctx: CGContext, rows: Range<Int>) -> ClosedRange<Int>? {
+  var first: Int?, last: Int?
+  for y in rows.clamped(to: 0..<ctx.height) {
+    for x in 0..<ctx.width where pixel(ctx, x: x, y: y) == color {
+      first = min(first ?? x, x)
+      last = max(last ?? x, x)
+    }
+  }
+  guard let first, let last else { return nil }
+  return first...last
+}
+
+/// A raw page of `markdown` in the fallback dark theme at scale 2.
+@MainActor func rawPage(_ markdown: String, widthPx: Int = 1200) -> Page {
+  Page(
+    raw: parseMarkdown(Data(markdown.utf8)), theme: .fallbackDark,
+    metrics: LayoutMetrics(widthPx: widthPx, scale: 2, zoom: 1))
+}
+
+/// The page rows of source line `line`: from its top to the next line's top.
+@MainActor func rows(ofLine line: Int, in page: Page) -> Range<Int> {
+  Int(page.y(forSourceLine: line).rounded(.up))..<Int(page.y(forSourceLine: line + 1).rounded(.down))
+}
+
+/// `page` drawn whole into a bitmap made by `bitmap(width:height:)`.
+@MainActor func drawWhole(_ page: Page, widthPx: Int = 1200) -> CGContext {
+  page.ensureLayout(throughY: .infinity)
+  let ctx = bitmap(width: widthPx, height: page.heightPx)
+  page.draw(rect: CGRect(x: 0, y: 0, width: widthPx, height: page.heightPx), in: ctx)
+  return ctx
+}
+
 /// A preview page of `markdown` in the fallback dark theme at scale 2.
 @MainActor func page(_ markdown: String, widthPx: Int = 1200) -> Page {
   Page(

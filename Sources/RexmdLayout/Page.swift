@@ -50,11 +50,10 @@ public final class Page {
   private let storage = NSTextStorage()
   private let layoutManager = PageLayoutManager()
   private let container: NSTextContainer
-  private var builder: AttributedBuilder
-  /// Top-level blocks not built yet.
-  private var pending: ArraySlice<Block>
+  /// Builds the text: top-level blocks for the preview, source lines for the raw page.
+  private var builder: any PageTextBuilder
   private let lineCount: Int
-  /// The last source line of any built top-level block.
+  /// The last source line of any built unit.
   private var builtThroughLine = 0
   /// Every block's characters and source lines, in page order.
   private var spans: [BlockSpan] = []
@@ -90,16 +89,33 @@ public final class Page {
   /// Slack, in pixels or lines, for floating-point rounding when mapping positions back to lines.
   private static let tolerance: CGFloat = 0.001
 
-  public init(
+  /// The document rendered: headings, lists, code boxes, tables and images.
+  public convenience init(
     preview document: Document, theme: Theme, metrics: LayoutMetrics, images: any ImageProviding,
     highlights: HighlightStore
   ) {
-    kind = .preview
+    let typography = Typography(metrics: metrics)
+    self.init(
+      kind: .preview, theme: theme, typography: typography, lineCount: document.lineCount,
+      builder: AttributedBuilder(
+        blocks: document.blocks, theme: theme, typography: typography, images: images, highlights: highlights))
+  }
+
+  /// The document's source as written: one monospaced paragraph per source line, numbered in a gutter on the left
+  /// and coloured by the block holding it. Every source line is its own unit, so line positions are exact once laid out.
+  public convenience init(raw document: Document, theme: Theme, metrics: LayoutMetrics) {
+    let typography = Typography(metrics: metrics)
+    self.init(
+      kind: .raw, theme: theme, typography: typography, lineCount: document.lineCount,
+      builder: RawBuilder(document: document, theme: theme, typography: typography))
+  }
+
+  private init(kind: PageKind, theme: Theme, typography: Typography, lineCount: Int, builder: any PageTextBuilder) {
+    self.kind = kind
     self.theme = theme
-    typography = Typography(metrics: metrics)
-    lineCount = document.lineCount
-    pending = document.blocks[...]
-    builder = AttributedBuilder(theme: theme, typography: typography, images: images, highlights: highlights)
+    self.typography = typography
+    self.lineCount = lineCount
+    self.builder = builder
     container = NSTextContainer(size: CGSize(width: typography.contentWidth, height: .greatestFiniteMagnitude))
     container.lineFragmentPadding = 0
     layoutManager.allowsNonContiguousLayout = true
@@ -112,7 +128,7 @@ public final class Page {
     layoutManager.hairline = typography.hairline
     layoutManager.addTextContainer(container)
     storage.addLayoutManager(layoutManager)
-    buildBlocks(startingAtOrBefore: Self.initialLines, until: nil)
+    build(startingAtOrBefore: Self.initialLines, until: nil)
     textTop = typography.margin + builder.leadingPad
     // A first measured stretch gives the height estimate its average.
     layOutNextChunk()
@@ -132,15 +148,17 @@ public final class Page {
   }
 
   public var isLayoutComplete: Bool {
-    pending.isEmpty && laidCharacters >= storage.length
+    isFullyBuilt && laidCharacters >= storage.length
   }
+
+  private var isFullyBuilt: Bool { builder.nextUnitFirstLine == nil }
 
   /// Lays out the page from the top until the text reaches page position `y`, or to the end for `.infinity`.
   /// Runs synchronously with no time bound; a target far below the laid-out part costs layout of everything
   /// above it (about 0.7 s for a 50,000-line document).
   public func ensureLayout(throughY y: Double) {
     guard y.isFinite else {
-      buildBlocks(startingAtOrBefore: nil, until: nil)
+      build(startingAtOrBefore: nil, until: nil)
       layOut(throughCharacter: storage.length)
       return
     }
@@ -152,10 +170,10 @@ public final class Page {
         let estimated = heightPerCharacter > 0 ? Int((target - laidHeight) / heightPerCharacter) : 0
         layOut(throughCharacter: min(storage.length, before + max(estimated, 0) + Self.layoutChunk))
         if laidCharacters == before { break }
-      } else if !pending.isEmpty {
+      } else if !isFullyBuilt {
         // Build one batch reaching the estimated line at the target, rather than many small ones.
         let reach = max(Self.batchLines, estimatedLinesBetweenBuiltEnd(and: target) + Self.batchLines)
-        buildBlocks(startingAtOrBefore: builtThroughLine + reach, until: nil)
+        build(startingAtOrBefore: builtThroughLine + reach, until: nil)
       } else {
         break
       }
@@ -166,8 +184,8 @@ public final class Page {
   /// line between blocks). Afterwards `y(forSourceLine: line)` is exact and above `laidOutHeightPx`.
   /// Runs synchronously with no time bound, like `ensureLayout(throughY:)`.
   public func ensureLayout(throughSourceLine line: Int) {
-    while spanIndex(forLine: line) == nil && !pending.isEmpty {
-      buildBlocks(startingAtOrBefore: max(line, builtThroughLine + Self.batchLines), until: nil)
+    while spanIndex(forLine: line) == nil && !isFullyBuilt {
+      build(startingAtOrBefore: max(line, builtThroughLine + Self.batchLines), until: nil)
     }
     if let index = spanIndex(forLine: line) {
       layOut(throughCharacter: spans[index].characters.upperBound)
@@ -204,7 +222,7 @@ public final class Page {
       } else {
         let lines = max(Self.minimumBuildStep, Int(target * buildLinesPerSecond))
         let before = builtThroughLine
-        buildBlocks(startingAtOrBefore: before + lines, until: started.advanced(by: .seconds(target)))
+        build(startingAtOrBefore: before + lines, until: started.advanced(by: .seconds(target)))
         let elapsed = Self.seconds(clock.now - started)
         if builtThroughLine > before, elapsed > 0 {
           // Lean toward the slower measurement, so the next build step is more likely to fit.
@@ -239,7 +257,7 @@ public final class Page {
         y = max(y, laidHeight)
       }
     } else {
-      let unbuiltLines = pending.isEmpty ? 0 : max(0, line - builtThroughLine)
+      let unbuiltLines = isFullyBuilt ? 0 : max(0, line - builtThroughLine)
       y = estimatedY(forCharacter: CGFloat(storage.length) + CGFloat(unbuiltLines) * charactersPerLine)
     }
     return Double(textTop + y)
@@ -267,7 +285,7 @@ public final class Page {
       let offset = Int((target - top) / (bottom - top) * CGFloat(lineCount))
       return span.lines.start + min(max(offset, 0), lineCount - 1)
     }
-    if index == spans.count - 1, !pending.isEmpty, heightPerCharacter > 0, charactersPerLine > 0 {
+    if index == spans.count - 1, !isFullyBuilt, heightPerCharacter > 0, charactersPerLine > 0 {
       let character = CGFloat(laidCharacters) + (target - laidHeight) / heightPerCharacter
       let lines = (character - CGFloat(storage.length)) / charactersPerLine
       let line = builtThroughLine + Int((lines + Self.tolerance).rounded(.down))
@@ -307,16 +325,14 @@ public final class Page {
 
   // MARK: Building
 
-  /// Builds pending top-level blocks, at least one, while they start at or before `line` (all when `nil`)
-  /// and the clock is before `deadline`, then appends them to the text.
-  private func buildBlocks(startingAtOrBefore line: Int?, until deadline: ContinuousClock.Instant?) {
-    guard !pending.isEmpty else { return }
+  /// Builds units not built yet, at least one, while they start at or before `line` (all when `nil`) and the
+  /// clock is before `deadline`, then appends them to the text.
+  private func build(startingAtOrBefore line: Int?, until deadline: ContinuousClock.Instant?) {
+    guard !isFullyBuilt else { return }
     let clock = ContinuousClock()
     repeat {
-      let block = pending.removeFirst()
-      builder.append(block)
-      builtThroughLine = max(builtThroughLine, block.lines.end)
-    } while !pending.isEmpty && line.map({ pending[pending.startIndex].lines.start <= $0 }) ?? true
+      builtThroughLine = max(builtThroughLine, builder.appendNextUnit())
+    } while builder.nextUnitFirstLine.map({ next in line.map { next <= $0 } ?? true }) ?? false
       && deadline.map({ clock.now < $0 }) ?? true
     let batch = builder.finishBatch()
     if spansAreInLineOrder, let previous = spans.last, let next = batch.spans.first {
@@ -372,9 +388,9 @@ public final class Page {
     builtThroughLine > 0 ? CGFloat(storage.length) / CGFloat(builtThroughLine) : 0
   }
 
-  /// Characters expected from the blocks not built yet, from the source lines they cover.
+  /// Characters expected from the units not built yet, from the source lines they cover.
   private var estimatedUnbuiltCharacters: Int {
-    pending.isEmpty ? 0 : Int(CGFloat(max(0, lineCount - builtThroughLine)) * charactersPerLine)
+    isFullyBuilt ? 0 : Int(CGFloat(max(0, lineCount - builtThroughLine)) * charactersPerLine)
   }
 
   /// The y of character `character` from the top of the text container, past the laid-out text: the laid-out
@@ -409,4 +425,19 @@ public final class Page {
     if let holding = spans.firstIndex(where: { $0.lines.start <= line && line <= $0.lines.end }) { return holding }
     return spans.indices.filter { spans[$0].lines.start > line }.min { spans[$0].lines.start < spans[$1].lines.start }
   }
+}
+
+/// Builds a page's text from the top, one unit at a time: a top-level block for the preview, a source line for
+/// the raw page. Every paragraph ends with `\n`, so batches can be appended to the page one after another.
+@MainActor
+protocol PageTextBuilder {
+  /// The first source line of the next unit, or `nil` once every unit is built.
+  var nextUnitFirstLine: Int? { get }
+  /// Padding above the page's first paragraph. TextKit drops space before the first paragraph in a container,
+  /// so the page adds this above the text itself.
+  var leadingPad: CGFloat { get }
+  /// Builds the next unit and returns its last source line. Call only while `nextUnitFirstLine` is not `nil`.
+  mutating func appendNextUnit() -> Int
+  /// Hands over everything built since the previous call.
+  mutating func finishBatch() -> BuiltBatch
 }

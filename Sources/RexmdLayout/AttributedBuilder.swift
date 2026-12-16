@@ -26,11 +26,13 @@ struct BuiltBatch {
 /// Every paragraph ends with `\n`, so batches can be appended to the page one after another. Each kind of
 /// block is built by its own function, called from `appendBlock(_:_:)`.
 @MainActor
-struct AttributedBuilder {
+struct AttributedBuilder: PageTextBuilder {
   private let theme: Theme
   private let typography: Typography
   private let images: any ImageProviding
   private let highlights: HighlightStore
+  /// Top-level blocks not built yet.
+  private var pending: ArraySlice<Block>
 
   private var output = NSMutableAttributedString()
   /// Characters handed out in earlier batches.
@@ -49,17 +51,22 @@ struct AttributedBuilder {
   private var attributesCache: [TextStyle: [NSAttributedString.Key: Any]] = [:]
   private var paragraphStyleCache: [ParagraphSpec: NSParagraphStyle] = [:]
 
-  init(theme: Theme, typography: Typography, images: any ImageProviding, highlights: HighlightStore) {
+  init(blocks: [Block], theme: Theme, typography: Typography, images: any ImageProviding, highlights: HighlightStore) {
+    pending = blocks[...]
     self.theme = theme
     self.typography = typography
     self.images = images
     self.highlights = highlights
   }
 
-  /// Builds one top-level block.
-  mutating func append(_ block: Block) {
+  var nextUnitFirstLine: Int? { pending.first?.lines.start }
+
+  /// Builds the next top-level block.
+  mutating func appendNextUnit() -> Int {
+    let block = pending.removeFirst()
     paragraphs.removeAll(keepingCapacity: true)
     appendBlock(block, Context(indent: 0, color: theme.foreground, gap: typography.blockGap, listDepth: 0))
+    return block.lines.end
   }
 
   /// Hands over everything built since the previous call.

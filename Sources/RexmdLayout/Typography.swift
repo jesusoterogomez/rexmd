@@ -81,6 +81,11 @@ struct Typography {
   var tableCellPaddingX: CGFloat { px(8) }
   var tableCellPaddingY: CGFloat { px(5) }
 
+  // MARK: Raw page
+
+  /// Space between the raw page's line numbers and its text.
+  var gutterGap: CGFloat { px(12) }
+
   // MARK: Fonts
 
   /// A font at `size` pixels: the system font, or the monospaced system font when `monospaced`.
