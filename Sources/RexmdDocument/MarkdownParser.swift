@@ -2,9 +2,13 @@ import Foundation
 import cmark_gfm
 import cmark_gfm_extensions
 
-/// Parses Markdown into blocks. The bytes are decoded as UTF-8, with invalid bytes replaced by U+FFFD.
+/// Parses Markdown into blocks. The bytes are decoded as UTF-8, with invalid bytes replaced by U+FFFD
+/// and a leading byte order mark removed.
 public func parseMarkdown(_ data: Data) -> Document {
-  let source = String(decoding: data, as: UTF8.self)
+  var source = String(decoding: data, as: UTF8.self)
+  if source.unicodeScalars.first == "\u{FEFF}" {
+    source = String(source.unicodeScalars.dropFirst())
+  }
   var blocks: [Block] = []
   var body = Substring(source)
   var lineOffset = 0
@@ -51,7 +55,13 @@ private func blankLineFlags(_ text: String) -> [Bool] {
 private typealias Node = UnsafeMutablePointer<cmark_node>
 
 /// Runs cmark-gfm on the Markdown body and converts its tree into blocks.
+///
+/// The conversion recurses once per nesting level, so nesting is capped to keep a small hostile file from
+/// overflowing the stack. Blocks and the inlines inside them share one depth count. A node at
+/// `maxDepth` is not descended into: a block becomes a paragraph of its text, an inline becomes text.
 private struct CmarkConverter {
+  static let maxDepth = 64
+
   /// Lines removed above the body (the front matter), added to every line cmark reports.
   let lineOffset: Int
   /// `blankLines[n - 1]` tells whether line `n` of the whole source is blank.
@@ -73,44 +83,70 @@ private struct CmarkConverter {
     }
     guard let root = cmark_parser_finish(parser) else { return [] }
     defer { cmark_node_free(root) }
-    return blocks(in: root)
+    return blocks(in: root, depth: 0)
   }
 
-  private mutating func blocks(in parent: Node) -> [Block] {
-    children(of: parent).compactMap { block($0) }
+  private mutating func blocks(in parent: Node, depth: Int) -> [Block] {
+    var result: [Block] = []
+    var previousHasNoLines = false
+    for node in children(of: parent) {
+      guard let block = block(node, depth: depth) else {
+        previousHasNoLines = false
+        continue
+      }
+      // When a paragraph runs straight into a table, cmark-gfm moves the lines above the header row into a
+      // new paragraph with line 0. They run from where the table node starts to the line above its header.
+      if previousHasNoLines, typeString(node) == "table", case .paragraph = result.last?.kind {
+        result[result.count - 1].lines = LineRange(
+          start: Int(cmark_node_get_start_line(node)) + lineOffset,
+          end: block.lines.start - 1
+        )
+      }
+      previousHasNoLines = cmark_node_get_start_line(node) == 0
+      result.append(block)
+    }
+    return result
   }
 
-  private mutating func block(_ node: Node) -> Block? {
+  private mutating func block(_ node: Node, depth: Int) -> Block? {
     let kind: Block.Kind
+    if depth >= Self.maxDepth {
+      let text = textContent(node)
+      guard !text.isEmpty else { return nil }
+      return Block(kind: .paragraph([.text(text)]), lines: lineRange(node))
+    }
     switch cmark_node_get_type(node) {
     case CMARK_NODE_PARAGRAPH:
-      kind = .paragraph(inlines(in: node))
+      kind = .paragraph(inlines(in: node, depth: depth))
     case CMARK_NODE_HEADING:
-      let content = inlines(in: node)
-      kind = .heading(level: Int(cmark_node_get_heading_level(node)), content: content, slug: slugger.slug(plainText(content)))
+      kind = .heading(
+        level: Int(cmark_node_get_heading_level(node)),
+        content: inlines(in: node, depth: depth),
+        slug: slugger.slug(textContent(node))
+      )
     case CMARK_NODE_CODE_BLOCK:
       let language = string(cmark_node_get_fence_info(node)).split(whereSeparator: \.isWhitespace).first.map(String.init)
       kind = .codeBlock(language: language, text: droppingFinalNewline(literal(node)))
     case CMARK_NODE_HTML_BLOCK:
-      kind = .html(droppingFinalNewline(literal(node)))
+      kind = .html(droppingTrailingBlankLines(literal(node)))
     case CMARK_NODE_BLOCK_QUOTE:
-      kind = quoteOrAlert(blocks(in: node))
+      kind = quoteOrAlert(blocks(in: node, depth: depth + 1))
     case CMARK_NODE_LIST:
       let ordered = cmark_node_get_list_type(node) == CMARK_ORDERED_LIST
       let items = children(of: node).map { item in
         ListItem(
           checked: typeString(item) == "tasklist" ? cmark_gfm_extensions_get_tasklist_item_checked(item) : nil,
-          blocks: blocks(in: item)
+          blocks: blocks(in: item, depth: depth + 1)
         )
       }
       kind = .list(ordered: ordered, start: ordered ? Int(cmark_node_get_list_start(node)) : 1, items: items)
     case CMARK_NODE_THEMATIC_BREAK:
       kind = .thematicBreak
     case CMARK_NODE_FOOTNOTE_DEFINITION:
-      kind = .footnoteDefinition(label: literal(node), blocks: blocks(in: node))
+      kind = .footnoteDefinition(label: literal(node), blocks: blocks(in: node, depth: depth + 1))
     default:
       guard typeString(node) == "table" else { return nil }
-      kind = .table(table(node))
+      kind = .table(table(node, depth: depth))
     }
     return Block(kind: kind, lines: lineRange(node))
   }
@@ -119,13 +155,21 @@ private struct CmarkConverter {
   /// a rule) on the line before that one, so blank lines in between are trimmed off. A fenced code block is
   /// kept whole: when its fence is never closed, trailing blank lines are part of its text.
   private func lineRange(_ node: Node) -> LineRange {
-    let start = Int(cmark_node_get_start_line(node)) + lineOffset
+    var start = Int(cmark_node_get_start_line(node)) + lineOffset
     var end = Int(cmark_node_get_end_line(node)) + lineOffset
     var fenceLength: Int32 = 0, fenceOffset: Int32 = 0, fenceCharacter: CChar = 0
     let isFencedCode = cmark_node_get_type(node) == CMARK_NODE_CODE_BLOCK
       && cmark_node_get_fenced(node, &fenceLength, &fenceOffset, &fenceCharacter) != 0
     if !isFencedCode {
       while end > start, end <= blankLines.count, blankLines[end - 1] { end -= 1 }
+    }
+    if typeString(node) == "table" {
+      // A table node keeps the start line of the paragraph it grew out of, which can begin above the header
+      // row. The header row is the line above the delimiter row, which is the line above the first body row,
+      // or the table's last line when there are no body rows.
+      let bodyRow = children(of: node).first { cmark_gfm_extensions_get_table_row_is_header($0) == 0 }
+      let delimiterLine = bodyRow.map { Int(cmark_node_get_start_line($0)) + lineOffset - 1 } ?? end
+      start = delimiterLine - 1
     }
     return LineRange(start: start, end: end)
   }
@@ -140,9 +184,13 @@ private struct CmarkConverter {
     else { return .blockQuote(children) }
 
     let rest = text[text.index(after: close)...].drop { $0 == " " || $0 == "\t" }
+    var removedMarkerLine = false
     if rest.isEmpty {
       content.removeFirst()
-      if content.first == .softBreak || content.first == .lineBreak { content.removeFirst() }
+      if content.first == .softBreak || content.first == .lineBreak {
+        content.removeFirst()
+        removedMarkerLine = true
+      }
     } else {
       content[0] = .text(String(rest))
     }
@@ -151,11 +199,12 @@ private struct CmarkConverter {
       blocks.removeFirst()
     } else {
       blocks[0].kind = .paragraph(content)
+      if removedMarkerLine { blocks[0].lines.start += 1 }
     }
     return .alert(alertKind, blocks)
   }
 
-  private func table(_ node: Node) -> TableData {
+  private func table(_ node: Node, depth: Int) -> TableData {
     let columns = Int(cmark_gfm_extensions_get_table_columns(node))
     let markers = cmark_gfm_extensions_get_table_alignments(node)
     let alignments = (0..<columns).map { column -> TableAlignment in
@@ -168,7 +217,7 @@ private struct CmarkConverter {
     var header: [[Inline]] = []
     var rows: [[[Inline]]] = []
     for row in children(of: node) {
-      let cells = children(of: row).map { inlines(in: $0) }
+      let cells = children(of: row).map { inlines(in: $0, depth: depth) }
       if cmark_gfm_extensions_get_table_row_is_header(row) != 0 {
         header = cells
       } else {
@@ -178,23 +227,25 @@ private struct CmarkConverter {
     return TableData(header: header, rows: rows, alignments: alignments)
   }
 
-  private func inlines(in parent: Node) -> [Inline] {
+  /// The inlines inside `parent`, where `depth` is the nesting depth of those inlines.
+  private func inlines(in parent: Node, depth: Int) -> [Inline] {
     var result: [Inline] = []
     for child in children(of: parent) {
-      appendInlines(of: child, to: &result)
+      appendInlines(of: child, depth: depth, to: &result)
     }
     return result
   }
 
-  private func appendInlines(of node: Node, to result: inout [Inline]) {
-    switch cmark_node_get_type(node) {
+  private func appendInlines(of node: Node, depth: Int, to result: inout [Inline]) {
+    let type = cmark_node_get_type(node)
+    let isLeaf = cmark_node_first_child(node) == nil && type != CMARK_NODE_IMAGE
+    if depth >= Self.maxDepth && !isLeaf {
+      appendText(textContent(node), to: &result)
+      return
+    }
+    switch type {
     case CMARK_NODE_TEXT, CMARK_NODE_HTML_INLINE:
-      // cmark splits text at brackets and other delimiters; adjacent pieces are joined again.
-      if case .text(let previous)? = result.last {
-        result[result.count - 1] = .text(previous + literal(node))
-      } else {
-        result.append(.text(literal(node)))
-      }
+      appendText(literal(node), to: &result)
     case CMARK_NODE_CODE:
       result.append(.code(literal(node)))
     case CMARK_NODE_SOFTBREAK:
@@ -202,26 +253,77 @@ private struct CmarkConverter {
     case CMARK_NODE_LINEBREAK:
       result.append(.lineBreak)
     case CMARK_NODE_EMPH:
-      result.append(.emphasis(inlines(in: node)))
+      result.append(.emphasis(inlines(in: node, depth: depth + 1)))
     case CMARK_NODE_STRONG:
-      result.append(.strong(inlines(in: node)))
+      result.append(.strong(inlines(in: node, depth: depth + 1)))
     case CMARK_NODE_LINK:
-      result.append(.link(destination: string(cmark_node_get_url(node)), children: inlines(in: node)))
+      result.append(.link(destination: string(cmark_node_get_url(node)), children: inlines(in: node, depth: depth + 1)))
     case CMARK_NODE_IMAGE:
-      result.append(.image(source: string(cmark_node_get_url(node)), alt: plainText(inlines(in: node))))
+      result.append(.image(source: string(cmark_node_get_url(node)), alt: plainText(inlines(in: node, depth: depth + 1))))
     case CMARK_NODE_FOOTNOTE_REFERENCE:
       // cmark rewrites the reference's literal to its footnote number; the label lives on the definition.
       let definition = cmark_node_parent_footnote_def(node)
       result.append(.footnoteReference(literal(definition ?? node)))
     default:
       if typeString(node) == "strikethrough" {
-        result.append(.strikethrough(inlines(in: node)))
+        result.append(.strikethrough(inlines(in: node, depth: depth + 1)))
       } else {
         for child in children(of: node) {
-          appendInlines(of: child, to: &result)
+          appendInlines(of: child, depth: depth + 1, to: &result)
         }
       }
     }
+  }
+
+  /// Appends text, joined onto a text inline already at the end. cmark splits text at brackets and other
+  /// delimiters, and inline HTML also becomes text.
+  private func appendText(_ text: String, to result: inout [Inline]) {
+    guard !text.isEmpty else { return }
+    if case .text(let previous)? = result.last {
+      result[result.count - 1] = .text(previous + text)
+    } else {
+      result.append(.text(text))
+    }
+  }
+
+  /// The node's text as a browser's `textContent` reads it: text, code and code block contents, with breaks
+  /// as spaces, and without raw HTML or image alt text. Blocks are separated by a space. Walks the tree
+  /// with cmark's iterator rather than by recursion, so any nesting depth is safe.
+  private func textContent(_ node: Node) -> String {
+    guard let iterator = cmark_iter_new(node) else { return "" }
+    defer { cmark_iter_free(iterator) }
+    var text = ""
+    var imageDepth = 0
+    var needsBlockSeparator = false
+    while case let event = cmark_iter_next(iterator), event != CMARK_EVENT_DONE {
+      guard let current = cmark_iter_get_node(iterator) else { continue }
+      let type = cmark_node_get_type(current)
+      if type == CMARK_NODE_IMAGE {
+        imageDepth += event == CMARK_EVENT_ENTER ? 1 : -1
+        continue
+      }
+      guard imageDepth == 0 else { continue }
+      var piece = ""
+      switch type {
+      case CMARK_NODE_TEXT, CMARK_NODE_CODE:
+        piece = literal(current)
+      case CMARK_NODE_CODE_BLOCK:
+        piece = droppingFinalNewline(literal(current))
+        needsBlockSeparator = !text.isEmpty
+      case CMARK_NODE_SOFTBREAK, CMARK_NODE_LINEBREAK:
+        piece = " "
+      case CMARK_NODE_PARAGRAPH, CMARK_NODE_HEADING:
+        if event == CMARK_EVENT_EXIT { needsBlockSeparator = !text.isEmpty }
+      default:
+        break
+      }
+      if !piece.isEmpty {
+        if needsBlockSeparator { text += " " }
+        needsBlockSeparator = false
+        text += piece
+      }
+    }
+    return text
   }
 
   private func children(of parent: Node) -> [Node] {
@@ -241,11 +343,23 @@ private struct CmarkConverter {
   private func string(_ pointer: UnsafePointer<CChar>?) -> String { pointer.map { String(cString: $0) } ?? "" }
 
   private func droppingFinalNewline(_ text: String) -> String {
-    text.hasSuffix("\n") ? String(text.dropLast()) : text
+    guard let last = text.last, last == "\n" || last == "\r\n" || last == "\r" else { return text }
+    return String(text.dropLast())
+  }
+
+  /// The text without its final line ending and any blank lines before it. The line range is trimmed the
+  /// same way, so an unclosed HTML block's text and lines agree.
+  private func droppingTrailingBlankLines(_ text: String) -> String {
+    var text = Substring(text)
+    while let lineEnd = text.lastIndex(where: { $0 == "\n" || $0 == "\r\n" || $0 == "\r" }),
+          text[text.index(after: lineEnd)...].allSatisfy({ $0 == " " || $0 == "\t" }) {
+      text = text[..<lineEnd]
+    }
+    return String(text)
   }
 }
 
-/// The text a heading or image alt reads as, without formatting.
+/// The text an image's alt reads as, without formatting.
 private func plainText(_ inlines: [Inline]) -> String {
   inlines.map { inline in
     switch inline {
