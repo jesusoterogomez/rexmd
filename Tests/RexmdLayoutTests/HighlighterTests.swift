@@ -1,4 +1,5 @@
 import CoreGraphics
+import CryptoKit
 import Foundation
 import RexmdDocument
 @testable import RexmdLayout
@@ -30,8 +31,9 @@ import Testing
       metrics: LayoutMetrics(widthPx: 1200, scale: 2, zoom: 1), images: NoImages(), highlights: store)
     p.ensureLayout(throughY: .infinity)
     let before = p.heightPx
+    // The page's own key: the block's code has no trailing newline.
     await withCheckedContinuation { done in
-      store.request(language: "swift", code: "let a = 1\nlet b = 2\n") { done.resume() }
+      store.request(language: "swift", code: "let a = 1\nlet b = 2") { done.resume() }
     }
     #expect(!p.applyPendingHighlights().isEmpty)
     #expect(p.heightPx == before)
@@ -72,11 +74,167 @@ import Testing
     #expect(zip(tokens, tokens.dropFirst()).allSatisfy { $0.range.upperBound <= $1.range.lowerBound })
   }
 
-  @Test func codeOverTheSizeCapStaysUnhighlighted() async {
+  /// Code over 20,000 UTF-16 code units, or with a line over 2,000, never reaches JavaScript.
+  @Test func codeOverTheCapsStaysUnhighlighted() async {
+    #expect(HighlightStore.maximumCodeLength == 20_000)
+    #expect(HighlightStore.maximumLineLength == 2_000)
     let store = HighlightStore()
-    let code = String(repeating: "let a = 1\n", count: HighlightStore.maximumCodeLength / 10 + 1)
+    let long = String(repeating: "let a = 1\n", count: HighlightStore.maximumCodeLength / 10 + 1)
+    let wide = "let a = 1\n" + String(repeating: "a", count: HighlightStore.maximumLineLength + 1) + "\nlet b = 2"
+    for code in [long, wide] {
+      await withCheckedContinuation { done in store.request(language: "swift", code: code) { done.resume() } }
+      #expect(store.tokens(language: "swift", code: code) == [])
+    }
+    #expect(store.highlightCount == 0)
+    // At the line cap it is still highlighted.
+    let atCap = "let a = 1\n" + String(repeating: "a", count: HighlightStore.maximumLineLength)
+    await withCheckedContinuation { done in store.request(language: "swift", code: atCap) { done.resume() } }
+    #expect(store.tokens(language: "swift", code: atCap)?.isEmpty == false)
+    #expect(store.highlightCount == 1)
+  }
+
+  /// A queued request whose only waiter's owner is gone is dropped before it reaches JavaScript.
+  @Test func requestWithoutALiveOwnerIsNotHighlighted() async {
+    let gate = DispatchSemaphore(value: 0)
+    let store = HighlightStore(beforeHighlight: { _, code in if code == "// gate" { gate.wait() } })
+    store.request(language: "swift", code: "// gate") {}
+    var owner: HighlightOwner? = HighlightOwner()
+    let dropped = Counter()
+    store.request(language: "swift", code: "let a = 1", owner: owner) { _ = dropped.increment() }
+    owner = nil
+    gate.signal()
+    await withCheckedContinuation { done in store.request(language: "swift", code: "let b = 2") { done.resume() } }
+    #expect(store.tokens(language: "swift", code: "let a = 1") == nil)
+    #expect(store.highlightCount == 2)
+    #expect(dropped.value == 0)
+  }
+
+  /// A highlight that runs past the watchdog limit is abandoned with no tokens; later requests are served by a
+  /// fresh highlighter.
+  @Test func watchdogAbandonsASlowHighlight() async {
+    let gate = DispatchSemaphore(value: 0)
+    let store = HighlightStore(
+      watchdogLimit: .milliseconds(200), beforeHighlight: { _, code in if code == "// slow" { gate.wait() } })
+    // The gate opens only when the test ends, so without the watchdog the second request would never be served.
+    defer { gate.signal() }
+    store.request(language: "swift", code: "// slow") {}
+    await withCheckedContinuation { done in store.request(language: "swift", code: "let a = 1") { done.resume() } }
+    #expect(store.tokens(language: "swift", code: "// slow") == [])
+    #expect(store.tokens(language: "swift", code: "let a = 1")?.isEmpty == false)
+  }
+
+  /// Blocks are coloured as their own tokens arrive, even while an earlier block's tokens have not.
+  @MainActor @Test func laterBlockIsColouredWhileAnEarlierOneWaits() async throws {
+    let first = Semaphores()
+    // A long watchdog limit, so the gated first block stays without tokens however busy the machine is.
+    let store = HighlightStore(
+      watchdogLimit: .seconds(600),
+      beforeHighlight: { _, code in
+        if code == "let b = 2" { first.later.wait() }
+        if code == "let a = 1" { first.earlier.wait() }
+      })
+    defer { first.earlier.signal() }
+    // The second block's code is already being highlighted when the page is built, so its tokens arrive first.
+    store.request(language: "swift", code: "let b = 2") {}
+    let p = Page(
+      preview: parseMarkdown(Data("```swift\nlet a = 1\n```\n\nText.\n\n```swift\nlet b = 2\n```\n".utf8)),
+      theme: .fallbackDark, metrics: LayoutMetrics(widthPx: 1200, scale: 2, zoom: 1), images: NoImages(),
+      highlights: store)
+    p.ensureLayout(throughY: .infinity)
+    first.later.signal()
+    await withCheckedContinuation { done in store.request(language: "swift", code: "let b = 2") { done.resume() } }
+    #expect(store.tokens(language: "swift", code: "let a = 1") == nil)
+    let rects = p.applyPendingHighlights()
+    #expect(rects.count == 1)
+    let rect = try #require(rects.first)
+    let ctx = bitmap(width: Int(rect.width), height: Int(rect.height))
+    p.draw(rect: rect, in: ctx)
+    #expect(containsColor(ctx, Theme.fallbackDark.palette[5]))
+  }
+
+  @Test func embeddedScriptIsTheVendoredFile() throws {
+    let pinned = "c4a399dd6f488bc97a3546e3476747b3e714c99c57b9473154c6fb8d259b9381"
+    let embedded = try #require(Highlighter.embeddedScript)
+    #expect(sha256(embedded) == pinned)
+    let vendored = try Data(
+      contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().appendingPathComponent("Sources/RexmdLayout/Resources/highlight.min.js"))
+    #expect(sha256(vendored) == pinned)
+  }
+
+  @Test func scriptThatFailsToLoadReportsAnErrorAndYieldsNoTokens() async {
+    let store = HighlightStore(script: "")
+    #expect(store.loadError == nil)
+    await withCheckedContinuation { done in store.request(language: "swift", code: "let a = 1") { done.resume() } }
+    #expect(store.tokens(language: "swift", code: "let a = 1") == [])
+    #expect(store.loadError != nil)
+  }
+
+  /// The cache keeps the 500 most recently used pairs.
+  @Test func cacheEvictsTheLeastRecentlyUsed() {
+    #expect(HighlightStore.cacheCapacity == 500)
+    let store = HighlightStore()
+    // Over the line cap, so each is cached at once without JavaScript.
+    let wide = String(repeating: "a", count: HighlightStore.maximumLineLength + 1)
+    for n in 0..<HighlightStore.cacheCapacity { store.request(language: "swift", code: wide + "\(n)") {} }
+    #expect(store.tokens(language: "swift", code: wide + "0") == [])
+    store.request(language: "swift", code: wide + "new") {}
+    #expect(store.tokens(language: "swift", code: wide + "0") == [])
+    #expect(store.tokens(language: "swift", code: wide + "1") == nil)
+    #expect(store.tokens(language: "swift", code: wide + "new") == [])
+  }
+
+  @Test func dottedScopesTakeTheirFirstKnownPart() {
+    let theme = Theme.fallbackDark
+    #expect(theme.color(forScope: "meta.string") == theme.palette[2])
+    #expect(theme.color(forScope: "title.function") == theme.palette[4])
+    #expect(theme.color(forScope: "params") == theme.foreground)
+  }
+
+  /// A code block in a batch built after the first, at a storage offset far above 0, is coloured late at its own
+  /// characters.
+  @MainActor @Test func lazilyBuiltBlockIsColouredLate() async throws {
+    let filler = (1...2_100).map { "w\($0)" }.joined(separator: "\n")
+    let store = HighlightStore()
+    let p = Page(
+      preview: parseMarkdown(Data("\(filler)\n\n```swift\nreturn 1\n```\n".utf8)), theme: .fallbackDark,
+      metrics: LayoutMetrics(widthPx: 1200, scale: 2, zoom: 1), images: NoImages(), highlights: store)
+    #expect(!p.isLayoutComplete)
+    p.ensureLayout(throughY: .infinity)
+    await withCheckedContinuation { done in store.request(language: "swift", code: "return 1") { done.resume() } }
+    let rects = p.applyPendingHighlights()
+    let rect = try #require(rects.first)
+    #expect(rects.count == 1)
+    let ctx = bitmap(width: Int(rect.width), height: Int(rect.height.rounded(.up)))
+    p.draw(rect: rect, in: ctx)
+    let theme = Theme.fallbackDark
+    #expect(containsColor(ctx, theme.palette[5]))
+    #expect(containsColor(ctx, theme.palette[3]))
+    #expect(!containsColor(ctx, theme.foreground))
+  }
+
+  /// Applying many tokens is spread over calls of about 1.5 ms; the page calls `onHighlightsReady` again while some
+  /// are left.
+  @MainActor @Test func applyingALargeBlockIsSpreadOverCalls() async {
+    let code = (0..<3_900).map { "\($0 % 10)+1;" }.joined(separator: "\n")
+    #expect((code as NSString).length < HighlightStore.maximumCodeLength)
+    let store = HighlightStore()
+    let p = Page(
+      preview: parseMarkdown(Data("```swift\n\(code)\n```\n".utf8)), theme: .fallbackDark,
+      metrics: LayoutMetrics(widthPx: 1200, scale: 2, zoom: 1), images: NoImages(), highlights: store)
+    p.ensureLayout(throughY: .infinity)
     await withCheckedContinuation { done in store.request(language: "swift", code: code) { done.resume() } }
-    #expect(store.tokens(language: "swift", code: code) == [])
+    var recalls = 0
+    p.onHighlightsReady = { recalls += 1 }
+    var calls = 0
+    while !p.applyPendingHighlights().isEmpty { calls += 1 }
+    #expect(calls >= 2)
+    try? await Task.sleep(for: .milliseconds(50))
+    #expect(recalls >= 1)
+    // The last lines are coloured too.
+    let ctx = bitmap(width: 1200, height: 200)
+    p.draw(rect: CGRect(x: 0, y: p.heightPx - 200, width: 1200, height: 200), in: ctx)
+    #expect(containsColor(ctx, Theme.fallbackDark.palette[3]))
   }
 
   /// A request for a pair already cached or in flight highlights nothing more, and every `onReady` runs once,
@@ -93,6 +251,7 @@ import Testing
       }
       // Cached or in flight: either way it must not highlight again.
       store.request(language: "swift", code: "let a = 1") {
+        #expect(Thread.isMainThread)
         if calls.increment() == 4 { done.resume() }
       }
     }
@@ -162,6 +321,16 @@ import Testing
     #expect(p.laidOutHeightPx == laidOut)
     #expect(p.firstUnlaidCharacterIndex == unlaid)
   }
+}
+
+/// Two gates for highlights in a test.
+private struct Semaphores: Sendable {
+  let earlier = DispatchSemaphore(value: 0)
+  let later = DispatchSemaphore(value: 0)
+}
+
+private func sha256(_ data: Data) -> String {
+  SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
 }
 
 /// A count shared between the test and the main queue.

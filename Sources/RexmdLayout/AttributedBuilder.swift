@@ -478,7 +478,8 @@ struct AttributedBuilder: PageTextBuilder {
   /// Calls `body` with the characters and colour of each of `tokens`, for code that starts at character `codeStart`
   /// and is `codeLength` UTF-16 code units long. Tokens reaching outside the code are skipped.
   static func forEachHighlight(
-    _ tokens: [HighlightToken], codeStart: Int, codeLength: Int, theme: Theme, _ body: (NSRange, NSColor) -> Void
+    _ tokens: some Sequence<HighlightToken>, codeStart: Int, codeLength: Int, theme: Theme,
+    _ body: (NSRange, NSColor) -> Void
   ) {
     var colors: [String: NSColor] = [:]
     for token in tokens where token.range.lowerBound >= 0 && token.range.upperBound <= codeLength {

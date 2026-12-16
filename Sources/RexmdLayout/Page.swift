@@ -1,6 +1,5 @@
 import AppKit
 import RexmdDocument
-import os
 
 public enum PageKind: Sendable {
   case preview, raw
@@ -20,86 +19,6 @@ public struct HighlightToken: Equatable, Sendable {
   public init(range: Range<Int>, scope: String) {
     self.range = range
     self.scope = scope
-  }
-}
-
-/// Syntax-highlighting results for code blocks, by language and code text.
-///
-/// `request(language:code:onReady:)` highlights on a serial background queue with highlight.js, whose
-/// `JSContext` is made on the first request; results are kept for the store's life. The cache and the callbacks
-/// waiting for it are guarded by a lock, so the store can be used from any thread.
-public final class HighlightStore: Sendable {
-  /// Code longer than this, in UTF-16 code units, is not highlighted: its tokens are empty.
-  static let maximumCodeLength = 200_000
-
-  private struct Key: Hashable {
-    var language: String
-    var code: String
-  }
-
-  private struct State {
-    var tokens: [Key: [HighlightToken]] = [:]
-    /// Callbacks for the pairs being highlighted.
-    var waiting: [Key: [@MainActor () -> Void]] = [:]
-    var highlightCount = 0
-  }
-
-  private let state = OSAllocatedUnfairLock(initialState: State())
-  private let queue = DispatchQueue(label: "rexmd.highlight", qos: .utility)
-  /// Used only on `queue`.
-  private let highlighter = Highlighter()
-
-  public init() {}
-
-  /// The tokens for `code` in `language`, or `nil` when none are known yet. Empty for a language highlight.js
-  /// does not know and for code over the size limit.
-  public func tokens(language: String, code: String) -> [HighlightToken]? {
-    let key = Key(language: language, code: code)
-    return state.withLock { $0.tokens[key] }
-  }
-
-  /// Highlights run so far. A pair is highlighted at most once.
-  var highlightCount: Int { state.withLock { $0.highlightCount } }
-
-  /// Starts highlighting on a background queue; calls `onReady` on the main queue when new tokens exist.
-  ///
-  /// A pair already known or being highlighted is not highlighted again; `onReady` is still called exactly once,
-  /// on the main queue, once its tokens are known.
-  public func request(language: String, code: String, onReady: @escaping @MainActor () -> Void) {
-    enum Next { case notify, wait, highlight }
-    let key = Key(language: language, code: code)
-    let isTooLong = code.utf16.count > Self.maximumCodeLength
-    let next = state.withLock { state -> Next in
-      if state.tokens[key] != nil { return .notify }
-      if state.waiting[key] != nil {
-        state.waiting[key]?.append(onReady)
-        return .wait
-      }
-      if isTooLong {
-        state.tokens[key] = []
-        return .notify
-      }
-      state.waiting[key] = [onReady]
-      state.highlightCount += 1
-      return .highlight
-    }
-    switch next {
-    case .notify:
-      DispatchQueue.main.async { onReady() }
-    case .wait:
-      break
-    case .highlight:
-      queue.async { [self] in
-        let tokens = highlighter.tokens(language: language, code: code)
-        let callbacks = state.withLock { state in
-          state.tokens[key] = tokens
-          return state.waiting.removeValue(forKey: key) ?? []
-        }
-        DispatchQueue.main.async {
-          for callback in callbacks { callback() }
-        }
-      }
-    }
   }
 }
 
@@ -152,8 +71,20 @@ public final class Page {
   private var buildLinesPerSecond = 100_000.0
   /// Highlighting results; `nil` for the raw page.
   private let highlights: HighlightStore?
-  /// Built code blocks whose tokens were not known when they were built, in page order.
-  private var pendingHighlights: [PageCodeBlock] = []
+  /// The page's requests carry this, so the store drops those still queued once the page is gone.
+  private let highlightOwner = HighlightOwner()
+  /// Built code blocks whose tokens were not known when they were built, by a number given when built.
+  private var unhighlightedCode: [Int: PageCodeBlock] = [:]
+  private var nextCodeNumber = 0
+  /// Numbers of code blocks whose tokens have arrived, oldest first.
+  private var arrivedCode: [Int] = []
+  /// A code block being coloured over several `applyPendingHighlights()` calls, and its next token.
+  private var colouring: (number: Int, tokens: [HighlightToken], next: Int)?
+  /// Whether `onHighlightsReady` is due again because colours are left to apply.
+  private var isHighlightCallScheduled = false
+  /// The time one `applyPendingHighlights()` call aims to stay within, and the tokens applied between clock checks.
+  private static let highlightBudget = Duration.microseconds(1_500)
+  private static let highlightChunk = 256
 
   /// Called on the main queue when tokens for one of the page's code blocks have arrived; call
   /// `applyPendingHighlights()` then and redraw the rects it returns.
@@ -431,28 +362,80 @@ public final class Page {
   ///
   /// Only colours change, never layout, so every position stays as it was. A rect covers the laid-out lines of a
   /// code block that received colours, across the content column; parts not laid out yet are not drawn yet either.
+  ///
+  /// Only blocks whose tokens have arrived are looked at, each as its tokens arrive. A call stops after about
+  /// 1.5 ms, possibly part-way through a block; `onHighlightsReady` is then called again on the main queue, so the
+  /// caller applies the rest in later calls.
   public func applyPendingHighlights() -> [CGRect] {
-    guard let highlights, !pendingHighlights.isEmpty else { return [] }
+    guard let highlights else { return [] }
+    let clock = ContinuousClock()
+    let deadline = clock.now.advanced(by: Self.highlightBudget)
     var rects: [CGRect] = []
-    var applied = 0
-    defer { pendingHighlights.removeFirst(applied) }
-    // Each lookup hashes the whole code, so the scan stops at the first block still waiting. The store highlights in
-    // the order of requests and the page requests in page order, so the blocks after it wait at most until its
-    // tokens arrive and bring another call.
-    for code in pendingHighlights {
-      guard let tokens = highlights.tokens(language: code.language, code: code.text) else { break }
-      applied += 1
-      guard !tokens.isEmpty else { continue }
+    while clock.now < deadline {
+      guard colouring != nil || startColouringNextArrivedCode(highlights),
+        let current = colouring, let code = unhighlightedCode[current.number]
+      else {
+        colouring = nil
+        break
+      }
+      let end = min(current.tokens.count, current.next + Self.highlightChunk)
       // Temporary attributes change drawing only. Changing the text storage's colours would invalidate the
       // layout of the code's lines, which would then be laid out again.
       AttributedBuilder.forEachHighlight(
-        tokens, codeStart: code.characters.location, codeLength: code.characters.length, theme: theme
+        current.tokens[current.next..<end], codeStart: code.characters.location, codeLength: code.characters.length,
+        theme: theme
       ) { range, color in
         layoutManager.addTemporaryAttribute(.foregroundColor, value: color, forCharacterRange: range)
       }
-      if let rect = laidOutRect(of: code.characters) { rects.append(rect) }
+      if end == current.tokens.count {
+        colouring = nil
+        unhighlightedCode[current.number] = nil
+      } else {
+        colouring?.next = end
+      }
+      if let rect = laidOutRect(of: code.characters), !rects.contains(rect) { rects.append(rect) }
     }
+    if colouring != nil || !arrivedCode.isEmpty { scheduleHighlightCall() }
     return rects
+  }
+
+  /// Takes the next arrived block with tokens as `colouring`, or returns false when none is left. A block with no
+  /// tokens is done; one whose tokens were dropped from the store's cache before they were applied is asked for again.
+  private func startColouringNextArrivedCode(_ highlights: HighlightStore) -> Bool {
+    while !arrivedCode.isEmpty {
+      let number = arrivedCode.removeFirst()
+      guard let code = unhighlightedCode[number] else { continue }
+      guard let tokens = highlights.tokens(language: code.language, code: code.text) else {
+        requestHighlight(number: number, code: code)
+        continue
+      }
+      guard !tokens.isEmpty else {
+        unhighlightedCode[number] = nil
+        continue
+      }
+      colouring = (number, tokens, 0)
+      return true
+    }
+    return false
+  }
+
+  private func requestHighlight(number: Int, code: PageCodeBlock) {
+    highlights?.request(language: code.language, code: code.text, owner: highlightOwner) { [weak self] in
+      guard let self else { return }
+      arrivedCode.append(number)
+      onHighlightsReady?()
+    }
+  }
+
+  /// Calls `onHighlightsReady` on the main queue soon, once however often this is called before then.
+  private func scheduleHighlightCall() {
+    guard !isHighlightCallScheduled else { return }
+    isHighlightCallScheduled = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      isHighlightCallScheduled = false
+      onHighlightsReady?()
+    }
   }
 
   /// The first character TextKit has not laid out, for tests that check layout is not invalidated.
@@ -534,11 +517,11 @@ public final class Page {
       }
     }
     storage.append(batch.text)
-    if let highlights {
-      for code in batch.unhighlightedCode {
-        pendingHighlights.append(code)
-        highlights.request(language: code.language, code: code.text) { [weak self] in self?.onHighlightsReady?() }
-      }
+    for code in batch.unhighlightedCode where highlights != nil {
+      let number = nextCodeNumber
+      nextCodeNumber += 1
+      unhighlightedCode[number] = code
+      requestHighlight(number: number, code: code)
     }
   }
 

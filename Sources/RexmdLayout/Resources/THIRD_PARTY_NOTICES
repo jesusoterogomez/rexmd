@@ -9,6 +9,8 @@ Version:  11.11.1 (git: 08cb242e7d)
 Source:   https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js
           (identical to https://github.com/highlightjs/cdn-release/blob/11.11.1/build/highlight.min.js)
 SHA-256:  c4a399dd6f488bc97a3546e3476747b3e714c99c57b9473154c6fb8d259b9381
+Embedded: compiled into the rexmd binary as base64 in Sources/RexmdLayout/EmbeddedHighlightJS.swift,
+          generated from this file by scripts/embed-highlightjs.sh
 Licence:  BSD-3-Clause, text below, from
           https://github.com/highlightjs/cdn-release/blob/11.11.1/LICENSE
 

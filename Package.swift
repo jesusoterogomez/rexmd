@@ -25,8 +25,9 @@ let package = Package(
     .target(
       name: "RexmdLayout",
       dependencies: ["RexmdDocument", "RexmdTerminal"],
-      // highlight.js and its licence, loaded through `Bundle.module`.
-      resources: [.copy("Resources/highlight.min.js"), .copy("Resources/THIRD_PARTY_NOTICES")]
+      // The vendored highlight.js and its licence. The script is compiled in through EmbeddedHighlightJS.swift,
+      // written by scripts/embed-highlightjs.sh, so the binary needs no resource bundle.
+      exclude: ["Resources"]
     ),
     .target(name: "RexmdScroll"),
     .target(name: "RexmdRender", dependencies: ["RexmdLayout", "RexmdScroll"]),
