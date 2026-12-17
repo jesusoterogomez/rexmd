@@ -12,7 +12,9 @@ import RexmdTerminal
 /// page shows below it as tiles, from the bar's bottom (`ViewerGeometry.viewTopPx`), with an overlay scrollbar. Nothing is painted until the pane has its real size (`StartupGate`). Every 8 ms a frame reads
 /// the pane size, does any layout step due (`LayoutScheduler`), steps the scroll model, makes any missing visible tile
 /// (a frame that scrolls the view makes them only within `tileStartSeconds`, leaving the rest to the next frames) and
-/// writes one synchronized update, or nothing when nothing changed; idle frames prepare the next tile each way.
+/// writes one synchronized update, or nothing when nothing changed; idle frames prepare the next tile each way. Writes
+/// go out on a writer queue (`TerminalSession.write`), and while the terminal has not taken the last one no frame is
+/// drawn.
 /// No frame lays out much of the page synchronously: tiles far below the laid-out part wait for budgeted layout, and a
 /// mode switch or a new width lays out for at most `syncPlaceSeconds` (16 ms) at once, then lets budgeted layout reach
 /// the reader's place (`readerPlace`).
@@ -310,6 +312,7 @@ import RexmdTerminal
     if firstPaintMs == nil, geometry != nil {
       waitingFor = tooSmall ? "a pane large enough to draw in" : activePage == nil ? "a page" : "a frame with a tile"
     }
+    var waitsForTerminal = false
     if !tooSmall, let geometry, let page = activePage {
       syncScrollBounds()
       // While `G` heads for the end, the end is where the reader wants to be.
@@ -329,14 +332,24 @@ import RexmdTerminal
       stepFind(at: t)
       stepCodeIndicator(at: t)
       let drawStart = monotonicSeconds()
-      draw(at: t)
+      if terminal.isWriting {
+        // The terminal has not taken the last frame yet (Rex stops reading while it takes in tiles): this frame is
+        // skipped, so frames and their tiles do not pile up behind it. Its commands go with the next frame.
+        waitsForTerminal = true
+        frameMovedView = false
+        lastTickWasIdle = false
+      } else {
+        draw(at: t)
+      }
       resizeFrame?.draw = monotonicSeconds() - drawStart
     } else {
       frameIsMeasured = false
     }
     inputSinceLastTick = false
-    terminal.write(pending)
-    pending = ""
+    if !waitsForTerminal {
+      terminal.write(pending)
+      pending = ""
+    }
     if frameIsMeasured, frameMovedView { frameWork.record(seconds: monotonicSeconds() - t) }
     noteSelectionFrame(startedAt: t)
     if let frame = resizeFrame {

@@ -8,18 +8,26 @@ import os
 /// writes to standard output, and the shared memory to unlink on exit.
 ///
 /// Usable from any thread, so a signal handled off the main thread can restore the terminal while the main thread is
-/// busy. One lock covers every write and every shared memory object made and recorded, and leaving takes it and keeps
-/// it: the leave sequence never lands inside a frame, and no object is made after the ledger is taken for unlinking.
+/// busy. Writes run in order on a writer queue, so the caller never waits for the terminal: Rex stops reading while it
+/// takes in tiles, and a frame written on the main thread then waited 10-27 ms for it (1 frame in 50 while paging
+/// through large.md). One lock covers every write and another every shared memory object made and recorded, and
+/// leaving takes both and keeps them: the leave sequence never lands inside a frame, and no object is made after the
+/// ledger is taken for unlinking.
 final class TerminalSession: Sendable {
   private struct State: Sendable {
     var original: termios?
     var sharedMemory = SharedMemoryLedger()
     var isLeaving = false
+    /// Writes queued and not finished yet.
+    var writesInFlight = 0
   }
 
   private let state = OSAllocatedUnfairLock(initialState: State())
-  /// Held while writing and while making and recording a shared memory object; held to the end once leaving.
+  /// Held while writing; held to the end once leaving.
   private let terminalLock = NSLock()
+  /// Held while making and recording a shared memory object; held to the end once leaving.
+  private let sharingLock = NSLock()
+  private let writer = DispatchQueue(label: "rexmd.terminal-writer", qos: .userInteractive)
   /// Tile objects made ahead (`shareTile`).
   let tilePool = SharedTilePool()
   /// How long leaving waits for a write in progress before it exits without the leave sequence.
@@ -48,14 +56,21 @@ final class TerminalSession: Sendable {
     write(TerminalModes.enter(keyFlags: TerminalModes.keyFlags(environment: ProcessInfo.processInfo.environment)))
   }
 
-  /// Writes all of `text`. Nothing is written once leaving has begun.
+  /// Queues all of `text` for writing, after every write queued before it, and returns at once. Nothing is written
+  /// once leaving has begun.
   func write(_ text: String) {
     guard !text.isEmpty, !isLeaving else { return }
-    terminalLock.lock()
-    defer { terminalLock.unlock() }
-    guard !isLeaving else { return }
-    Self.writeAll(text)
+    state.withLock { $0.writesInFlight += 1 }
+    writer.async { [self] in
+      terminalLock.lock()
+      if !isLeaving { Self.writeAll(text) }
+      terminalLock.unlock()
+      state.withLock { $0.writesInFlight -= 1 }
+    }
   }
+
+  /// Whether a write is queued or under way: the terminal has not taken everything written yet.
+  var isWriting: Bool { state.withLock { $0.writesInFlight > 0 } }
 
   /// Makes a shared memory object with `makeSharedTile` and records it for unlinking on exit, as one step that leaving
   /// cannot cut in two; unlinks recorded objects too old to have been read. Returns nil, making nothing, once leaving
@@ -86,24 +101,27 @@ final class TerminalSession: Sendable {
   /// Runs `make` and records the object it returns, with the lock held, as `share` says.
   private func record(at t: Double, make: () -> String?) -> String? {
     guard !isLeaving else { return nil }
-    terminalLock.lock()
-    defer { terminalLock.unlock() }
+    sharingLock.lock()
+    defer { sharingLock.unlock() }
     guard !isLeaving, let name = make() else { return nil }
     for expired in state.withLock({ $0.sharedMemory.record(name, at: t) }) { unlinkSharedTile(expired) }
     return name
   }
 
-  /// Begins leaving: from now on nothing is written or made. Waits up to `wait` seconds for a write or a `share` in
-  /// progress and then keeps the lock, never giving it back, and closes `tilePool`. Returns the objects to unlink (those
-  /// handed to the terminal and those the pool made ahead) and whether the lock was had, which it is unless a write
-  /// has hung, as on a terminal that stopped reading; nil when leaving had already begun.
+  /// Begins leaving: from now on nothing is written or made, and queued writes are dropped. Waits up to `wait` seconds
+  /// for a write and a `share` in progress and then keeps both locks, never giving them back, and closes `tilePool`.
+  /// Returns the objects to unlink (those handed to the terminal and those the pool made ahead) and whether the write
+  /// lock was had, which it is unless a write has hung, as on a terminal that stopped reading; nil when leaving had
+  /// already begun.
   func beginLeaving(wait: Double) -> (names: [String], hasLock: Bool)? {
     let alreadyLeaving = state.withLock { state -> Bool in
       defer { state.isLeaving = true }
       return state.isLeaving
     }
     guard !alreadyLeaving else { return nil }
-    let hasLock = terminalLock.lock(before: Date(timeIntervalSinceNow: wait))
+    let deadline = Date(timeIntervalSinceNow: wait)
+    let hasLock = terminalLock.lock(before: deadline)
+    _ = sharingLock.lock(before: deadline)
     let made = tilePool.close(wait: wait)
     return (state.withLock { $0.sharedMemory.takeAll() } + made, hasLock)
   }

@@ -33,7 +33,8 @@ view is a set of kitty placements: each one shows a slice of a tile at a row of 
 inside the cell, so scrolling moves placements and uploads nothing new. Idle frames prepare the next tile above and
 below the view. A frame that scrolls the view starts no further tile once it has spent 2 ms drawing; when the view
 moves faster than that allows (more than about three tiles' height a frame), the tiles left show blank for a frame or
-two and the next frames make them.
+two and the next frames make them. Updates are written to the terminal from a writer queue, so the main thread never
+waits while the terminal is busy taking in tiles; until it has taken the last update, no new frame is drawn.
 
 The bar (file path, `raw | preview` toggle, progress strip) and the scrollbar are drawn the same way, as separate
 images placed over the page.

@@ -22,6 +22,9 @@ import Testing
     var filled = false
     #expect(session.share(widthPx: 1, heightPx: 1, at: 1) { _ in filled = true } == nil)
     #expect(!filled)
+    // Nor is anything queued for writing.
+    session.write("not written")
+    #expect(!session.isWriting)
     // A second caller does not leave again.
     #expect(session.beginLeaving(wait: 0) == nil)
   }
