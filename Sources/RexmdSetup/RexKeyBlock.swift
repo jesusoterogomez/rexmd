@@ -1,16 +1,19 @@
 import Foundation
 
-/// The block `rexmd setup` keeps in Rex's init.lua so that Cmd-A, Cmd-=, Cmd-- and Cmd-0 reach the viewer in a rexmd
-/// pane, and Cmd-[ and Cmd-] (back and forward). Rex keeps the first four for its own Select All and font size, and a
-/// program cannot ask for them; in any other pane the block runs Rex's own action, so a block left behind (a viewer
-/// that crashed, rexmd deleted) changes nothing there. Back and forward have no Rex action of their own to fall back
-/// to, so outside a rexmd pane those two keys do nothing. The block sits between two marker lines and is replaced whole; `rexmd uninstall` removes it.
+/// The block `rexmd setup` keeps in Rex's init.lua so that Cmd-A, Cmd-F, Cmd-=, Cmd-- and Cmd-0 reach the viewer in a
+/// rexmd pane, and Cmd-[ and Cmd-] (back and forward). Rex keeps those keys for its own Select All, Find, font size and
+/// pane focus, and a program cannot ask for them; in any other pane the block runs Rex's own action, so a block left
+/// behind (a viewer that crashed, rexmd deleted) changes nothing there. Cmd-[ and Cmd-] fall back to Rex's
+/// `pane.focus_previous` and `pane.focus_next`. Cmd-F falls back to the `md_viewer_find` action when md-viewer's own
+/// block defines it (it opens md-viewer's find in an md-viewer pane and Rex's Find elsewhere), else to Rex's
+/// `client.find.open`; this block is written after md-viewer's, so its Cmd-F binding replaces md-viewer's and must keep
+/// md-viewer working. The block sits between two marker lines and is replaced whole; `rexmd uninstall` removes it.
 public enum RexKeyBlock {
-  static let begin = "-- >>> rexmd: Cmd-A and Cmd-=/-/0 in rexmd panes (managed by rexmd setup; edits are replaced) >>>"
+  static let begin = "-- >>> rexmd: Cmd-A, Cmd-F, Cmd-=/-/0 and Cmd-[/] in rexmd panes (managed by rexmd setup; edits are replaced) >>>"
   static let end = "-- <<< rexmd <<<"
 
   /// The Lua between the markers: one action per key, writing the key's kitty keyboard sequence into a rexmd pane,
-  /// otherwise queueing Rex's own action.
+  /// otherwise queueing Rex's own action (for Cmd-F, md-viewer's when it has one).
   static let body = #"""
     local function rexmd_pane(block)
       if block == nil then return false end
@@ -39,9 +42,28 @@ public enum RexKeyBlock {
     rexmd_key("rexmd_zoom_in", "Zoom In (rexmd aware)", "\27[61;9u", "client.font.increase")
     rexmd_key("rexmd_zoom_out", "Zoom Out (rexmd aware)", "\27[45;9u", "client.font.decrease")
     rexmd_key("rexmd_zoom_reset", "Actual Size (rexmd aware)", "\27[48;9u", "client.font.reset")
-    rexmd_key("rexmd_back", "Back (rexmd aware)", "\27[91;9u", nil)
-    rexmd_key("rexmd_forward", "Forward (rexmd aware)", "\27[93;9u", nil)
+    rexmd_key("rexmd_back", "Back (rexmd aware)", "\27[91;9u", "pane.focus_previous")
+    rexmd_key("rexmd_forward", "Forward (rexmd aware)", "\27[93;9u", "pane.focus_next")
+
+    rex.action{
+      name = "rexmd_find",
+      title = "Find (rexmd aware)",
+      description = "Opens rexmd's find in a rexmd pane; elsewhere runs md-viewer's find action when it exists, else Rex's Find.",
+      run = function(ctx, args)
+        if rexmd_pane(ctx.block_id) then
+          local _, err = rex.block.call(
+            "com.superlogical.terminal", "write", { block_id = ctx.block_id, data = "\27[102;9u" })
+          if err == nil then return { target = "rexmd" } end
+        end
+        local ok, result, err = pcall(rex.invoke, "md_viewer_find")
+        if ok and err == nil and result ~= nil then return result end
+        rex.client.queue("client.find.open")
+        return { target = "rex" }
+      end,
+    }
+
     rex.bind("cmd+a", "rexmd_select_all")
+    rex.bind("cmd+f", "rexmd_find")
     rex.bind("cmd+=", "rexmd_zoom_in")
     rex.bind("cmd+-", "rexmd_zoom_out")
     rex.bind("cmd+0", "rexmd_zoom_reset")

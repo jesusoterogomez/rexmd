@@ -587,7 +587,8 @@ private final class FakeRex: RexCommands, @unchecked Sendable {
   let initLua = box.home.appendingPathComponent(".config/rex/init.lua")
   let ls = RecordingLaunchServices(apps: [cursorID: cursorURL], markdownDefault: cursorID)
   ls.registeredBundleID = HandlerIdentity.bundleID
-  let bound = "KEY    ACTION            ARGS  SOURCE\ncmd+a  rexmd_select_all  -     init.lua:40\n"
+  let bound =
+    "KEY    ACTION            ARGS  SOURCE\ncmd+a  rexmd_select_all  -     init.lua:40\ncmd+f  rexmd_find        -     init.lua:41\n"
   func keysLine(_ rex: FakeRex) -> DoctorLine {
     Doctor(paths: box.paths, launchServices: ls, rexConfigFile: initLua, rex: rex).checks().last!
   }
@@ -601,6 +602,10 @@ private final class FakeRex: RexCommands, @unchecked Sendable {
   #expect(keysLine(FakeRex(keymap: bound)).status == .ok)
   // In the file but not loaded, or rex not answering.
   #expect(keysLine(FakeRex(keymap: "KEY ACTION\ncmd+f  md_viewer_find\n")).text.contains("rex config reload"))
+  // Cmd-A bound but Cmd-F taken by md-viewer's block, which sits after rexmd's: the line names the key and both fixes.
+  let taken = keysLine(FakeRex(keymap: "cmd+a  rexmd_select_all  -  init.lua:40\ncmd+f  md_viewer_find  -  init.lua:60\n"))
+  #expect(taken.status == .fail && taken.text.contains("Cmd-F") && !taken.text.contains("Cmd-A and"))
+  #expect(taken.text.contains("rex config reload") && taken.text.contains("rexmd setup"))
   #expect(keysLine(FakeRex(keymap: nil)).status == .fail)
   // Without an init.lua to check, doctor keeps its three lines.
   #expect(Doctor(paths: box.paths, launchServices: ls).checks().count == 3)

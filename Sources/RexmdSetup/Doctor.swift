@@ -52,20 +52,26 @@ public struct Doctor {
     [handlerAppLine(), defaultHandlerLine(), rexLine()] + (rexConfigFile.map { [rexKeysLine($0)] } ?? [])
   }
 
-  /// The key block is in init.lua, and `rex keymap` shows Cmd-A bound to rexmd's Select All.
+  /// The key block is in init.lua, and `rex keymap` shows Cmd-A and Cmd-F bound to rexmd's actions.
   func rexKeysLine(_ file: URL) -> DoctorLine {
     guard RexKeyBlock.isInstalled(in: file) else {
-      return DoctorLine(.fail, "rexmd's key block (Cmd-A, Cmd-=/-/0, Cmd-[/]) is missing or out of date in \(file.path): run \"rexmd setup\"")
+      return DoctorLine(
+        .fail,
+        "rexmd's key block (Cmd-A, Cmd-F, Cmd-=/-/0, Cmd-[/]) is missing or out of date in \(file.path): run \"rexmd setup\"")
     }
     guard let rexPath = (try? Config.load(from: paths.configFile))??.rexPath, let keymap = rex.keymap(rexPath: rexPath)
     else {
       return DoctorLine(.fail, "rexmd's key block is in \(file.path), but \"rex keymap\" could not be run to check it")
     }
-    guard RexKeyBlock.keymapBindsSelectAll(keymap) else {
+    let missing = RexKeyBlock.keymapMissingBindings(keymap)
+    guard missing.isEmpty else {
+      let keys = missing.map { "Cmd-" + $0.dropFirst(4).uppercased() }.joined(separator: " and ")
       return DoctorLine(
-        .fail, "rexmd's key block is in \(file.path), but Rex does not bind Cmd-A to it: run \"rex config reload\"")
+        .fail,
+        "rexmd's key block is in \(file.path), but Rex does not bind \(keys) to it: run \"rex config reload\", "
+          + "or \"rexmd setup\" if a block after it (md-viewer's) binds the key")
     }
-    return DoctorLine(.ok, "Rex sends Cmd-A, Cmd-=/-/0, Cmd-[/] to rexmd panes (key block in \(file.path))")
+    return DoctorLine(.ok, "Rex sends Cmd-A, Cmd-F, Cmd-=/-/0, Cmd-[/] to rexmd panes (key block in \(file.path))")
   }
 
   func handlerAppLine() -> DoctorLine {

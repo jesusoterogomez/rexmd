@@ -55,12 +55,16 @@ public struct SystemRexCommands: RexCommands {
 }
 
 extension RexKeyBlock {
-  /// Whether `keymap` (the output of `rex keymap`) binds Cmd-A to rexmd's Select All.
-  static func keymapBindsSelectAll(_ keymap: String) -> Bool {
-    keymap.split(separator: "\n").contains { line in
-      let columns = line.split(whereSeparator: \.isWhitespace)
-      return columns.count >= 2 && columns[0] == "cmd+a" && columns[1] == "rexmd_select_all"
-    }
+  /// The keys the block binds that doctor checks the running Rex has: Cmd-A to rexmd's Select All, and Cmd-F to its Find,
+  /// which a later block of another program (md-viewer's Cmd-F) can take back.
+  static let checkedBindings = [("cmd+a", "rexmd_select_all"), ("cmd+f", "rexmd_find")]
+
+  /// The checked keys that `keymap` (the output of `rex keymap`) does not bind to rexmd's actions, as `cmd+f`.
+  static func keymapMissingBindings(_ keymap: String) -> [String] {
+    let bound = keymap.split(separator: "\n").map { $0.split(whereSeparator: \.isWhitespace) }
+    return checkedBindings.filter { key, action in
+      !bound.contains { $0.count >= 2 && $0[0] == key && $0[1] == action }
+    }.map(\.0)
   }
 
   /// Whether `file` holds the current block, as setup writes it: an older one, from before a key was added, is not.

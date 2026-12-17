@@ -101,7 +101,7 @@ public struct Installer {
     if let rexConfigFile {
       do {
         try RexKeyBlock.install(in: rexConfigFile)
-        messages.append("Cmd-A, Cmd-=/-/0 and Cmd-[/] reach rexmd panes (a marked block in \(rexConfigFile.path)).")
+        messages.append("Cmd-A, Cmd-F, Cmd-=/-/0 and Cmd-[/] reach rexmd panes (a marked block in \(rexConfigFile.path)).")
         if let hint = reloadRex(rexPath: rexPath) { messages.append(hint) }
       } catch {
         messages.append("Could not add rexmd's keys to \(rexConfigFile.path): \(error.localizedDescription)")
