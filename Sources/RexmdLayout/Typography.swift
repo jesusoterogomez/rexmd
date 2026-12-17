@@ -21,10 +21,14 @@ struct Typography {
   /// Device pixels per point: scale times zoom.
   let unit: CGFloat
   let widthPx: CGFloat
+  /// Whether this is the raw page's, whose column runs from just inside the left edge (its line numbers close to it)
+  /// across the page, rather than a centred column of at most 760 pt.
+  let isRaw: Bool
 
-  init(metrics: LayoutMetrics) {
+  init(metrics: LayoutMetrics, raw: Bool = false) {
     unit = CGFloat(metrics.scale * metrics.zoom)
     widthPx = CGFloat(metrics.widthPx)
+    isRaw = raw
   }
 
   func px(_ points: CGFloat) -> CGFloat { points * unit }
@@ -33,9 +37,14 @@ struct Typography {
 
   /// Space around the content column on every side.
   var margin: CGFloat { px(28) }
-  var contentWidth: CGFloat { max(1, min(widthPx - 2 * margin, px(760))) }
-  /// The left edge of the content column, centred in the page.
-  var contentX: CGFloat { ((widthPx - contentWidth) / 2).rounded(.down) }
+  /// The raw page's space left of its widest line number, and right of its text.
+  var rawMarginLeft: CGFloat { px(9) }
+  var rawMarginRight: CGFloat { px(12) }
+  var contentWidth: CGFloat {
+    isRaw ? max(1, widthPx - rawMarginLeft - rawMarginRight) : max(1, min(widthPx - 2 * margin, px(760)))
+  }
+  /// The left edge of the content column: centred in the page, or for the raw page `rawMarginLeft` in.
+  var contentX: CGFloat { isRaw ? rawMarginLeft.rounded() : ((widthPx - contentWidth) / 2).rounded(.down) }
 
   // MARK: Text
 

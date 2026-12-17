@@ -1,0 +1,73 @@
+import Foundation
+import os
+
+/// The `rex` commands setup, uninstall and doctor run, as a seam for tests.
+public protocol RexCommands: Sendable {
+  /// `rex config reload`: makes the running Rex read init.lua again. Returns whether it succeeded.
+  func reloadConfig(rexPath: String) -> Bool
+  /// `rex keymap`: the keys init.lua binds as the running Rex resolves them; nil when it could not be run.
+  func keymap(rexPath: String) -> String?
+}
+
+/// Runs the real `rex`, waiting at most `timeout` seconds for each command.
+public struct SystemRexCommands: RexCommands {
+  let timeout: Double
+
+  public init(timeout: Double = 10) {
+    self.timeout = timeout
+  }
+
+  public func reloadConfig(rexPath: String) -> Bool {
+    run(rexPath, ["config", "reload"]).status == 0
+  }
+
+  public func keymap(rexPath: String) -> String? {
+    let (status, output) = run(rexPath, ["keymap"])
+    return status == nil ? nil : output
+  }
+
+  /// Runs `rex` with `arguments`; its exit status (nil when it could not start or ran past the timeout) and output.
+  private func run(_ rexPath: String, _ arguments: [String]) -> (status: Int32?, output: String) {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: rexPath)
+    process.arguments = arguments
+    let output = Pipe()
+    process.standardOutput = output
+    process.standardError = FileHandle.nullDevice
+    do { try process.run() } catch { return (nil, "") }
+    // Read on another thread while it runs, so a large output never blocks it on a full pipe and a hung `rex` cannot
+    // hold this thread past the timeout.
+    let collected = OSAllocatedUnfairLock(initialState: Data())
+    let done = DispatchSemaphore(value: 0)
+    let reader = output.fileHandleForReading
+    DispatchQueue.global(qos: .userInitiated).async {
+      let data = reader.readDataToEndOfFile()
+      collected.withLock { $0 = data }
+      done.signal()
+    }
+    guard done.wait(timeout: .now() + timeout) == .success else {
+      process.terminate()
+      return (nil, "")
+    }
+    process.waitUntilExit()
+    return (process.terminationStatus, String(decoding: collected.withLock { $0 }, as: UTF8.self))
+  }
+}
+
+extension RexKeyBlock {
+  /// Whether `keymap` (the output of `rex keymap`) binds Cmd-A to rexmd's Select All.
+  static func keymapBindsSelectAll(_ keymap: String) -> Bool {
+    keymap.split(separator: "\n").contains { line in
+      let columns = line.split(whereSeparator: \.isWhitespace)
+      return columns.count >= 2 && columns[0] == "cmd+a" && columns[1] == "rexmd_select_all"
+    }
+  }
+
+  /// Whether `file` holds the block.
+  static func isInstalled(in file: URL) -> Bool {
+    guard let text = try? String(contentsOf: file, encoding: .utf8), let start = text.range(of: begin) else {
+      return false
+    }
+    return text.range(of: end, range: start.upperBound..<text.endIndex) != nil
+  }
+}

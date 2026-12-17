@@ -64,7 +64,9 @@ func runInstallStep(_ step: () throws -> [String]) -> Never {
 }
 
 @MainActor func runDoctor() -> Never {
-  var lines = Doctor(paths: .current, launchServices: SystemLaunchServices()).checks()
+  let rexConfigFile = RexKeyBlock.configFile(
+    home: FileManager.default.homeDirectoryForCurrentUser, environment: ProcessInfo.processInfo.environment)
+  var lines = Doctor(paths: .current, launchServices: SystemLaunchServices(), rexConfigFile: rexConfigFile).checks()
   for line in lines { print(line.text) }
   let scroll = Doctor.nativeScroll(interactive: isatty(STDIN_FILENO) != 0) {
     listenForNativeScroll(seconds: Doctor.scrollListenSeconds)

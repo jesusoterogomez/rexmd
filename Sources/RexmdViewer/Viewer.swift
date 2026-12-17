@@ -21,7 +21,7 @@ import RexmdTerminal
 /// the reader's place kept, in one synchronized update once laid out through that place.
 @MainActor public final class Viewer {
   let file: URL
-  private let shownPath: String
+  let shownPath: String
   private var debugWriter: DebugStateWriter?
   let terminal = TerminalSession()
   private var parser = InputParser()
@@ -51,6 +51,7 @@ import RexmdTerminal
   private var scrollbar = ScrollbarModel(scale: DisplayScale.fallback)
   private var scrollbarScale = DisplayScale.fallback
   private var chromeLayout: ChromeLayout?
+  var currentChromeLayout: ChromeLayout? { chromeLayout }
   private var drag = ScrollbarDrag()
   /// Selecting text and copying it (Viewer+Selection.swift).
   var selecting = SelectionTracker()
@@ -58,8 +59,13 @@ import RexmdTerminal
   let tilePainter = TilePainter()
   /// The reader's zoom of the page content, for the pane's lifetime (Viewer+Replacement.swift `changeZoom`).
   var zoom = 1.0
+  /// Frames that applied a new width, for the debug state, and the one in progress (ResizeStats.swift).
+  var resizeStats = ResizeStats()
+  /// The pointer over the bar: what it hovers (Viewer+Bar.swift).
+  var barPointer = BarPointer()
+  private var resizeFrame: (start: Double, apply: Double, draw: Double)?
   /// Input logged for diagnosis when `REXMD_INPUT_TRACE=1` (InputTrace.swift).
-  private let inputTrace = InputTrace.fromEnvironment()
+  let inputTrace = InputTrace.fromEnvironment()
 
   // What the terminal holds.
   private var cache = TileCache(budgetBytes: Viewer.tileBudgetBytes, tileBytes: 1)
@@ -276,7 +282,11 @@ import RexmdTerminal
       let size = PaneSize.read(fd: STDOUT_FILENO)
       lastPaneRead = size ?? lastPaneRead
       if let size, scaleChanged || size != geometry?.pane {
+        inputTrace?.recordSize(size)
+        let widthChanged = scaleChanged || size.widthPx != geometry?.pane.widthPx
+        let applyStart = monotonicSeconds()
         apply(size)
+        if widthChanged { resizeFrame = (start: t, apply: monotonicSeconds() - applyStart, draw: 0) }
       }
     }
     if firstPaintMs == nil, geometry != nil {
@@ -298,7 +308,9 @@ import RexmdTerminal
       // Frames that lay out pages are left out of the frame-work figures, as urgent layout has its own allowance.
       frameIsMeasured = !ranLayout && incoming == nil
       stepSelectionAutoscroll()
+      let drawStart = monotonicSeconds()
       draw(at: t)
+      resizeFrame?.draw = monotonicSeconds() - drawStart
     } else {
       frameIsMeasured = false
     }
@@ -307,6 +319,10 @@ import RexmdTerminal
     pending = ""
     if frameIsMeasured, frameMovedView { frameWork.record(seconds: monotonicSeconds() - t) }
     noteSelectionFrame(startedAt: t)
+    if let frame = resizeFrame {
+      resizeStats.record(total: monotonicSeconds() - frame.start, apply: frame.apply, draw: frame.draw)
+      resizeFrame = nil
+    }
     writeDebugState(at: t)
     if let debugCrash, firstPaintMs != nil { crashForTesting(debugCrash) }
   }
@@ -359,8 +375,11 @@ import RexmdTerminal
   private func rebuildPages(widthPx: Int) {
     // Taken without laying out the shown page, which is about to go.
     let anchor = activePage == nil ? nil : placeToKeep()
+    let oldPage = activePage
+    var sameText = true
     // Pages on their way were made for the old width; the latest text and theme are taken now instead.
     if let latest = changes.takeHeld() ?? incoming?.change {
+      sameText = latest.document.source == document.source
       document = latest.document
       theme = latest.theme
       if latest.endsMissing { fileMissing = false }
@@ -370,7 +389,10 @@ import RexmdTerminal
     pages = [nil, nil]
     pagesBuiltFor = PageBuild(widthPx: widthPx, scale: scale)
     cache = TileCache(budgetBytes: Self.tileBudgetBytes, tileBytes: widthPx * TileRasterizer.tileHeightPx * 4)
-    let page = page(for: mode)
+    // A new width, as while a divider is dragged, makes a page per frame: build only through a little past the
+    // reader's place, and leave the rest to layout as it goes.
+    let page = page(for: mode, initialLines: anchor.map { max(Self.rebuildLinesPastPlace, $0.line + Self.rebuildLinesPastPlace) })
+    if sameText { carrySelection(from: oldPage, to: page) }
     guard let anchor else { return }
     restore(anchor, on: page)
   }
@@ -410,6 +432,8 @@ import RexmdTerminal
 
   /// The layout a mode switch or a new width may do at once, before the rest goes to budgeted steps.
   static let syncPlaceSeconds = 0.016
+  /// Source lines built past the reader's place when the pages are made again for a new width.
+  static let rebuildLinesPastPlace = 300
 
   /// Ends what moves the view on its own (following the end, a pending place): the reader scrolled, so the view is
   /// their place now.
@@ -447,23 +471,25 @@ import RexmdTerminal
   var activePage: Page? { pages[mode.pageIndex] }
 
   /// The page for `mode`, built now when it is not yet.
-  private func page(for mode: ViewMode) -> Page {
+  private func page(for mode: ViewMode, initialLines: Int? = nil) -> Page {
     if let page = pages[mode.pageIndex] { return page }
-    let page = makePage(mode, document: document, theme: theme)
+    let page = makePage(mode, document: document, theme: theme, initialLines: initialLines)
     pages[mode.pageIndex] = page
     return page
   }
 
   /// A page of `document` in `theme` for the pages' width and the current scale.
-  func makePage(_ mode: ViewMode, document: Document, theme: Theme) -> Page {
+  func makePage(_ mode: ViewMode, document: Document, theme: Theme, initialLines: Int? = nil) -> Page {
     let widthPx = pagesBuiltFor?.widthPx ?? geometry?.pane.widthPx ?? 1
     let metrics = LayoutMetrics(widthPx: widthPx, scale: scale, zoom: zoom)
     let page: Page
     switch mode {
     case .preview:
-      page = Page(preview: document, theme: theme, metrics: metrics, images: images, highlights: highlights)
+      page = Page(
+        preview: document, theme: theme, metrics: metrics, images: images, highlights: highlights,
+        initialLines: initialLines)
     case .raw:
-      page = Page(raw: document, theme: theme, metrics: metrics)
+      page = Page(raw: document, theme: theme, metrics: metrics, initialLines: initialLines)
     }
     page.onHighlightsReady = { [weak self, weak page] in
       guard let self, let page else { return }
@@ -602,8 +628,8 @@ import RexmdTerminal
 
     // Chrome.
     let paneWidth = geometry.pane.widthPx
-    show(&bar, .bar, BarSpec(widthPx: paneWidth, heightPx: layout.barHeightPx, path: shownPath, mode: mode, theme: theme, scale: scale, status: barStatus(at: t)), at: t) {
-      ChromeRenderer.bar(layout: layout, widthPx: $0.widthPx, path: $0.path, mode: $0.mode, theme: $0.theme, scale: $0.scale, status: $0.status)
+    show(&bar, .bar, BarSpec(widthPx: paneWidth, heightPx: layout.barHeightPx, path: shownPath, mode: mode, theme: theme, scale: scale, note: barNoteShown(at: t), hover: barPointer.hover), at: t) {
+      ChromeRenderer.bar(layout: layout, widthPx: $0.widthPx, path: $0.path, mode: $0.mode, theme: $0.theme, scale: $0.scale, note: $0.note, hover: $0.hover)
     }
     let progressSpec = layout.progressHeightPx > 0
       ? ProgressSpec(widthPx: paneWidth, heightPx: layout.progressHeightPx, theme: theme) : nil
@@ -797,6 +823,7 @@ import RexmdTerminal
       noteRelativeScroll()
       scroll.wheelTick(direction: mouse.kind == .wheelUp ? -1 : 1, at: t)
     case .press:
+      if pressPath(x: mouse.xPx, y: mouse.yPx) { return }
       if let target = chromeLayout?.mode(atX: mouse.xPx, y: mouse.yPx) {
         switchMode(to: target)
         return
@@ -824,6 +851,7 @@ import RexmdTerminal
         scrollbar.noteScroll(at: t)
       } else if !selectionMove(x: mouse.xPx, y: mouse.yPx) {
         scrollbar.pointerMoved(x: mouse.xPx, y: mouse.yPx, at: t)
+        pointerMovedOverBar(x: mouse.xPx, y: mouse.yPx)
       }
     case .release:
       drag.release()

@@ -32,16 +32,40 @@ public struct Doctor {
 
   let paths: SupportPaths
   let launchServices: any LaunchServicesClient
+  /// Rex's init.lua, for the key block check; nil leaves the check out.
+  let rexConfigFile: URL?
+  let rex: any RexCommands
 
-  public init(paths: SupportPaths, launchServices: any LaunchServicesClient) {
+  public init(
+    paths: SupportPaths, launchServices: any LaunchServicesClient, rexConfigFile: URL? = nil,
+    rex: any RexCommands = SystemRexCommands()
+  ) {
     self.paths = paths
     self.launchServices = launchServices
+    self.rexConfigFile = rexConfigFile
+    self.rex = rex
   }
 
-  /// The checks that need nothing from the user: the handler app is installed, it opens Markdown files, and `rex` is
-  /// where setup recorded it.
+  /// The checks that need nothing from the user: the handler app is installed, it opens Markdown files, `rex` is
+  /// where setup recorded it, and (with `rexConfigFile`) the running Rex sends Cmd-A to rexmd panes.
   public func checks() -> [DoctorLine] {
-    [handlerAppLine(), defaultHandlerLine(), rexLine()]
+    [handlerAppLine(), defaultHandlerLine(), rexLine()] + (rexConfigFile.map { [rexKeysLine($0)] } ?? [])
+  }
+
+  /// The key block is in init.lua, and `rex keymap` shows Cmd-A bound to rexmd's Select All.
+  func rexKeysLine(_ file: URL) -> DoctorLine {
+    guard RexKeyBlock.isInstalled(in: file) else {
+      return DoctorLine(.fail, "rexmd's key block (Cmd-A, Cmd-=/-/0) is not in \(file.path): run \"rexmd setup\"")
+    }
+    guard let rexPath = (try? Config.load(from: paths.configFile))??.rexPath, let keymap = rex.keymap(rexPath: rexPath)
+    else {
+      return DoctorLine(.fail, "rexmd's key block is in \(file.path), but \"rex keymap\" could not be run to check it")
+    }
+    guard RexKeyBlock.keymapBindsSelectAll(keymap) else {
+      return DoctorLine(
+        .fail, "rexmd's key block is in \(file.path), but Rex does not bind Cmd-A to it: run \"rex config reload\"")
+    }
+    return DoctorLine(.ok, "Rex sends Cmd-A, Cmd-=/-/0 to rexmd panes (key block in \(file.path))")
   }
 
   func handlerAppLine() -> DoctorLine {

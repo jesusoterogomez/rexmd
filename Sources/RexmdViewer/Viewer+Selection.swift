@@ -46,6 +46,8 @@ struct SelectionTracker {
   var longestDragFrame = 0.0
   var dragFrames = 0
   var slowDragFrames = 0
+  /// Drag frames in which the system pointer was the I-beam (`NSCursor.currentSystem`), whoever set it.
+  var iBeamFrames = 0
 }
 
 /// What a key did to the selection.
@@ -64,9 +66,10 @@ extension DebugState {
     selection = viewer.activePage?.selection.map { [$0.location, $0.length] }
     copiedText = viewer.selecting.lastCopy
     longestDragFrameMs = (viewer.selecting.longestDragFrame * 1000 * 100).rounded() / 100
-    dragFrames = [viewer.selecting.dragFrames, viewer.selecting.slowDragFrames]
+    dragFrames = [viewer.selecting.dragFrames, viewer.selecting.slowDragFrames, viewer.selecting.iBeamFrames]
     barStatus = viewer.barStatus(at: t)
     zoom = viewer.zoom
+    resizeFrames = viewer.resizeStats.summary
     tilesPartialWhole = [viewer.tilePainter.partialCount, viewer.tilePainter.wholeCount]
     keptTileBytes = viewer.tilePainter.keptBytes
     lastCopyMs = viewer.selecting.lastCopySeconds.map { ($0 * 1000).rounded() }
@@ -139,6 +142,7 @@ extension Viewer {
       return false
     }
     notePointer(x: x, y: y)
+    setPointer(text: true, force: true)
     extendDrag(on: page, x: x, y: y)
     return true
   }
@@ -153,7 +157,9 @@ extension Viewer {
     selecting.pointer = nil
     selecting.pointerScreenY = nil
     selecting.buttonSeenDown = false
-    setPointer(text: false)
+    DirectPointer.shared?.release()
+    // The pointer is most likely still over the page, where the I-beam belongs; the next motion report corrects it.
+    setPointer(text: barPointer.overPage)
   }
 
   /// While a drag holds the pointer within a line of the page area's top or bottom edge, or beyond it, scrolls the view
@@ -163,6 +169,7 @@ extension Viewer {
   /// the document to be built. Called once a frame.
   func stepSelectionAutoscroll() {
     stepPendingCopy()
+    checkBarPointerLeft()
     guard selecting.drag != nil, let pointer = selecting.pointer, let area = pageArea, let geometry,
       let page = selecting.page, page === activePage
     else { return }
@@ -189,6 +196,9 @@ extension Viewer {
     selecting.longestDragFrame = max(selecting.longestDragFrame, took)
     selecting.dragFrames += 1
     if took > 0.004 { selecting.slowDragFrames += 1 }
+    // Rex sets its own pointer on every mouse move, so the direct route sets the I-beam again each frame.
+    DirectPointer.shared?.showIBeam()
+    if DirectPointer.systemPointerIsIBeam() { selecting.iBeamFrames += 1 }
   }
 
   private func extendDrag(on page: Page, x: Int, y: Int) {
@@ -200,9 +210,10 @@ extension Viewer {
     setSelection(drag, on: page)
   }
 
-  /// The text I-beam while a selection drag is in progress, the default pointer otherwise (OSC 22).
-  private func setPointer(text: Bool) {
-    guard selecting.pointerIsText != text else { return }
+  /// The text I-beam over the page and while a selection drag is in progress, the default pointer elsewhere (OSC 22).
+  /// `force` sends it again even when unchanged, as on every motion report of a drag, in case the terminal reset it.
+  func setPointer(text: Bool, force: Bool = false) {
+    guard force || selecting.pointerIsText != text else { return }
     selecting.pointerIsText = text
     terminal.write(TerminalModes.pointerShape(text ? .text : .default))
   }
@@ -248,6 +259,15 @@ extension Viewer {
     else { return }
     cancelMotion()
     scroll.jump(to: target, animated: true)
+  }
+
+  /// Keeps the selection when `old` is replaced by `new`, a page of the same text at another width: a selection is a
+  /// range of characters, and the text's characters do not depend on the width. The new page has no tiles yet, so
+  /// nothing needs redrawing.
+  func carrySelection(from old: Page?, to new: Page) {
+    guard let old, old === selecting.page, let range = old.selection else { return }
+    new.selection = range
+    selecting.page = new
   }
 
   /// Clears the shown page's selection and ends any drag.

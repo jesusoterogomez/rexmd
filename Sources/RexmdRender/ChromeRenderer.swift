@@ -26,7 +26,8 @@ public enum ChromeRenderer {
   /// The image is premultiplied RGBA; `straightRGBA(_:)` gives the bytes to transmit. `widthPx` and the bar's height
   /// must be positive.
   public static func bar(
-    layout: ChromeLayout, widthPx: Int, path: String, mode: ViewMode, theme: Theme, scale: Double, status: String? = nil
+    layout: ChromeLayout, widthPx: Int, path: String, mode: ViewMode, theme: Theme, scale: Double,
+    note: BarNote? = nil, hover: BarHover? = nil
   ) -> CGImage {
     precondition(widthPx > 0 && layout.barHeightPx > 0, "a bar has a positive width and height")
     let context = topDownContext(data: nil, widthPx: widthPx, heightPx: layout.barHeightPx)
@@ -36,20 +37,24 @@ public enum ChromeRenderer {
     context.setFillColor(srgb(theme.border.r, theme.border.g, theme.border.b))
     context.fill(CGRect(x: 0, y: rowsAbove, width: widthPx, height: layout.progressHeightPx))
 
-    // A status note takes the right end of the path's room, and the path is fitted to what is left, so they never
-    // overlap.
-    let statusLeft = status.flatMap {
-      drawStatus($0, layout: layout, theme: theme, scale: scale, rowsAbove: rowsAbove, context: context)
-    }
-    let pathWidth = statusLeft.map { min(layout.pathMaxWidthPx, Int($0) - Int((8 * scale).rounded()) - layout.pathLeftPx) }
-      ?? layout.pathMaxWidthPx
+    // A note takes the right end of the path's room, and the path is fitted to what is left, so they never overlap.
+    if let note { drawNote(note, layout: layout, theme: theme, scale: scale, rowsAbove: rowsAbove, context: context) }
+    let pathWidth = pathWidthPx(layout: layout, scale: scale, note: note)
     if pathWidth > 0 {
       let font = systemFont(points: 13, scale: scale)
-      let color = srgb(theme.muted.r, theme.muted.g, theme.muted.b)
+      // A hovered path reads as a link: it reveals the file in Finder.
+      let tint = hover == .path ? theme.accent : theme.muted
+      let color = srgb(tint.r, tint.g, tint.b)
       let shown = fitted(path, font: font, color: color, maxWidth: CGFloat(pathWidth))
       let box = CGRect(x: layout.pathLeftPx, y: 0, width: pathWidth, height: rowsAbove)
       let clip = CGRect(x: layout.pathLeftPx, y: 0, width: pathWidth, height: layout.barHeightPx)
-      draw(shown, at: CGPoint(x: box.minX, y: baseline(of: font, in: box)), clip: clip, context: context)
+      let origin = CGPoint(x: box.minX, y: baseline(of: font, in: box))
+      draw(shown, at: origin, clip: clip, context: context)
+      if hover == .path {
+        let thickness = max(1, (scale).rounded())
+        context.setFillColor(color)
+        context.fill(CGRect(x: origin.x, y: (origin.y + 2 * scale).rounded(), width: min(width(of: shown), CGFloat(pathWidth)), height: thickness))
+      }
     }
 
     let control = layout.rawSegment.union(layout.previewSegment)
@@ -59,9 +64,11 @@ public enum ChromeRenderer {
     for (segmentMode, segment, label) in segments {
       let isActive = segmentMode == mode
       let font = systemFont(points: 13, scale: scale, weight: isActive ? .medium : .regular)
-      if isActive {
+      if isActive || hover == .segment(segmentMode) {
+        // The hovered segment gets a fainter fill than the selected one, so the toggle reads as clickable.
         context.addPath(CGPath(roundedRect: segment, cornerWidth: radius, cornerHeight: radius, transform: nil))
-        context.setFillColor(srgb(theme.chipBackground.r, theme.chipBackground.g, theme.chipBackground.b))
+        context.setFillColor(
+          srgb(theme.chipBackground.r, theme.chipBackground.g, theme.chipBackground.b, alpha: isActive ? 1 : 0.5))
         context.fillPath()
       }
       let color = isActive ? theme.foreground : theme.muted
@@ -81,19 +88,71 @@ public enum ChromeRenderer {
     return image(of: context)
   }
 
-  /// A bar's status note (`Copied`): 13 pt medium in `accent`, ending 8 pt left of the toggle and centred in the rows
-  /// above the edge as the path is. Returns its left edge, or nil when there is no room for it.
-  private static func drawStatus(
-    _ status: String, layout: ChromeLayout, theme: Theme, scale: Double, rowsAbove: Int, context: CGContext
-  ) -> CGFloat? {
-    let font = systemFont(points: 13, scale: scale)
-    let label = line(status, font: font, color: srgb(theme.accent.r, theme.accent.g, theme.accent.b))
+  /// The page pixels the path's text covers along the bar, for clicking it: from its left edge to the end of the text
+  /// as drawn (shortened to fit, and fitted around `note`); nil when no path is drawn.
+  public static func pathExtent(layout: ChromeLayout, path: String, scale: Double, note: BarNote?) -> Range<Int>? {
+    let pathWidth = pathWidthPx(layout: layout, scale: scale, note: note)
+    guard pathWidth > 0, !path.isEmpty else { return nil }
+    let shown = fitted(path, font: systemFont(points: 13, scale: scale), color: srgb(0, 0, 0), maxWidth: CGFloat(pathWidth))
+    let end = layout.pathLeftPx + Int(min(width(of: shown), CGFloat(pathWidth)).rounded(.up))
+    return layout.pathLeftPx..<max(layout.pathLeftPx, end)
+  }
+
+  /// The width the path may take: up to 8 pt before the note, or `pathMaxWidthPx` without one.
+  private static func pathWidthPx(layout: ChromeLayout, scale: Double, note: BarNote?) -> Int {
+    guard let note, let left = noteBox(note, layout: layout, scale: scale, rowsAbove: 1)?.minX else {
+      return layout.pathMaxWidthPx
+    }
+    return min(layout.pathMaxWidthPx, Int(left) - Int((8 * scale).rounded()) - layout.pathLeftPx)
+  }
+
+  /// A note's font: 13 pt medium for text, 11 pt for a key cap.
+  private static func noteFont(_ note: BarNote, scale: Double) -> CTFont {
+    switch note {
+    case .text: systemFont(points: 13, scale: scale)
+    case .keyHint: systemFont(points: 11, scale: scale)
+    }
+  }
+
+  /// Where a note goes: ending 8 pt left of the toggle, the rows above the edge high. A key cap is 18 pt tall and at
+  /// least as wide, with 5 pt either side of its letter. Nil when there is no room for it.
+  private static func noteBox(_ note: BarNote, layout: ChromeLayout, scale: Double, rowsAbove: Int) -> CGRect? {
     let right = layout.rawSegment.minX - (8 * scale).rounded()
-    let labelWidth = width(of: label)
-    let box = CGRect(x: (right - labelWidth).rounded(), y: 0, width: labelWidth, height: CGFloat(rowsAbove))
-    guard box.minX >= CGFloat(layout.pathLeftPx), box.height > 0 else { return nil }
-    draw(label, at: CGPoint(x: box.minX, y: baseline(of: font, in: box)), clip: box.insetBy(dx: -1, dy: 0), context: context)
-    return box.minX
+    let width: CGFloat
+    switch note {
+    case .text(let text): width = Self.width(of: line(text, font: noteFont(note, scale: scale), color: srgb(0, 0, 0)))
+    case .keyHint(let key):
+      let letter = Self.width(of: line(key, font: noteFont(note, scale: scale), color: srgb(0, 0, 0)))
+      width = max((18 * scale).rounded(), (letter + 10 * scale).rounded())
+    }
+    let box = CGRect(x: (right - width).rounded(), y: 0, width: width, height: CGFloat(rowsAbove))
+    return box.minX >= CGFloat(layout.pathLeftPx) ? box : nil
+  }
+
+  /// A bar's note: `Copied` or a zoom level in `accent`, or a key cap (a rounded `border` outline with the key's letter
+  /// in `muted`), centred in the rows above the edge as the path is.
+  private static func drawNote(
+    _ note: BarNote, layout: ChromeLayout, theme: Theme, scale: Double, rowsAbove: Int, context: CGContext
+  ) {
+    guard let box = noteBox(note, layout: layout, scale: scale, rowsAbove: rowsAbove), box.height > 0 else { return }
+    let font = noteFont(note, scale: scale)
+    switch note {
+    case .text(let text):
+      let label = line(text, font: font, color: srgb(theme.accent.r, theme.accent.g, theme.accent.b))
+      draw(label, at: CGPoint(x: box.minX, y: baseline(of: font, in: box)), clip: box.insetBy(dx: -1, dy: 0), context: context)
+    case .keyHint(let key):
+      let capHeight = min((18 * scale).rounded(), box.height)
+      let cap = CGRect(x: box.minX, y: ((box.height - capHeight) / 2).rounded(), width: box.width, height: capHeight)
+      let outline = cap.insetBy(dx: 0.5, dy: 0.5)
+      let radius = 4 * scale
+      context.addPath(CGPath(roundedRect: outline, cornerWidth: radius, cornerHeight: radius, transform: nil))
+      context.setStrokeColor(srgb(theme.border.r, theme.border.g, theme.border.b))
+      context.setLineWidth(max(1, scale.rounded() / 2))
+      context.strokePath()
+      let label = line(key, font: font, color: srgb(theme.muted.r, theme.muted.g, theme.muted.b))
+      let origin = CGPoint(x: (cap.midX - width(of: label) / 2).rounded(), y: baseline(of: font, in: cap))
+      draw(label, at: origin, clip: cap, context: context)
+    }
   }
 
   /// The bytes of `image` to transmit to the terminal: RGBA, top row first, four bytes per pixel, with straight (not

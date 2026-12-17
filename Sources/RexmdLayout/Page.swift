@@ -121,30 +121,33 @@ public final class Page {
   private static let tolerance: CGFloat = 0.001
 
   /// The document rendered: headings, lists, code boxes, tables and images.
+  ///
+  /// `initialLines` source lines are built at once (2,000 by default); fewer make the page sooner, as when the pane's
+  /// width keeps changing and a page is made for each width. The rest is built as layout reaches it either way.
   public convenience init(
     preview document: Document, theme: Theme, metrics: LayoutMetrics, images: any ImageProviding,
-    highlights: HighlightStore
+    highlights: HighlightStore, initialLines: Int? = nil
   ) {
     let typography = Typography(metrics: metrics)
     self.init(
       kind: .preview, theme: theme, typography: typography, lineCount: document.lineCount,
       builder: AttributedBuilder(
         blocks: document.blocks, theme: theme, typography: typography, images: images, highlights: highlights),
-      highlights: highlights)
+      highlights: highlights, initialLines: initialLines)
   }
 
   /// The document's source as written: one monospaced paragraph per source line, numbered in a gutter on the left
   /// and coloured by the block holding it. Every source line is its own unit, so line positions are exact once laid out.
-  public convenience init(raw document: Document, theme: Theme, metrics: LayoutMetrics) {
-    let typography = Typography(metrics: metrics)
+  public convenience init(raw document: Document, theme: Theme, metrics: LayoutMetrics, initialLines: Int? = nil) {
+    let typography = Typography(metrics: metrics, raw: true)
     self.init(
       kind: .raw, theme: theme, typography: typography, lineCount: document.lineCount,
-      builder: RawBuilder(document: document, theme: theme, typography: typography))
+      builder: RawBuilder(document: document, theme: theme, typography: typography), initialLines: initialLines)
   }
 
   private init(
     kind: PageKind, theme: Theme, typography: Typography, lineCount: Int, builder: any PageTextBuilder,
-    highlights: HighlightStore? = nil
+    highlights: HighlightStore? = nil, initialLines: Int? = nil
   ) {
     self.kind = kind
     self.theme = theme
@@ -164,7 +167,7 @@ public final class Page {
     layoutManager.hairline = typography.hairline
     layoutManager.addTextContainer(container)
     storage.addLayoutManager(layoutManager)
-    build(startingAtOrBefore: Self.initialLines, until: nil)
+    build(startingAtOrBefore: max(1, initialLines ?? Self.initialLines), until: nil)
     textTop = typography.margin + builder.leadingPad
     // A first measured stretch gives the height estimate its average.
     layOutNextChunk()

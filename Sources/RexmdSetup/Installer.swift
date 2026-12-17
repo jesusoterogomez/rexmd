@@ -19,18 +19,28 @@ public struct Installer {
   let searchPath: String?
   /// Rex's init.lua, where setup keeps `RexKeyBlock`; nil to leave Rex's config alone.
   let rexConfigFile: URL?
+  /// Runs `rex config reload` after the block changes, so the running Rex takes it at once.
+  let rex: any RexCommands
 
   /// `rexmdExecutable` is the running `rexmd`; the handler app is taken from beside it. `searchPath` is the shell's
   /// `PATH`, where `rex` is looked up. `rexConfigFile` is Rex's init.lua (`RexKeyBlock.configFile`).
   public init(
     paths: SupportPaths, launchServices: any LaunchServicesClient, rexmdExecutable: URL, searchPath: String?,
-    rexConfigFile: URL? = nil
+    rexConfigFile: URL? = nil, rex: any RexCommands = SystemRexCommands()
   ) {
     self.paths = paths
     self.launchServices = launchServices
     self.rexmdExecutable = rexmdExecutable
     self.searchPath = searchPath
     self.rexConfigFile = rexConfigFile
+    self.rex = rex
+  }
+
+  /// The line to print after the block changed: loaded into the running Rex, or how to load it.
+  private func reloadRex(rexPath: String?) -> String? {
+    guard let rexPath else { return "Run \"rex config reload\" so the running Rex takes the change." }
+    return rex.reloadConfig(rexPath: rexPath)
+      ? nil : "Could not reload Rex's config; run \"rex config reload\" so the running Rex takes the change."
   }
 
   /// Copies the handler app into the support directory, registers it, records the previous handler and the paths,
@@ -92,6 +102,7 @@ public struct Installer {
       do {
         try RexKeyBlock.install(in: rexConfigFile)
         messages.append("Cmd-A and Cmd-=/-/0 reach rexmd panes (a marked block in \(rexConfigFile.path)).")
+        if let hint = reloadRex(rexPath: rexPath) { messages.append(hint) }
       } catch {
         messages.append("Could not add rexmd's keys to \(rexConfigFile.path): \(error.localizedDescription)")
       }
@@ -140,6 +151,8 @@ public struct Installer {
     }
     if let rexConfigFile, (try? RexKeyBlock.uninstall(from: rexConfigFile)) == true {
       messages.append("Removed rexmd's keys from \(rexConfigFile.path).")
+      let rexPath = config?.rexPath ?? findExecutable(named: "rex", searchPath: searchPath)
+      if let hint = reloadRex(rexPath: rexPath) { messages.append(hint) }
     }
     let installDirectory = rexmdExecutable.deletingLastPathComponent().path
     messages.append(

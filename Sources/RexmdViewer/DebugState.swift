@@ -47,8 +47,9 @@ public struct DebugState: Codable, Equatable {
   public var copiedText: String? = nil
   /// The longest frame while a selection drag was in progress, in milliseconds.
   public var longestDragFrameMs: Double = 0
-  /// Frames while a selection drag was in progress, and how many of them took over 4 ms.
-  public var dragFrames: [Int] = [0, 0]
+  /// Frames while a selection drag was in progress, how many of them took over 4 ms, and in how many the system
+  /// pointer was the I-beam.
+  public var dragFrames: [Int] = [0, 0, 0]
   /// What the bar says about copying (`Copying…`, `Copied`); nil for nothing.
   public var barStatus: String? = nil
   /// Tiles made by redrawing only their changed rows, and tiles drawn whole.
@@ -61,6 +62,8 @@ public struct DebugState: Codable, Equatable {
   public var pointerIsText: Bool = false
   /// The page content's zoom; 1 is the normal size.
   public var zoom: Double = 1
+  /// Frames that applied a new width: `[count, over 16 ms, longest ms, its apply ms, its draw ms]`.
+  public var resizeFrames: [Double] = []
 
   public init(
     mode: String, offset: Double, pageHeightPx: Int, widthPx: Int, tiles: Int, nativeEvents: Int, tooSmall: Bool,

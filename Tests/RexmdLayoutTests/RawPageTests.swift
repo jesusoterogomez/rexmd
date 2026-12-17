@@ -88,13 +88,15 @@ import Testing
   @Test func linesAreColouredByTheBlockHoldingThem() {
     let p = rawPage("---\ntitle: x\n---\n# Heading\nplain\n```\ncode\n```\n> quote\n")
     let ctx = drawWhole(p)
-    // Text starts right of the one-digit gutter, past x = 90; the line numbers are muted and end before it.
-    // Anti-aliased edges of foreground text can be exactly `muted`, but no edge of muted text is `foreground`.
+    // The one-digit gutter starts 9 pt in (18 px) and ends by x = 40; text starts right of it, 12 pt (24 px) further
+    // on. The line numbers are muted. Anti-aliased edges of foreground text can be exactly `muted`, but no edge of muted
+    // text is `foreground`.
     for mutedLine in [2, 9] {
-      #expect(columns(of: theme.muted, in: ctx, rows: rows(ofLine: mutedLine, in: p))!.upperBound > 90)
+      #expect(columns(of: theme.muted, in: ctx, rows: rows(ofLine: mutedLine, in: p))!.upperBound > 45)
       #expect(columns(of: theme.foreground, in: ctx, rows: rows(ofLine: mutedLine, in: p)) == nil)
     }
-    #expect(columns(of: theme.accent, in: ctx, rows: rows(ofLine: 4, in: p))!.lowerBound > 90)
+    #expect(columns(of: theme.muted, in: ctx, rows: rows(ofLine: 5, in: p))!.lowerBound >= 18)
+    #expect(columns(of: theme.accent, in: ctx, rows: rows(ofLine: 4, in: p))!.lowerBound > 45)
     #expect(columns(of: theme.accent, in: ctx, rows: rows(ofLine: 5, in: p)) == nil)
     #expect(columns(of: theme.foreground, in: ctx, rows: rows(ofLine: 5, in: p)) != nil)
     #expect(columns(of: theme.palette[2], in: ctx, rows: rows(ofLine: 7, in: p)) != nil)

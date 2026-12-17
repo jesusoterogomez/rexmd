@@ -539,3 +539,69 @@ private let mdViewerURL = URL(fileURLWithPath: "/opt/homebrew/md-viewer.app")
   try config.save(to: paths.configFile)
   #expect(try Config.load(from: paths.configFile) == config)
 }
+
+// MARK: Rex's key block
+
+/// A stand-in for `rex`: records reloads and answers `rex keymap` with `keymap`.
+private final class FakeRex: RexCommands, @unchecked Sendable {
+  var reloads: [String] = []
+  var reloadSucceeds = true
+  var keymap: String?
+
+  init(keymap: String? = nil) { self.keymap = keymap }
+
+  func reloadConfig(rexPath: String) -> Bool {
+    reloads.append(rexPath)
+    return reloadSucceeds
+  }
+
+  func keymap(rexPath: String) -> String? { keymap }
+}
+
+@Test func setupAndUninstallReloadRexAfterChangingTheKeyBlock() throws {
+  let box = try Sandbox()
+  defer { box.remove() }
+  let initLua = box.home.appendingPathComponent(".config/rex/init.lua")
+  let ls = RecordingLaunchServices(apps: [cursorID: cursorURL], markdownDefault: cursorID)
+  ls.registeredBundleID = HandlerIdentity.bundleID
+  let rex = FakeRex()
+  let installer = Installer(
+    paths: box.paths, launchServices: ls, rexmdExecutable: box.rexmd, searchPath: "/nonexistent:\(box.pathDirectory.path)",
+    rexConfigFile: initLua, rex: rex)
+  let messages = try installer.setup()
+  #expect(rex.reloads == [box.rex.path])
+  #expect(messages.contains { $0.contains(initLua.path) })
+  #expect(!messages.contains { $0.contains("rex config reload") })
+
+  // A reload that fails only prints how to do it.
+  rex.reloadSucceeds = false
+  let uninstalled = try installer.uninstall()
+  #expect(rex.reloads == [box.rex.path, box.rex.path])
+  #expect(uninstalled.contains { $0.contains("rex config reload") })
+  #expect(try !String(contentsOf: initLua, encoding: .utf8).contains("rexmd_select_all"))
+}
+
+@Test func doctorChecksTheKeyBlockAndRexsKeymap() throws {
+  let box = try Sandbox()
+  defer { box.remove() }
+  let initLua = box.home.appendingPathComponent(".config/rex/init.lua")
+  let ls = RecordingLaunchServices(apps: [cursorID: cursorURL], markdownDefault: cursorID)
+  ls.registeredBundleID = HandlerIdentity.bundleID
+  let bound = "KEY    ACTION            ARGS  SOURCE\ncmd+a  rexmd_select_all  -     init.lua:40\n"
+  func keysLine(_ rex: FakeRex) -> DoctorLine {
+    Doctor(paths: box.paths, launchServices: ls, rexConfigFile: initLua, rex: rex).checks().last!
+  }
+  // No block yet.
+  _ = try box.installer(ls).setup()
+  #expect(keysLine(FakeRex(keymap: bound)).status == .fail)
+  _ = try Installer(
+    paths: box.paths, launchServices: ls, rexmdExecutable: box.rexmd, searchPath: "/nonexistent:\(box.pathDirectory.path)",
+    rexConfigFile: initLua, rex: FakeRex()
+  ).setup()
+  #expect(keysLine(FakeRex(keymap: bound)).status == .ok)
+  // In the file but not loaded, or rex not answering.
+  #expect(keysLine(FakeRex(keymap: "KEY ACTION\ncmd+f  md_viewer_find\n")).text.contains("rex config reload"))
+  #expect(keysLine(FakeRex(keymap: nil)).status == .fail)
+  // Without an init.lua to check, doctor keeps its three lines.
+  #expect(Doctor(paths: box.paths, launchServices: ls).checks().count == 3)
+}

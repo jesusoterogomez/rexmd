@@ -1,4 +1,5 @@
 import RexmdLayout
+import RexmdRender
 import RexmdScroll
 
 /// One chrome image held by the terminal: what it shows and the image id it lives under. A changed image is uploaded
@@ -35,11 +36,14 @@ public struct BarSpec: Equatable, Sendable {
   public var mode: ViewMode
   public var theme: Theme
   public var scale: Double
-  /// A short note shown just left of the toggle, such as `Copied`; nil for none.
-  public var status: String?
+  /// What shows just left of the toggle (`Copied`, a zoom level, the `R` key cap); nil for nothing.
+  public var note: BarNote?
+  /// The part under the pointer, drawn as hovered; nil for none.
+  public var hover: BarHover?
 
   public init(
-    widthPx: Int, heightPx: Int, path: String, mode: ViewMode, theme: Theme, scale: Double, status: String? = nil
+    widthPx: Int, heightPx: Int, path: String, mode: ViewMode, theme: Theme, scale: Double, note: BarNote? = nil,
+    hover: BarHover? = nil
   ) {
     self.widthPx = widthPx
     self.heightPx = heightPx
@@ -47,7 +51,8 @@ public struct BarSpec: Equatable, Sendable {
     self.mode = mode
     self.theme = theme
     self.scale = scale
-    self.status = status
+    self.note = note
+    self.hover = hover
   }
 }
 

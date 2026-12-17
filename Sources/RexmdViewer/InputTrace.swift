@@ -24,6 +24,17 @@ struct InputTrace {
     ViewerLog.write(line, to: Self.url)
   }
 
+  /// Something the viewer did with input, such as a press on the path and whether Cmd was held.
+  func note(_ text: String) {
+    ViewerLog.write(text, to: Self.url)
+  }
+
+  /// A new pane size, as the viewer read it: shows whether the terminal resizes the pane during a divider drag or only
+  /// at its end.
+  func recordSize(_ size: PaneSize) {
+    ViewerLog.write("size \(size.columns)x\(size.rows) \(size.widthPx)x\(size.heightPx)px", to: Self.url)
+  }
+
   /// `bytes` with ESC as `\e` and other control bytes and non-ASCII bytes as `\xNN`.
   static func escaped(_ bytes: ArraySlice<UInt8>) -> String {
     bytes.map { byte -> String in
