@@ -13,6 +13,9 @@ public enum Key: Equatable, Sendable {
   case char(Character), up, down, pageUp, pageDown, home, end, escape, enter
   /// A key pressed with Cmd and no other modifier.
   case command(Character)
+  /// A letter pressed with Ctrl and no other modifier, as its lowercase letter. Under the kitty keyboard protocol any
+  /// letter; in legacy bytes only Ctrl-C (0x03), the other control bytes being dropped.
+  case control(Character)
 }
 
 public enum MouseKind: Equatable, Sendable { case press, release, move, wheelUp, wheelDown }
@@ -94,6 +97,7 @@ public struct InputParser {
     switch byte {
     case esc: return escapeSequence(buf, at: i)
     case 0x0D: return (.key(.enter), 1)
+    case 0x03: return (.key(.control("c")), 1)
     case 0x20...0x7E: return (.key(.char(Character(Unicode.Scalar(byte)))), 1)
     case 0x80...: return utf8Character(buf, at: i)
     default: return (nil, 1)
@@ -275,6 +279,7 @@ public struct InputParser {
     switch (code, modifiers) {
     case (27, 0): return .escape
     case (13, 0): return .enter
+    case (97...122, 4): return .control(Character(Unicode.Scalar(UInt8(code))))
     case (_, 8):
       guard let value = UInt32(exactly: code), let scalar = Unicode.Scalar(value),
         ![.control, .privateUse].contains(scalar.properties.generalCategory)

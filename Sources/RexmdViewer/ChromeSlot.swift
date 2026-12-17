@@ -1,0 +1,75 @@
+import RexmdLayout
+import RexmdScroll
+
+/// One chrome image held by the terminal: what it shows and the image id it lives under. A changed image is uploaded
+/// under a new id and the old one deleted, so an id never stands for different pixels.
+public struct ChromeSlot<Spec: Equatable> {
+  public private(set) var spec: Spec?
+  public private(set) var imageID: UInt32?
+
+  public init() {}
+
+  /// What to do so the terminal shows `wanted` (nil for nothing): `upload` is a new id to transmit `wanted` under,
+  /// `delete` the image no longer shown. Both nil when the terminal already shows it.
+  public mutating func show(_ wanted: Spec?, newID: () -> UInt32) -> (upload: UInt32?, delete: UInt32?) {
+    if imageID != nil, wanted == spec { return (nil, nil) }
+    let old = imageID
+    spec = wanted
+    imageID = wanted == nil ? nil : newID()
+    return (imageID, old)
+  }
+
+  /// The terminal lost image `id`. When it is this slot's, the next `show` uploads again. Returns whether it was.
+  public mutating func forget(imageID id: UInt32) -> Bool {
+    guard id == imageID else { return false }
+    imageID = nil
+    spec = nil
+    return true
+  }
+}
+
+/// What the bar image shows. It is uploaded again only when one of these changes.
+public struct BarSpec: Equatable, Sendable {
+  public var widthPx, heightPx: Int
+  public var path: String
+  public var mode: ViewMode
+  public var theme: Theme
+  public var scale: Double
+
+  public init(widthPx: Int, heightPx: Int, path: String, mode: ViewMode, theme: Theme, scale: Double) {
+    self.widthPx = widthPx
+    self.heightPx = heightPx
+    self.path = path
+    self.mode = mode
+    self.theme = theme
+    self.scale = scale
+  }
+}
+
+/// What the progress strip image shows.
+public struct ProgressSpec: Equatable, Sendable {
+  public var widthPx, heightPx: Int
+  public var theme: Theme
+
+  public init(widthPx: Int, heightPx: Int, theme: Theme) {
+    self.widthPx = widthPx
+    self.heightPx = heightPx
+    self.theme = theme
+  }
+}
+
+/// What the scrollbar thumb image shows.
+public struct ThumbSpec: Equatable, Sendable {
+  public var lengthPx, opacityStep: Int
+  public var theme: Theme
+  public var scale: Double
+
+  /// Nil, meaning no thumb, for a length or opacity step of 0.
+  public init?(lengthPx: Int, opacityStep: Int, theme: Theme, scale: Double) {
+    guard lengthPx > 0, opacityStep > 0 else { return nil }
+    self.lengthPx = lengthPx
+    self.opacityStep = opacityStep
+    self.theme = theme
+    self.scale = scale
+  }
+}

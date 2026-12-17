@@ -16,13 +16,13 @@ public enum Kitty {
     return command("a=t,f=32,s=\(width),v=\(height),t=s,i=\(id),q=1", payload: payload)
   }
 
-  /// Moves the cursor to the start of `row` (1-based), then places the source
+  /// Moves the cursor to `row` and `column` (1-based), then places the source
   /// rectangle of image `id` there, shifted by `offsetX`/`offsetY` pixels inside the cell.
   public static func place(
-    id: UInt32, placement: UInt32, row: Int, srcX: Int, srcY: Int, srcW: Int, srcH: Int,
+    id: UInt32, placement: UInt32, row: Int, column: Int = 1, srcX: Int, srcY: Int, srcW: Int, srcH: Int,
     offsetX: Int, offsetY: Int, z: Int
   ) -> String {
-    "\u{1b}[\(row);1H"
+    "\u{1b}[\(row);\(column)H"
       + command(
         "a=p,i=\(id),p=\(placement),x=\(srcX),y=\(srcY),w=\(srcW),h=\(srcH),X=\(offsetX),Y=\(offsetY),z=\(z),C=1,q=1"
       )
