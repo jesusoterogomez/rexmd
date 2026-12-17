@@ -132,3 +132,14 @@ public struct TileRetry: Sendable {
     pausedUntil.removeAll()
   }
 }
+
+/// Whether a page made for a new theme or a reloaded file can replace the shown one: it is laid out through the
+/// reader's place and a view's height below it, so the swap shows the place exactly and draws every visible tile in
+/// the same frame, and no spring is moving the view, since the swap moves to the place at once and would end the
+/// animation short of its target (a `g` would stop part-way up). `placeEndY` is the new page's position of the top of
+/// the line after the reader's anchor line.
+public func canSwapIn(
+  placeEndY: Double, viewHeightPx: Int, laidOutHeightPx: CGFloat, isLayoutComplete: Bool, isAnimating: Bool
+) -> Bool {
+  !isAnimating && (isLayoutComplete || placeEndY + Double(viewHeightPx) <= Double(laidOutHeightPx))
+}

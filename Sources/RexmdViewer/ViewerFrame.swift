@@ -127,3 +127,13 @@ public func tooSmallScreen(columns: Int) -> String {
   let message = String("rexmd: pane too small".prefix(max(0, columns)))
   return Kitty.beginSync + Kitty.deleteAllPlacements() + "\u{1b}[2J\u{1b}[1;1H" + message + Kitty.endSync
 }
+
+/// The page area of a viewer whose file is gone: `File not found` in `color`, centred in the rows below the bar and cut
+/// to the pane's width. Cell text, so it shows where no tile is placed.
+public func fileNotFoundNotice(geometry: ViewerGeometry, color: RGB) -> String {
+  let columns = max(0, geometry.pane.columns)
+  let message = String("File not found".prefix(columns))
+  let row = geometry.firstPageRow + max(0, geometry.pane.rows - geometry.firstPageRow) / 2
+  let column = (columns - message.count) / 2 + 1
+  return "\u{1b}[\(row);\(column)H\u{1b}[38;2;\(color.r);\(color.g);\(color.b)m\(message)\u{1b}[39m"
+}

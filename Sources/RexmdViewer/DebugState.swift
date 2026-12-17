@@ -23,12 +23,25 @@ public struct DebugState: Codable, Equatable {
   public var longestFrameGapMs: Double
   /// Milliseconds from the latest `G`/End to the view resting at the true end; nil before one completes.
   public var lastEndFollowMs: Double?
+  /// Whether the file is gone and `File not found` shows.
+  public var fileMissing: Bool
+  /// The shown theme's background, as `#rrggbb`.
+  public var background: String
+  /// Whether pages for a new theme or a changed file are being laid out to replace the shown ones.
+  public var replacing: Bool
+  /// Milliseconds from the latest theme or file change to its pages replacing the shown ones; nil before one.
+  public var lastSwapMs: Double?
 
   public init(
     mode: String, offset: Double, pageHeightPx: Int, widthPx: Int, tiles: Int, nativeEvents: Int, tooSmall: Bool,
     firstPaintMs: Double?, layoutComplete: Bool = false, followingEnd: Bool = false, longestFrameGapMs: Double = 0,
-    lastEndFollowMs: Double? = nil
+    lastEndFollowMs: Double? = nil, fileMissing: Bool = false, background: String = "", replacing: Bool = false,
+    lastSwapMs: Double? = nil
   ) {
+    self.fileMissing = fileMissing
+    self.background = background
+    self.replacing = replacing
+    self.lastSwapMs = lastSwapMs
     self.layoutComplete = layoutComplete
     self.followingEnd = followingEnd
     self.longestFrameGapMs = longestFrameGapMs

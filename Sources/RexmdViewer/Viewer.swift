@@ -14,6 +14,10 @@ import RexmdTerminal
 /// and writes one synchronized update, or nothing when nothing changed; idle frames prepare the next tile each way.
 /// No frame lays out more than a little of the page synchronously: tiles far below the laid-out part wait for
 /// budgeted layout.
+///
+/// The page follows the terminal's colours (`ThemeWatcher`) and the file on disk (`FileWatcher`). A new theme or a
+/// changed file makes new pages, laid out a step at a time while the current ones stay on screen, and swapped in, with
+/// the reader's place kept, in one synchronized update once laid out through that place.
 @MainActor public final class Viewer {
   private let file: URL
   private let shownPath: String
@@ -22,7 +26,7 @@ import RexmdTerminal
   private var parser = InputParser()
   private var inputBuffer = [UInt8](repeating: 0, count: 65_536)
   private var gate = StartupGate()
-  private let theme = Theme.fallbackDark
+  private var theme = Theme.fallbackDark
   private let highlights = HighlightStore()
   private let images: FileImageProvider
   private var document = Document(blocks: [], source: "", lineCount: 0)
@@ -74,6 +78,23 @@ import RexmdTerminal
   private var needsCatchUp = false
   private var lastTickWasIdle = false
 
+  // Theme and file following.
+  private var themeWatcher = ThemeWatcher()
+  private var themeAnswers = ThemeAnswers()
+  private var themeQueriedAt = -Double.infinity
+  /// A new theme from the terminal, waiting for the rest of its query's answers.
+  private var pendingTheme: Theme?
+  private var fileWatcher: FileWatcher?
+  private var isReloading = false
+  private var reloadsAgain = false
+  /// The file is gone: the page area shows `File not found`.
+  private var fileMissing = false
+  /// The `File not found` text on screen, nil for none.
+  private var shownNotice: String?
+  /// Pages for a new theme or file, being laid out until they can replace the shown ones.
+  private var incoming: Incoming?
+  private var lastSwapMs: Double?
+
   // Input and diagnostics.
   private var monitor: NativeScrollMonitor?
   private var sources: [any DispatchSourceProtocol] = []
@@ -102,8 +123,12 @@ import RexmdTerminal
       FileHandle.standardError.write(Data("rexmd: cannot read \(file.path): \(error.localizedDescription)\n".utf8))
       exit(1)
     }
+    // Watched from right after the read, so no change after it is missed.
+    fileWatcher = FileWatcher(url: file) { [weak self] in self?.fileChanged() }
     launchScale.start()
     terminal.enter()
+    // Asked before parsing, so the colours are usually in before the gate opens.
+    queryTheme(at: monotonicSeconds())
     startSignalSources()
     // The gate's wait starts now: the file is parsed, and the page built, while it waits for a stable size.
     _ = gate.observe(PaneSize.read(fd: STDOUT_FILENO), at: monotonicSeconds())
@@ -165,11 +190,17 @@ import RexmdTerminal
     if lastTickWasPainted { longestFrameGap = max(longestFrameGap, t - lastTickAt) }
     lastTickAt = t
     lastTickWasPainted = firstPaintMs != nil
+    followTheme(at: t)
     if geometry == nil {
       let size = PaneSize.read(fd: STDOUT_FILENO)
-      guard let opened = gate.observe(size, at: t) else {
+      let opened = gate.observe(size, at: t)
+      // The first paint waits a little for the terminal's colours, so that it is not painted in others.
+      let waitingForTheme = waitsForTheme(isComplete: themeWatcher.isComplete, queriedAt: themeQueriedAt, at: t)
+      guard let opened, !waitingForTheme else {
         // A real size that has not settled yet: build the page for it now, so it is ready if the gate opens on it.
-        if let size, !size.isRexDefault, !ViewerGeometry(pane: size).isTooSmall { prepare(for: size, at: t) }
+        if !waitingForTheme, let size, !size.isRexDefault, !ViewerGeometry(pane: size).isTooSmall {
+          prepare(for: size, at: t)
+        }
         writeDebugState(at: t)
         return
       }
@@ -201,11 +232,13 @@ import RexmdTerminal
         apply(size)
       }
     }
+    if !tooSmall, geometry != nil { stepIncoming(at: t) }
     if !tooSmall, let geometry, let page = activePage {
       syncScrollBounds()
+      // No idle layout of pages about to be replaced.
       scheduler.frame(
         page: page, other: pages[1 - mode.pageIndex], scroll: &scroll, viewHeightPx: geometry.viewHeightPx,
-        needsCatchUp: needsCatchUp, isIdle: lastTickWasIdle && !scroll.isAnimating, at: t)
+        needsCatchUp: needsCatchUp, isIdle: lastTickWasIdle && !scroll.isAnimating && incoming == nil, at: t)
       draw(at: t)
     }
     terminal.write(pending)
@@ -238,6 +271,7 @@ import RexmdTerminal
     if change.placementsGone {
       placedTiles = []
       lastFrame = nil
+      shownNotice = nil
     }
     if tooSmall {
       // Images stay for when the pane grows again.
@@ -259,12 +293,14 @@ import RexmdTerminal
   /// Makes the pages again for `widthPx` and the current scale, deleting every tile, and keeps the reader's place.
   private func rebuildPages(widthPx: Int) {
     let anchor = activePage.map { SourceAnchor.capture(in: $0, atY: scroll.clampedOffset) }
-    for id in cache.removeAll() { pending += Kitty.deleteImage(id: id) }
-    placedTiles = []
-    staleTiles = []
-    tileRetry.removeAll()
-    lastFrame = nil
-    needsCatchUp = false
+    // Pages on their way were made for the old width; their text and theme are taken now instead.
+    if let next = incoming {
+      incoming = nil
+      document = next.document
+      theme = next.theme
+      if next.endsMissing { fileMissing = false }
+    }
+    deleteAllTiles()
     pages = [nil, nil]
     pagesBuiltFor = PageBuild(widthPx: widthPx, scale: scale)
     cache = TileCache(budgetBytes: Self.tileBudgetBytes, tileBytes: widthPx * TileRasterizer.tileHeightPx * 4)
@@ -275,11 +311,34 @@ import RexmdTerminal
     scroll.jump(to: y, animated: false)
   }
 
+  /// Deletes every tile image and forgets what the terminal shows of the page.
+  private func deleteAllTiles() {
+    for id in cache.removeAll() { pending += Kitty.deleteImage(id: id) }
+    placedTiles = []
+    staleTiles = []
+    tileRetry.removeAll()
+    lastFrame = nil
+    needsCatchUp = false
+  }
+
+  /// Forgets pages built before the gate opened, so they are built again: nothing is on screen yet.
+  private func dropPreparedPages() {
+    pages = [nil, nil]
+    pagesBuiltFor = nil
+  }
+
   private var activePage: Page? { pages[mode.pageIndex] }
 
   /// The page for `mode`, built now when it is not yet.
   private func page(for mode: ViewMode) -> Page {
     if let page = pages[mode.pageIndex] { return page }
+    let page = makePage(mode, document: document, theme: theme)
+    pages[mode.pageIndex] = page
+    return page
+  }
+
+  /// A page of `document` in `theme` for the pages' width and the current scale.
+  private func makePage(_ mode: ViewMode, document: Document, theme: Theme) -> Page {
     let widthPx = pagesBuiltFor?.widthPx ?? geometry?.pane.widthPx ?? 1
     let metrics = LayoutMetrics(widthPx: widthPx, scale: scale, zoom: 1)
     let page: Page
@@ -297,7 +356,6 @@ import RexmdTerminal
       guard let self, let page else { return }
       imagesReady(on: page)
     }
-    pages[mode.pageIndex] = page
     return page
   }
 
@@ -328,19 +386,181 @@ import RexmdTerminal
       loggedHighlightError = true
       ViewerLog.write("syntax highlighting is off: \(error)")
     }
-    guard let index = pages.firstIndex(where: { $0 === page }) else { return }
+    guard let index = pages.firstIndex(where: { $0 === page }) else {
+      // An incoming page has no tiles yet: its colours are applied for its first ones.
+      if isIncoming(page) { _ = page.applyPendingHighlights() }
+      return
+    }
     invalidate(page.applyPendingHighlights(), pageIndex: index)
   }
 
   private func imagesReady(on page: Page) {
-    guard let index = pages.firstIndex(where: { $0 === page }) else { return }
+    guard let index = pages.firstIndex(where: { $0 === page }) else {
+      if isIncoming(page) { _ = page.takeReadyImageRects() }
+      return
+    }
     invalidate(page.takeReadyImageRects(), pageIndex: index)
+  }
+
+  private func isIncoming(_ page: Page) -> Bool {
+    incoming?.pages.contains { $0 === page } ?? false
   }
 
   private func invalidate(_ rects: [CGRect], pageIndex: Int) {
     let (stale, deleted) = invalidateTiles(covering: rects, pageIndex: pageIndex, cache: &cache, placed: placedTiles)
     staleTiles.formUnion(stale)
     for id in deleted { pending += Kitty.deleteImage(id: id) }
+  }
+
+  // MARK: Theme
+
+  private func queryTheme(at t: Double) {
+    terminal.write(ThemeWatcher.query)
+    themeQueriedAt = t
+    themeAnswers.queried()
+  }
+
+  /// Applies a new theme once its query's answers are in, and asks for the colours again once a second.
+  private func followTheme(at t: Double) {
+    if let newTheme = pendingTheme, themeAnswers.settled(at: t) {
+      pendingTheme = nil
+      applyTheme(newTheme)
+    }
+    if t - themeQueriedAt >= ThemeWatcher.pollInterval { queryTheme(at: t) }
+  }
+
+  /// Before the gate opens the pages are made again in `newTheme`; after, new pages replace the shown ones.
+  private func applyTheme(_ newTheme: Theme) {
+    guard newTheme != (incoming?.theme ?? theme) else { return }
+    guard geometry != nil else {
+      theme = newTheme
+      dropPreparedPages()
+      return
+    }
+    replacePages(document: incoming?.document ?? document, theme: newTheme, endsMissing: incoming?.endsMissing ?? false)
+  }
+
+  // MARK: File changes
+
+  /// Reads and parses the file off the main thread. A change while that runs reads the file again afterwards.
+  private func fileChanged() {
+    guard !isReloading else {
+      reloadsAgain = true
+      return
+    }
+    isReloading = true
+    let file = file
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let document = (try? Data(contentsOf: file)).map { parseMarkdown($0) }
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated { self?.reloaded(document) }
+      }
+    }
+  }
+
+  /// The file as read after a change; nil when it could not be read.
+  private func reloaded(_ newDocument: Document?) {
+    isReloading = false
+    if reloadsAgain {
+      reloadsAgain = false
+      fileChanged()
+    }
+    guard let newDocument else {
+      fileMissing = true
+      incoming?.endsMissing = false
+      return
+    }
+    if newDocument.source == (incoming?.document ?? document).source {
+      // The same text, as when a file comes back unchanged: nothing to make again.
+      if incoming == nil { fileMissing = false } else { incoming?.endsMissing = true }
+      return
+    }
+    guard geometry != nil else {
+      document = newDocument
+      fileMissing = false
+      dropPreparedPages()
+      return
+    }
+    replacePages(document: newDocument, theme: incoming?.theme ?? theme, endsMissing: true)
+  }
+
+  // MARK: Replacing the pages
+
+  /// Pages made for a new theme or a changed file. They are laid out while the shown pages stay on screen, and replace
+  /// them once laid out through the reader's place.
+  private struct Incoming {
+    var document: Document
+    var theme: Theme
+    var place: SourceAnchor
+    /// Whether the swap ends `File not found`: the text was read after the file was last found missing.
+    var endsMissing: Bool
+    var startedAt: Double
+    var pages: [Page?] = [nil, nil]
+    var pacer = LayoutPacer()
+  }
+
+  /// Layout of an incoming page per frame: `LayoutScheduler`'s share while the reader waits, 6 ms less one 1.5 ms step.
+  private static let incomingLayoutSeconds = LayoutScheduler.urgentSeconds - 0.0015
+
+  private func replacePages(document: Document, theme: Theme, endsMissing: Bool) {
+    incoming = Incoming(
+      document: document, theme: theme, place: placeToKeep(), endsMissing: endsMissing, startedAt: monotonicSeconds())
+  }
+
+  /// The reader's place on the shown page: exact where that page is laid out at the view. Otherwise (the view waiting
+  /// for layout) it is the place incoming pages already keep, or an estimate, so taking it lays nothing out.
+  private func placeToKeep() -> SourceAnchor {
+    let y = scroll.clampedOffset
+    if let page = activePage, y < Double(page.laidOutHeightPx) { return SourceAnchor.capture(in: page, atY: y) }
+    if let incoming { return incoming.place }
+    if let page = activePage { return SourceAnchor(line: page.sourceLine(atY: y), fraction: 0) }
+    return SourceAnchor(line: 1, fraction: -1)
+  }
+
+  /// Lays out the incoming page for the shown mode, in steps paced as `LayoutScheduler` paces them while the reader
+  /// waits (two thirds of the time at most), and swaps it in once it reaches the reader's place.
+  private func stepIncoming(at t: Double) {
+    guard var next = incoming, let geometry else { return }
+    let page = next.pages[mode.pageIndex] ?? makePage(mode, document: next.document, theme: next.theme)
+    next.pages[mode.pageIndex] = page
+    func reachesPlace(isAnimating: Bool = false) -> Bool {
+      canSwapIn(
+        placeEndY: page.y(forSourceLine: next.place.line + 1), viewHeightPx: geometry.viewHeightPx,
+        laidOutHeightPx: page.laidOutHeightPx, isLayoutComplete: page.isLayoutComplete, isAnimating: isAnimating)
+    }
+    if !reachesPlace(), next.pacer.mayRun(at: t) {
+      let before = monotonicSeconds()
+      var after = before
+      repeat {
+        page.continueLayout(budget: LayoutScheduler.stepBudget)
+        after = monotonicSeconds()
+      } while !reachesPlace() && after - before < Self.incomingLayoutSeconds
+      next.pacer.ran(frameTime: t, endedAt: after, took: after - before, costMultiple: 0.5)
+    }
+    incoming = next
+    guard reachesPlace(isAnimating: scroll.isAnimating) else { return }
+    // The reader may have scrolled the shown page meanwhile.
+    next.place = placeToKeep()
+    incoming = next
+    guard reachesPlace(isAnimating: scroll.isAnimating) else { return }
+    swapIn(next)
+  }
+
+  /// Shows `next`'s pages in place of the current ones, at the reader's place. The frame drawn next makes every visible
+  /// tile and the chrome in the new theme, and writes them with the deletes of the old tiles in one update.
+  private func swapIn(_ next: Incoming) {
+    incoming = nil
+    deleteAllTiles()
+    document = next.document
+    theme = next.theme
+    pages = next.pages
+    if next.endsMissing { fileMissing = false }
+    lastSwapMs = ((monotonicSeconds() - next.startedAt) * 1000).rounded()
+    guard let page = activePage else { return }
+    syncScrollBounds()
+    scroll.jump(to: next.place.y(in: page), animated: false)
+    // Keeping the place is not the reader scrolling: no scrollbar flash.
+    lastDrawnOffset = nil
   }
 
   // MARK: Drawing
@@ -353,6 +573,7 @@ import RexmdTerminal
     var progressWidthPx: Int
     var thumb: UInt32?
     var thumbTopPx: Int
+    var notice: String?
   }
 
   private func draw(at t: Double) {
@@ -364,7 +585,9 @@ import RexmdTerminal
     lastDrawnOffset = offset
 
     let pageIndex = mode.pageIndex
-    let planned = planFrame(
+    // A missing file shows no page: `File not found` instead, under the bar.
+    let notice = fileMissing ? fileNotFoundNotice(geometry: geometry, color: theme.muted) : nil
+    let planned = fileMissing ? [] : planFrame(
       offsetPx: offset, viewHeightPx: geometry.viewHeightPx, pageHeightPx: page.heightPx,
       tileHeightPx: TileRasterizer.tileHeightPx, cellHeightPx: geometry.cellHeightPx, firstRow: geometry.firstPageRow)
     let visible = Set(planned.map { TileKey(page: pageIndex, index: $0.tileIndex) })
@@ -399,7 +622,8 @@ import RexmdTerminal
     }
     let thumbLength = thumbLengthPx(of: page)
     let thumbTop = scrollbar.thumbTopPx(offset: scroll.clampedOffset, maxOffset: scroll.maxOffset, thumbLength: thumbLength)
-    let thumbSpec = ThumbSpec(lengthPx: thumbLength, opacityStep: scrollbar.opacityStep(at: t), theme: theme, scale: scale)
+    let thumbSpec = fileMissing
+      ? nil : ThumbSpec(lengthPx: thumbLength, opacityStep: scrollbar.opacityStep(at: t), theme: theme, scale: scale)
     show(&thumb, thumbSpec) {
       ChromeRenderer.thumb(lengthPx: $0.lengthPx, scale: $0.scale, theme: $0.theme, opacityStep: $0.opacityStep)
     }
@@ -409,11 +633,16 @@ import RexmdTerminal
 
     let key = FrameKey(
       geometry: geometry, slices: slices, tiles: tileIDs, bar: barID, progress: progress.imageID ?? 0,
-      progressWidthPx: progressWidth, thumb: thumb.imageID, thumbTopPx: thumbTop)
+      progressWidthPx: progressWidth, thumb: thumb.imageID, thumbTopPx: thumbTop, notice: notice)
     let work = tickWork(frameChanged: key != lastFrame, hasPending: !pending.isEmpty, isAnimating: scroll.isAnimating)
     lastTickWasIdle = work == .spareTime
     switch work {
     case .writeFrame:
+      if notice != shownNotice {
+        // Clears the old notice; the frame places every image again after it.
+        pending += "\u{1b}[2J" + (notice ?? "")
+        shownNotice = notice
+      }
       let (thumbRow, thumbOffsetY) = cellPosition(ofPx: thumbTop, cellPx: geometry.cellHeightPx)
       let ids = Dictionary(zip(slices.map(\.tileIndex), tileIDs), uniquingKeysWith: { first, _ in first })
       let input = FrameInput(
@@ -493,14 +722,17 @@ import RexmdTerminal
 
   // MARK: Input
 
-  private var isShowingPage: Bool { geometry != nil && !tooSmall && activePage != nil }
+  private var isShowingPage: Bool { geometry != nil && !tooSmall && activePage != nil && !fileMissing }
 
   private func handle(_ event: InputEvent) {
     switch event {
     case .key(let key): handle(key)
     case .mouse(let mouse): handle(mouse)
     case .graphicsReply(let id, let ok, let message): handleReply(id: id, ok: ok, message: message)
-    case .color, .appearanceChanged: break
+    case .color(let slot, let color):
+      themeAnswers.received(slot, at: monotonicSeconds())
+      if let newTheme = themeWatcher.receive(slot, color) { pendingTheme = newTheme }
+    case .appearanceChanged: queryTheme(at: monotonicSeconds())
     }
   }
 
@@ -598,7 +830,9 @@ import RexmdTerminal
       widthPx: geometry?.pane.widthPx ?? 0, tiles: cache.count, nativeEvents: nativeEventCount, tooSmall: tooSmall,
       firstPaintMs: firstPaintMs, layoutComplete: activePage?.isLayoutComplete ?? false,
       followingEnd: scheduler.follower.isFollowing, longestFrameGapMs: (longestFrameGap * 1000).rounded(),
-      lastEndFollowMs: scheduler.follower.lastDuration.map { ($0 * 1000).rounded() })
+      lastEndFollowMs: scheduler.follower.lastDuration.map { ($0 * 1000).rounded() }, fileMissing: fileMissing,
+      background: String(format: "#%02x%02x%02x", theme.background.r, theme.background.g, theme.background.b),
+      replacing: incoming != nil, lastSwapMs: lastSwapMs)
     debugWriter?.update(state, at: t)
   }
 }
