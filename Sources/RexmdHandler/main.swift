@@ -15,7 +15,8 @@ private struct OpenContext {
   static let idleQuitSeconds = 5.0
   /// The wait after the last file before quitting, so an open arriving meanwhile is not lost to the quit.
   static let quitGraceSeconds = 0.5
-  static let logLimitBytes: UInt64 = 1_000_000
+  /// How long `rexmd open` may take before the file falls back to the next way of opening it.
+  static let openTimeoutSeconds = 10.0
 
   let paths = SupportPaths.current
   let launchServices = SystemLaunchServices()
@@ -99,28 +100,30 @@ private struct OpenContext {
     }
   }
 
+  /// Runs `rexmd open`, giving up on it after `openTimeoutSeconds` (a hung `rex`), which counts as a failed open.
   private func runRexmdOpen(rexmdPath: String, file: URL, context: OpenContext) {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: rexmdPath)
-    process.arguments = ["open", file.path]
-    let errors = Pipe()
-    process.standardError = errors
-    process.standardOutput = FileHandle.nullDevice
-    process.terminationHandler = { [weak self] finishedProcess in
-      let status = finishedProcess.terminationStatus
-      let message = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        .trimmingCharacters(in: .whitespacesAndNewlines)
+    TimedProcess.run(
+      executable: URL(fileURLWithPath: rexmdPath), arguments: ["open", file.path], timeout: Self.openTimeoutSeconds
+    ) { [weak self] result in
       Task { @MainActor in
         guard let self else { return }
-        if status != 0 { self.log("rexmd open \(file.path) failed (\(status)): \(message)") }
-        self.finished(.rexPreview, file: file, outcome: status == 0 ? .opened : .failed, context: context)
+        let opened: Bool
+        switch result {
+        case .finished(let status, let byExit, let message):
+          opened = byExit && status == 0
+          if !opened {
+            let how = byExit ? "exit status \(status)" : "signal \(status)"
+            self.log("rexmd open \(file.path) failed (\(how)): \(message)")
+          }
+        case .timedOut(let message):
+          opened = false
+          self.log("rexmd open \(file.path) did not finish within \(Int(Self.openTimeoutSeconds)) s: \(message)")
+        case .notStarted(let reason):
+          opened = false
+          self.log("cannot run \(rexmdPath): \(reason)")
+        }
+        self.finished(.rexPreview, file: file, outcome: opened ? .opened : .failed, context: context)
       }
-    }
-    do {
-      try process.run()
-    } catch {
-      log("cannot run \(rexmdPath): \(error.localizedDescription)")
-      finished(.rexPreview, file: file, outcome: .failed, context: context)
     }
   }
 
@@ -156,22 +159,14 @@ private struct OpenContext {
 
   // MARK: Log
 
-  /// Appends a line to the shared log, emptied first when over 1 MB. Nothing is written when the support directory is
-  /// gone (rexmd uninstalled), and failures are ignored: there is nowhere else to report them.
+  /// Appends a line to the shared log with the viewer's rotation (`appendLogLine`). Nothing is written when the
+  /// support directory is gone (rexmd uninstalled).
   private func log(_ message: String) {
-    let manager = FileManager.default
     var isDirectory: ObjCBool = false
-    guard manager.fileExists(atPath: paths.directory.path, isDirectory: &isDirectory), isDirectory.boolValue else {
-      return
-    }
-    if !manager.fileExists(atPath: paths.log.path) { manager.createFile(atPath: paths.log.path, contents: nil) }
-    guard let handle = try? FileHandle(forWritingTo: paths.log) else { return }
-    defer { try? handle.close() }
-    if let size = try? handle.seekToEnd(), size > Self.logLimitBytes {
-      try? handle.truncate(atOffset: 0)
-    }
+    guard FileManager.default.fileExists(atPath: paths.directory.path, isDirectory: &isDirectory), isDirectory.boolValue
+    else { return }
     let time = ISO8601DateFormatter().string(from: Date())
-    try? handle.write(contentsOf: Data("\(time) [\(getpid())] handler: \(message)\n".utf8))
+    appendLogLine("\(time) [\(getpid())] handler: \(message)", to: paths.log)
   }
 }
 
