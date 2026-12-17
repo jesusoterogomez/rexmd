@@ -43,7 +43,7 @@ final class TerminalSession: Sendable {
       cfmakeraw(&attributes)
       tcsetattr(STDIN_FILENO, TCSANOW, &attributes)
     }
-    write(TerminalModes.enter)
+    write(TerminalModes.enter(keyFlags: TerminalModes.keyFlags(environment: ProcessInfo.processInfo.environment)))
   }
 
   /// Writes all of `text`. Nothing is written once leaving has begun.

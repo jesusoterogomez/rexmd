@@ -25,7 +25,9 @@ func ownExecutable() -> URL {
 func installer() -> Installer {
   Installer(
     paths: .current, launchServices: SystemLaunchServices(), rexmdExecutable: ownExecutable(),
-    searchPath: ProcessInfo.processInfo.environment["PATH"])
+    searchPath: ProcessInfo.processInfo.environment["PATH"],
+    rexConfigFile: RexKeyBlock.configFile(
+      home: FileManager.default.homeDirectoryForCurrentUser, environment: ProcessInfo.processInfo.environment))
 }
 
 /// Prints `lines`, or the error and exits 1.

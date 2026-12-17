@@ -16,6 +16,17 @@ import Testing
     #expect(TerminalModes.leave.contains(TerminalModes.pointerShape(.default)))
   }
 
+  @Test func keyboardFlagsComeFromTheEnvironmentAndDefaultToDisambiguate() {
+    #expect(TerminalModes.keyFlags(environment: [:]) == 1)
+    #expect(TerminalModes.keyFlags(environment: ["REXMD_KEY_FLAGS": "9"]) == 9)
+    #expect(TerminalModes.keyFlags(environment: ["REXMD_KEY_FLAGS": "8"]) == 9)
+    #expect(TerminalModes.keyFlags(environment: ["REXMD_KEY_FLAGS": "40"]) == 1)
+    #expect(TerminalModes.keyFlags(environment: ["REXMD_KEY_FLAGS": "x"]) == 1)
+    #expect(TerminalModes.enter(keyFlags: 13).contains("\u{1b}[>13u"))
+    #expect(TerminalModes.enter == TerminalModes.enter(keyFlags: 1))
+    #expect(TerminalModes.leave.contains("\u{1b}[<u"))
+  }
+
   @Test func bracketedPasteIsOnWhileTheViewerRuns() {
     #expect(TerminalModes.enter.contains("\u{1b}[?2004h"))
     #expect(TerminalModes.leave.contains("\u{1b}[?2004l"))

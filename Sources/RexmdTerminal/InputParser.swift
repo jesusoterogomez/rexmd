@@ -306,6 +306,15 @@ public struct InputParser {
       guard let encoded = param(1, 1), encoded >= 1 else { return nil }
       return (encoded - 1) & ~(64 | 128)
     }
+    /// The `index`th `:`-separated number of field `n`, nil when missing or not a number.
+    func subparam(_ n: Int, _ index: Int) -> Int? {
+      guard n < fields.count else { return nil }
+      let parts = fields[n].split(separator: ":", omittingEmptySubsequences: false)
+      guard index < parts.count else { return nil }
+      return Int(parts[index])
+    }
+    /// A key release (kitty event type 3, reported with progressive enhancement flag 2): not a key press.
+    var isRelease: Bool { prefix == nil && subparam(1, 1) == 3 }
 
     switch (prefix, final) {
     case ("<", UInt8(ascii: "M")), ("<", UInt8(ascii: "m")):
@@ -319,10 +328,10 @@ public struct InputParser {
       default: return nil
       }
     case (nil, UInt8(ascii: "u")):
-      guard let code = param(0), let mods = modifiers() else { return nil }
-      return kittyKey(code: code, modifiers: mods).map { .key($0) }
+      guard let code = param(0), let mods = modifiers(), !isRelease else { return nil }
+      return kittyKey(code: code, shiftedCode: subparam(0, 1), modifiers: mods).map { .key($0) }
     case (nil, UInt8(ascii: "~")):
-      guard modifiers() == 0 else { return nil }
+      guard modifiers() == 0, !isRelease else { return nil }
       switch param(0) {
       case 1, 7: return .key(.home)
       case 4, 8: return .key(.end)
@@ -331,7 +340,7 @@ public struct InputParser {
       default: return nil
       }
     case (nil, _):
-      guard param(0, 1) == 1, let mods = modifiers() else { return nil }
+      guard param(0, 1) == 1, let mods = modifiers(), !isRelease else { return nil }
       if mods == 0 { return cursorKey(final).map { .key($0) } }
       // Shift 1, alt 2, ctrl 4, super 8: arrows with any of shift, alt and super, without ctrl.
       guard mods & 4 == 0, let arrow = arrow(final) else { return nil }
@@ -367,16 +376,28 @@ public struct InputParser {
   }
 
   /// A kitty keyboard protocol `CSI code ; modifiers u` key.
-  private static func kittyKey(code: Int, modifiers: Int) -> Key? {
+  ///
+  /// Under flag 1 only Escape, Enter and keys with Ctrl or Cmd come this way. Under flag 8 ("report all keys as escape
+  /// codes", tried with `REXMD_KEY_FLAGS`) every key does, text keys included: a key with no modifier or only Shift is
+  /// its text, taken from the shifted key `shiftedCode` when flag 4 reports it, else a Shift-ed letter upper-cased.
+  /// Modifier keys pressed alone (private-use codes) are dropped.
+  private static func kittyKey(code: Int, shiftedCode: Int?, modifiers: Int) -> Key? {
+    func printable(_ code: Int) -> Character? {
+      guard let value = UInt32(exactly: code), let scalar = Unicode.Scalar(value),
+        ![.control, .privateUse, .unassigned, .surrogate].contains(scalar.properties.generalCategory)
+      else { return nil }
+      return Character(scalar)
+    }
     switch (code, modifiers) {
     case (27, 0): return .escape
     case (13, 0): return .enter
     case (97...122, 4): return .control(Character(Unicode.Scalar(UInt8(code))))
-    case (_, 8):
-      guard let value = UInt32(exactly: code), let scalar = Unicode.Scalar(value),
-        ![.control, .privateUse].contains(scalar.properties.generalCategory)
-      else { return nil }
-      return .command(Character(scalar))
+    case (_, 8): return printable(code).map { .command($0) }
+    case (_, 0): return printable(code).map { .char($0) }
+    case (_, 1):
+      if let shiftedCode { return printable(shiftedCode).map { .char($0) } }
+      guard let character = printable(code) else { return nil }
+      return .char(Character(character.uppercased()))
     default:
       return nil
     }

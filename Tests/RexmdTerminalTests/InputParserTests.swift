@@ -57,6 +57,31 @@ import Testing
     #expect(p.feed(Array("\u{1b}[1;5D".utf8)) == [])
   }
 
+  /// Every key the viewer uses, as kitty sends it with "report all keys as escape codes" (flag 8), with and without
+  /// alternate keys (flag 4) and event types (flag 2).
+  @Test func allKeysAsEscapeCodes() {
+    var p = InputParser()
+    let cases: [(String, Key)] = [
+      ("\u{1b}[106u", .char("j")), ("\u{1b}[107u", .char("k")), ("\u{1b}[98u", .char("b")),
+      ("\u{1b}[103u", .char("g")), ("\u{1b}[114u", .char("r")), ("\u{1b}[32u", .char(" ")),
+      ("\u{1b}[103;2u", .char("G")), ("\u{1b}[103:71;2u", .char("G")), ("\u{1b}[61:43;2u", .char("+")),
+      ("\u{1b}[27u", .escape), ("\u{1b}[13u", .enter), ("\u{1b}[99;5u", .control("c")),
+      ("\u{1b}[97;9u", .command("a")), ("\u{1b}[99;9u", .command("c")),
+      ("\u{1b}[61;9u", .command("=")), ("\u{1b}[45;9u", .command("-")), ("\u{1b}[48;9u", .command("0")),
+      ("\u{1b}[A", .up), ("\u{1b}[1;2B", .modifiedArrow(.down, shift: true, option: false, command: false)),
+      ("\u{1b}[5~", .pageUp), ("\u{1b}[H", .home),
+      // Event types: a press (1) and a repeat (2) count, a release (3) does not.
+      ("\u{1b}[106;1:1u", .char("j")), ("\u{1b}[106;1:2u", .char("j")),
+    ]
+    for (bytes, key) in cases { #expect(p.feed(Array(bytes.utf8)) == [.key(key)], "\(bytes.debugDescription)") }
+    for released in ["\u{1b}[106;1:3u", "\u{1b}[A\u{1b}[1;1:3A", "\u{1b}[6;1:3~"] {
+      let events = p.feed(Array(released.utf8))
+      #expect(events.count <= 1 && !events.contains(.key(.pageDown)), "\(released.debugDescription)")
+    }
+    // Modifier keys pressed alone (left shift), Tab and Backspace mean nothing to the viewer.
+    #expect(p.feed(Array("\u{1b}[57441;2u\u{1b}[9u\u{1b}[127u".utf8)) == [])
+  }
+
   @Test func shiftClickIsReported() {
     var p = InputParser()
     #expect(p.feed(Array("\u{1b}[<4;11;21M".utf8)) == [.mouse(MouseEvent(kind: .press, xPx: 10, yPx: 20, shift: true))])

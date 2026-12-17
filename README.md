@@ -84,28 +84,14 @@ selection. Dragging near or past the top or bottom edge scrolls. In raw view lin
 | Cmd-A | Select everything |
 | Escape | Clear the selection |
 
-Rex keeps Cmd-A for its own Select All, so it reaches rexmd only with this block in `~/.config/rex/init.lua`:
+Rex keeps Cmd-A (and Cmd-=, Cmd-- and Cmd-0) for its own Select All and font size, and a program cannot ask for
+them. `rexmd setup` therefore adds a marked block to Rex's `init.lua` that sends these keys to the viewer in a rexmd
+pane and runs Rex's own action in every other pane; `rexmd uninstall` removes it. A block left behind does nothing
+outside rexmd panes.
 
-```lua
-rex.action{
-  name = "rexmd_select_all",
-  title = "Select All (rexmd aware)",
-  run = function(ctx, args)
-    local terminal = "com.superlogical.terminal"
-    local process = ctx.block_id and rex.block.call(terminal, "process", { block_id = ctx.block_id })
-    if process and process.foreground and process.foreground.name == "rexmd" then
-      local _, err = rex.block.call(terminal, "write", { block_id = ctx.block_id, data = "\27[97;9u" })
-      if err == nil then return { target = "rexmd" } end
-    end
-    rex.client.queue("pane.select_all")
-    return { target = "rex" }
-  end,
-}
-rex.bind("cmd+a", "rexmd_select_all")
-```
-
-To see what Rex sends for a key, start the viewer with `REXMD_INPUT_TRACE=1`; input is logged to
-`~/Library/Application Support/rexmd/input-trace.log`.
+For diagnosis: `REXMD_INPUT_TRACE=1` logs every key the viewer receives to
+`~/Library/Application Support/rexmd/input-trace.log`, and `REXMD_KEY_FLAGS=<n>` asks for kitty keyboard flags `n`
+instead of 1 (for example 9 or 13, "report all keys as escape codes").
 
 ## Check the installation
 

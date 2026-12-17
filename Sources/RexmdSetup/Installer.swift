@@ -17,16 +17,20 @@ public struct Installer {
   let launchServices: any LaunchServicesClient
   let rexmdExecutable: URL
   let searchPath: String?
+  /// Rex's init.lua, where setup keeps `RexKeyBlock`; nil to leave Rex's config alone.
+  let rexConfigFile: URL?
 
   /// `rexmdExecutable` is the running `rexmd`; the handler app is taken from beside it. `searchPath` is the shell's
-  /// `PATH`, where `rex` is looked up.
+  /// `PATH`, where `rex` is looked up. `rexConfigFile` is Rex's init.lua (`RexKeyBlock.configFile`).
   public init(
-    paths: SupportPaths, launchServices: any LaunchServicesClient, rexmdExecutable: URL, searchPath: String?
+    paths: SupportPaths, launchServices: any LaunchServicesClient, rexmdExecutable: URL, searchPath: String?,
+    rexConfigFile: URL? = nil
   ) {
     self.paths = paths
     self.launchServices = launchServices
     self.rexmdExecutable = rexmdExecutable
     self.searchPath = searchPath
+    self.rexConfigFile = rexConfigFile
   }
 
   /// Copies the handler app into the support directory, registers it, records the previous handler and the paths,
@@ -84,6 +88,14 @@ public struct Installer {
           + "\"rexmd uninstall\" will give the role back to \(previous ?? "TextEdit").")
     }
     if mdViewerWasHandler { messages.append(Self.mdViewerMessage) }
+    if let rexConfigFile {
+      do {
+        try RexKeyBlock.install(in: rexConfigFile)
+        messages.append("Cmd-A and Cmd-=/-/0 reach rexmd panes (a marked block in \(rexConfigFile.path)).")
+      } catch {
+        messages.append("Could not add rexmd's keys to \(rexConfigFile.path): \(error.localizedDescription)")
+      }
+    }
     return messages
   }
 
@@ -125,6 +137,9 @@ public struct Installer {
       messages.append("Removed \(paths.directory.path).")
     } else {
       messages.append("Nothing installed at \(paths.directory.path).")
+    }
+    if let rexConfigFile, (try? RexKeyBlock.uninstall(from: rexConfigFile)) == true {
+      messages.append("Removed rexmd's keys from \(rexConfigFile.path).")
     }
     let installDirectory = rexmdExecutable.deletingLastPathComponent().path
     messages.append(
