@@ -54,20 +54,25 @@ adds.
 
 ## Mouse and trackpad
 
-- The trackpad scrolls the page with the system's own distances and momentum, and stretches at the top and bottom
+- **Trackpad:** scrolls the page with the system's own distances and momentum, and stretches at the top and bottom
   edges while the fingers are down.
-- A mouse wheel scrolls the page one row per tick.
-- Dragging the scrollbar thumb moves the page; a click on the scrollbar track beside the thumb jumps there.
-- A click on `raw` or `preview` in the bar switches the view; hovering the toggle shows `R`, the key that does the
-  same switch.
-- Cmd+click on the file path in the bar reveals the file in Finder.
-- Dragging a Rex pane divider re-lays out the page while the divider moves.
+- **Mouse wheel:** scrolls the page one row per tick.
+- **Wide code blocks:** a code block with a line wider than its box scrolls sideways on its own. Swipe sideways on
+  the trackpad, or turn the wheel with Shift held (or tilt it sideways), with the pointer over the block. A swipe that
+  starts mostly up or down scrolls the page as usual. A thin bar near the bottom of the block shows where it is while
+  it scrolls, then fades. Each block keeps its place through zoom, resize and reload.
+- **Scrollbar:** dragging the thumb moves the page; a click on the track beside the thumb jumps there.
+- **View toggle:** a click on `raw` or `preview` in the bar switches the view. Hovering the toggle shows the `R` key
+  cap, the key that switches too.
+- **File path:** a click or a Cmd-click on the file path in the bar reveals the file in Finder.
+- **Pane divider:** dragging a Rex pane divider re-lays out the page while the divider moves.
 
 ## Selecting and copying
 
 Drag over the text to select it. A double-click selects a word, a triple-click selects a paragraph, and a Shift-click
 extends the selection to the pointer. Dragging near or past the top or bottom edge of the page scrolls it. In raw view
-the line numbers are never selected.
+the line numbers are never selected. In a code block scrolled sideways, the selection moves with the code, and a copy
+always holds whole lines, including the parts scrolled out of view.
 
 | Key | Action |
 | --- | --- |
@@ -87,7 +92,7 @@ a frame, while the bar shows `Copying…`.
 ## Preview and raw
 
 Preview is the rendered page. Raw is the Markdown source in a monospaced font with line numbers in a gutter; long lines
-wrap and the wrapped rows start right of the gutter. Switching keeps the reader's place: the view opens at the same
+wrap, code included, and the wrapped rows start right of the gutter. Switching keeps the reader's place: the view opens at the same
 source line in the other mode.
 
 ## Zoom
@@ -123,16 +128,27 @@ block checks whether the pane's foreground process is `rexmd`: in a rexmd pane i
 other pane it runs Rex's own action. A block left behind, for example after rexmd was deleted, changes nothing outside
 rexmd panes. Setup replaces the block whole, so edits inside the markers are lost; `rexmd uninstall` removes it.
 
+- **Reload:** setup and uninstall run `rex config reload` after changing the block, so the running Rex takes the
+  change at once. When that fails they print the command to run by hand.
+- **Check:** `rexmd doctor` reports whether the block is in `init.lua` and whether Rex binds Cmd-A to it.
+
 ## Checking the installation
 
 ```sh
 rexmd doctor
 ```
 
-`rexmd doctor` checks that the handler app is installed, that it is the default app for Markdown files, that the `rex`
-path recorded by setup still works, and that the viewer receives trackpad scroll events (it asks you to scroll on the
-trackpad for a few seconds; this check is skipped when standard input is not a terminal). Each line starts with `ok`,
-`FAIL` or `skip`, and a failed line says how to fix it. The command exits non-zero when any line fails.
+`rexmd doctor` checks:
+
+- **Handler app:** it is installed, and it is the default app for Markdown files.
+- **Rex path:** the `rex` path recorded by setup still works.
+- **Key block:** the [Rex key block](#rex-key-block) is in Rex's `init.lua`, and `rex keymap` shows Cmd-A bound to it.
+  A failed line says to run `rexmd setup`, or `rex config reload` when the block is there but Rex has not read it.
+- **Trackpad:** the viewer receives trackpad scroll events. It asks you to scroll on the trackpad for a few seconds;
+  this check is skipped when standard input is not a terminal.
+
+Each line starts with `ok`, `FAIL` or `skip`, and a failed line says how to fix it. The command exits non-zero when any
+line fails.
 
 ## Uninstall
 
@@ -160,13 +176,13 @@ line removes. To go back to md-viewer, run md-viewer's own setup after uninstall
   again from a Rex pane.
 - **Cmd-A or the zoom keys do Rex's action in a rexmd pane.** Check that the key block is in Rex's `init.lua`, and run
   `rexmd setup` again to restore it.
-- **A key does nothing.** `REXMD_INPUT_TRACE=1 rexmd view FILE` logs every key the viewer receives to
-  `~/Library/Application Support/rexmd/input-trace.log`. `REXMD_KEY_FLAGS=<n>` asks for kitty keyboard flags `n`
-  in place of 1, for example 9 or 13 ("report all keys as escape codes").
+- **A key or click does nothing.** `REXMD_INPUT_TRACE=1 rexmd view FILE` logs everything the viewer receives to
+  `~/Library/Application Support/rexmd/input-trace.log`. [Diagnostics](development.md#diagnostics) lists this and the
+  other diagnostic settings.
 
 ## Known limits
 
-- A code block or table wider than the pane is clipped at its right edge.
+- A table wider than the pane is fitted to its width, its cells wrapped; it does not scroll sideways.
 - A link is drawn but does nothing when clicked.
 - An animated GIF shows its first frame only.
 - There is no find yet.

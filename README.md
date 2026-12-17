@@ -23,10 +23,18 @@ Try it: `rexmd view docs/sample/README.md`. [Usage](docs/usage.md#install-and-se
 | Space / `b` | Scroll down or up most of a screen |
 | `g` / `G` | Jump to the top or the end |
 | `r` | Switch between the rendered preview and the raw source |
+| Shift + arrows | Extend the selection; with Option by word or paragraph, with Cmd to the line or document end |
 | Cmd-C | Copy the selected text |
 | Cmd-A | Select the whole document |
-| Cmd-= / Cmd-- / Cmd-0 | Zoom the page in, out, or back to 100 % |
+| Cmd-= or Cmd-+ / Cmd-- / Cmd-0 | Zoom the page in, out, or back to 100 % |
+| Escape | Clear the selection |
 | Ctrl-C | Quit the viewer |
+
+- **Key block:** Cmd-A and the zoom keys need the Rex key block that `rexmd setup` adds; setup and uninstall reload
+  Rex so the change takes effect at once.
+- **Mouse:** drag, double-click or triple-click to select; Shift-click extends. A click or Cmd-click on the path in
+  the bar reveals the file in Finder.
+- **Wide code blocks:** swipe sideways, or Shift with the wheel, over a block to scroll it on its own.
 
 ## Uninstall
 

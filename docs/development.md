@@ -24,8 +24,21 @@ swift build -c release
 .build/release/rexmd view Tests/Fixtures/sample.md
 ```
 
-`--debug-state PATH` makes the viewer write its state (sizes, offset, mode, timings) as JSON to `PATH`; the end-to-end
-checks read it.
+`--debug-state PATH` makes the viewer write its state (sizes, offset, mode, timings, code blocks scrolled sideways) as
+JSON to `PATH`; the end-to-end checks read it.
+
+## Diagnostics
+
+Environment variables for finding out what the viewer receives. None of them is needed for normal use.
+
+- **`REXMD_INPUT_TRACE=1`:** logs every read of input except pointer motion (keys, clicks, wheel ticks, sideways
+  ticks, terminal replies) with the events parsed from it, every new pane size, and each press on the file path with
+  whether Cmd was held, to `~/Library/Application Support/rexmd/input-trace.log`.
+- **`REXMD_KEY_FLAGS=<n>`:** asks Rex for kitty keyboard flags `n` (1 to 31) in place of 1, for example 9 or 13
+  ("report all keys as escape codes"). For diagnosis only: it shows whether Rex hands a key it keeps for itself to the
+  viewer, and other flags change how keys arrive.
+- **`REXMD_POINTER=direct`:** an experiment. The viewer sets the system pointer to the text I-beam itself during a
+  selection drag, through private macOS calls, since Rex does not apply the pointer shape the viewer asks for.
 
 ## End-to-end checks
 
