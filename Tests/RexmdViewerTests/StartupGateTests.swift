@@ -46,4 +46,17 @@ import Testing
     #expect(g.observe(real, at: 0.10) == nil)
     #expect(g.observe(real, at: 0.12) == real)
   }
+
+  @Test func theOpeningSizeIsDatedFromWhenItWasFirstSeen() {
+    var g = StartupGate()
+    let def = PaneSize(columns: 80, rows: 24, widthPx: 640, heightPx: 384)
+    let a = PaneSize(columns: 75, rows: 59, widthPx: 1200, heightPx: 1770), b = PaneSize(columns: 76, rows: 59, widthPx: 1216, heightPx: 1770)
+    _ = g.observe(def, at: 0)
+    #expect(g.watchedSince == nil)                 // the default size is not watched
+    _ = g.observe(a, at: 0.40)
+    _ = g.observe(b, at: 0.43)                     // a change restarts the date
+    _ = g.observe(b, at: 0.46)
+    #expect(g.observe(b, at: 0.49) == b)
+    #expect(g.watchedSince == 0.43)
+  }
 }

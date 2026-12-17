@@ -15,6 +15,9 @@ public struct DebugState: Codable, Equatable {
   public var tooSmall: Bool
   /// Milliseconds from the process starting to the first painted frame; nil before it.
   public var firstPaintMs: Double?
+  /// Milliseconds from the pane's real size first being seen to the first painted frame; nil before it. A new Rex pane
+  /// reports a default size before its real one, so in a new pane this excludes that wait, which `firstPaintMs` counts.
+  public var firstPaintAfterSizeMs: Double?
   /// Whether the shown page is laid out whole.
   public var layoutComplete: Bool
   /// Whether `G`/End is still heading for the end.
@@ -36,8 +39,9 @@ public struct DebugState: Codable, Equatable {
     mode: String, offset: Double, pageHeightPx: Int, widthPx: Int, tiles: Int, nativeEvents: Int, tooSmall: Bool,
     firstPaintMs: Double?, layoutComplete: Bool = false, followingEnd: Bool = false, longestFrameGapMs: Double = 0,
     lastEndFollowMs: Double? = nil, fileMissing: Bool = false, background: String = "", replacing: Bool = false,
-    lastSwapMs: Double? = nil
+    lastSwapMs: Double? = nil, firstPaintAfterSizeMs: Double? = nil
   ) {
+    self.firstPaintAfterSizeMs = firstPaintAfterSizeMs
     self.fileMissing = fileMissing
     self.background = background
     self.replacing = replacing

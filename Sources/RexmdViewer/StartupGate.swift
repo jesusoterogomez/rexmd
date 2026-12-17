@@ -10,6 +10,10 @@ public struct StartupGate {
   /// The size being watched and when it was first seen.
   private var candidate: (size: PaneSize, since: Double)?
 
+  /// When the size being watched was first seen, nil while none is watched. Once the gate has opened, this is when the
+  /// size it opened on arrived.
+  public var watchedSince: Double? { candidate?.since }
+
   public init(stableFor: Double = 0.05) {
     self.stableFor = stableFor
   }

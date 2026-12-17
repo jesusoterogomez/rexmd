@@ -111,6 +111,9 @@ import RexmdTerminal
   private var sources: [any DispatchSourceProtocol] = []
   private var nativeEventCount = 0
   private var firstPaintMs: Double?
+  /// When the size the gate opened on was first seen, on the monotonic clock.
+  private var realSizeSeenAt: Double?
+  private var firstPaintAfterSizeMs: Double?
   private var longestFrameGap = 0.0
   private var loggedHighlightError = false
 
@@ -218,6 +221,7 @@ import RexmdTerminal
         writeDebugState(at: t)
         return
       }
+      realSizeSeenAt = gate.watchedSince
       useLaunchScale(at: t)
       apply(opened)
     } else {
@@ -586,6 +590,7 @@ import RexmdTerminal
       lastFrame = key
       if firstPaintMs == nil, !slices.isEmpty, let startTime {
         firstPaintMs = (Date().timeIntervalSince1970 - startTime) * 1000
+        firstPaintAfterSizeMs = realSizeSeenAt.map { (monotonicSeconds() - $0) * 1000 }
       }
     case .flushOnly: break
     case .spareTime: prepareNeighbours(page: page, planned: planned, visible: visible, at: t)
@@ -768,7 +773,7 @@ import RexmdTerminal
       followingEnd: scheduler.follower.isFollowing, longestFrameGapMs: (longestFrameGap * 1000).rounded(),
       lastEndFollowMs: scheduler.follower.lastDuration.map { ($0 * 1000).rounded() }, fileMissing: fileMissing,
       background: String(format: "#%02x%02x%02x", theme.background.r, theme.background.g, theme.background.b),
-      replacing: incoming != nil, lastSwapMs: lastSwapMs)
+      replacing: incoming != nil, lastSwapMs: lastSwapMs, firstPaintAfterSizeMs: firstPaintAfterSizeMs)
     debugWriter?.update(state, at: t)
   }
 }
