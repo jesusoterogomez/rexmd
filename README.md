@@ -70,6 +70,43 @@ Keys:
 The trackpad and the mouse wheel scroll the page, the scrollbar thumb can be dragged, and a click on `raw` or
 `preview` in the bar switches the view.
 
+### Selecting and copying
+
+Drag over the text to select it; double-click selects a word, triple-click a paragraph, Shift-click extends the
+selection. Dragging near or past the top or bottom edge scrolls. In raw view line numbers are never selected.
+
+| Key | Action |
+| --- | --- |
+| Cmd-C | Copy the selection as plain text (the bar shows `Copied`) |
+| Shift + arrows | Extend by a character or a line |
+| Shift + Option + arrows | Extend by a word or a paragraph |
+| Shift + Cmd + arrows | Extend to the start or end of the line or the document |
+| Cmd-A | Select everything |
+| Escape | Clear the selection |
+
+Rex keeps Cmd-A for its own Select All, so it reaches rexmd only with this block in `~/.config/rex/init.lua`:
+
+```lua
+rex.action{
+  name = "rexmd_select_all",
+  title = "Select All (rexmd aware)",
+  run = function(ctx, args)
+    local terminal = "com.superlogical.terminal"
+    local process = ctx.block_id and rex.block.call(terminal, "process", { block_id = ctx.block_id })
+    if process and process.foreground and process.foreground.name == "rexmd" then
+      local _, err = rex.block.call(terminal, "write", { block_id = ctx.block_id, data = "\27[97;9u" })
+      if err == nil then return { target = "rexmd" } end
+    end
+    rex.client.queue("pane.select_all")
+    return { target = "rex" }
+  end,
+}
+rex.bind("cmd+a", "rexmd_select_all")
+```
+
+To see what Rex sends for a key, start the viewer with `REXMD_INPUT_TRACE=1`; input is logged to
+`~/Library/Application Support/rexmd/input-trace.log`.
+
 ## Check the installation
 
 ```sh

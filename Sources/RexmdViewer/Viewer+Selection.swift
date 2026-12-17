@@ -77,7 +77,7 @@ extension Viewer {
   /// The page area's top and bottom, in pane pixels.
   private var pageArea: (top: Int, bottom: Int)? {
     guard let geometry else { return nil }
-    let top = (geometry.firstPageRow - 1) * geometry.cellHeightPx
+    let top = geometry.viewTopPx
     return (top, top + geometry.viewHeightPx)
   }
 

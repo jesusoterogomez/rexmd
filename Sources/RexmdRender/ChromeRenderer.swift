@@ -36,15 +36,21 @@ public enum ChromeRenderer {
     context.setFillColor(srgb(theme.border.r, theme.border.g, theme.border.b))
     context.fill(CGRect(x: 0, y: rowsAbove, width: widthPx, height: layout.progressHeightPx))
 
-    if layout.pathMaxWidthPx > 0 {
+    // A status note takes the right end of the path's room, and the path is fitted to what is left, so they never
+    // overlap.
+    let statusLeft = status.flatMap {
+      drawStatus($0, layout: layout, theme: theme, scale: scale, rowsAbove: rowsAbove, context: context)
+    }
+    let pathWidth = statusLeft.map { min(layout.pathMaxWidthPx, Int($0) - Int((8 * scale).rounded()) - layout.pathLeftPx) }
+      ?? layout.pathMaxWidthPx
+    if pathWidth > 0 {
       let font = systemFont(points: 12, scale: scale)
       let color = srgb(theme.muted.r, theme.muted.g, theme.muted.b)
-      let shown = fitted(path, font: font, color: color, maxWidth: CGFloat(layout.pathMaxWidthPx))
-      let box = CGRect(x: layout.pathLeftPx, y: 0, width: layout.pathMaxWidthPx, height: rowsAbove)
-      let clip = CGRect(x: layout.pathLeftPx, y: 0, width: layout.pathMaxWidthPx, height: layout.barHeightPx)
+      let shown = fitted(path, font: font, color: color, maxWidth: CGFloat(pathWidth))
+      let box = CGRect(x: layout.pathLeftPx, y: 0, width: pathWidth, height: rowsAbove)
+      let clip = CGRect(x: layout.pathLeftPx, y: 0, width: pathWidth, height: layout.barHeightPx)
       draw(shown, at: CGPoint(x: box.minX, y: baseline(of: font, in: box)), clip: clip, context: context)
     }
-    if let status { drawStatus(status, layout: layout, theme: theme, scale: scale, rowsAbove: rowsAbove, context: context) }
 
     let control = layout.rawSegment.union(layout.previewSegment)
     guard control.width > 0, control.height > 0 else { return image(of: context) }
@@ -75,21 +81,19 @@ public enum ChromeRenderer {
     return image(of: context)
   }
 
-  /// A bar's status note (`Copied`): 11 pt medium in `accent`, ending 8 pt left of the toggle, on the background, so
-  /// it covers the end of a long path rather than moving anything.
+  /// A bar's status note (`Copied`): 11 pt medium in `accent`, ending 8 pt left of the toggle and centred in the rows
+  /// above the edge as the path is. Returns its left edge, or nil when there is no room for it.
   private static func drawStatus(
     _ status: String, layout: ChromeLayout, theme: Theme, scale: Double, rowsAbove: Int, context: CGContext
-  ) {
+  ) -> CGFloat? {
     let font = systemFont(points: 11, scale: scale)
     let label = line(status, font: font, color: srgb(theme.accent.r, theme.accent.g, theme.accent.b))
-    let gap = (8 * scale).rounded()
-    let right = layout.rawSegment.minX - gap
+    let right = layout.rawSegment.minX - (8 * scale).rounded()
     let labelWidth = width(of: label)
-    let box = CGRect(x: right - labelWidth, y: 0, width: labelWidth, height: CGFloat(rowsAbove))
-    guard box.minX >= CGFloat(layout.pathLeftPx), box.height > 0 else { return }
-    context.setFillColor(srgb(theme.background.r, theme.background.g, theme.background.b))
-    context.fill(box.insetBy(dx: -gap, dy: 0).intersection(CGRect(x: 0, y: 0, width: layout.rawSegment.minX, height: box.height)))
-    draw(label, at: CGPoint(x: box.minX.rounded(), y: baseline(of: font, in: box)), clip: box.insetBy(dx: -1, dy: 0), context: context)
+    let box = CGRect(x: (right - labelWidth).rounded(), y: 0, width: labelWidth, height: CGFloat(rowsAbove))
+    guard box.minX >= CGFloat(layout.pathLeftPx), box.height > 0 else { return nil }
+    draw(label, at: CGPoint(x: box.minX, y: baseline(of: font, in: box)), clip: box.insetBy(dx: -1, dy: 0), context: context)
+    return box.minX
   }
 
   /// The bytes of `image` to transmit to the terminal: RGBA, top row first, four bytes per pixel, with straight (not
