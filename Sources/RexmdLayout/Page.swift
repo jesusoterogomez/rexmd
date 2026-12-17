@@ -43,8 +43,10 @@ public final class Page {
   /// Builds the text: top-level blocks for the preview, source lines for the raw page.
   private var builder: any PageTextBuilder
   private let lineCount: Int
-  /// The last source line of any built unit.
+  /// The last source line of any unit in the text.
   private var builtThroughLine = 0
+  /// The last source line of units `continueLayout` built that are not in the text yet; `nil` when there are none.
+  private var pendingThroughLine: Int?
   /// Every block's characters and source lines, in page order.
   private var spans: [BlockSpan] = []
   /// False when a block comes before one with lower line numbers, as footnote definitions can.
@@ -67,8 +69,6 @@ public final class Page {
   /// `stepShare` of the budget. A step's cost is a fixed part, which grows further down the page, plus a part
   /// per character, so the size is found by measuring rather than computed from one rate.
   private var layoutStepCharacters = 1_000
-  /// Measured speed of building, in source lines per second.
-  private var buildLinesPerSecond = 100_000.0
   /// Highlighting results; `nil` for the raw page.
   private let highlights: HighlightStore?
   /// The page's requests carry this, so the store drops those still queued once the page is gone.
@@ -104,11 +104,16 @@ public final class Page {
   private static let batchLines = 100
   /// Characters laid out at a time by `ensureLayout(throughY:)`.
   private static let layoutChunk = 1_000
-  /// Bounds on `layoutStepCharacters`, and the fewest source lines a `continueLayout` build step asks for.
+  /// Bounds on `layoutStepCharacters`.
   private static let layoutStepRange = 100...50_000
-  private static let minimumBuildStep = 5
-  /// The share of a `continueLayout` budget one step aims to take, leaving room for variation.
-  private static let stepShare = 0.45
+  /// Source lines `continueLayout` builds before adding them to the text in one edit. Every edit of the text, like
+  /// every layout call, makes TextKit walk all the laid-out lines to measure the space they use, so its cost grows
+  /// with the laid-out text: few large edits keep that cost low.
+  private static let appendLines = 1_000
+  /// The share of a `continueLayout` budget one step aims to take, leaving room for variation. Each layout step costs a
+  /// fixed part that grows with the laid-out text (see `appendLines`), so the larger the steps, the less that part
+  /// adds up to over the page.
+  private static let stepShare = 0.7
   /// Slack, in pixels or lines, for floating-point rounding when mapping positions back to lines.
   private static let tolerance: CGFloat = 0.001
 
@@ -179,11 +184,12 @@ public final class Page {
     isFullyBuilt && laidCharacters >= storage.length
   }
 
-  private var isFullyBuilt: Bool { builder.nextUnitFirstLine == nil }
+  /// Whether every unit is built and in the text.
+  private var isFullyBuilt: Bool { builder.nextUnitFirstLine == nil && pendingThroughLine == nil }
 
   /// Lays out the page from the top until the text reaches page position `y`, or to the end for `.infinity`.
   /// Runs synchronously with no time bound; a target far below the laid-out part costs layout of everything
-  /// above it (about 0.7 s for a 50,000-line document).
+  /// above it (about 0.9 s for a 50,000-line document).
   public func ensureLayout(throughY y: Double) {
     guard y.isFinite else {
       build(startingAtOrBefore: nil, until: nil)
@@ -224,11 +230,12 @@ public final class Page {
     }
   }
 
-  /// Builds and lays out more of the page within `budget`. Each step is sized from earlier steps to take about
-  /// 45 % of the budget, and another step starts only while twice the last step's time is left, so a call stays
-  /// within the budget unless a step costs more than twice the one before it. The first step always runs, and a
-  /// single top-level block is never split, so one very large block can still overrun. Returns true when the
-  /// page is complete.
+  /// Builds and lays out more of the page within `budget`. A step lays out text, builds units, or adds the built units
+  /// to the text once `appendLines` source lines of them are waiting or none is left to build. A layout step is sized
+  /// from earlier ones to take about 70 % of the budget and a build step stops there, and another step starts only
+  /// while twice the last step's time is left, so a call usually makes one step and stays within the budget unless a
+  /// step costs more than expected. The first step always runs, and a single top-level block is never split, so one
+  /// very large block can still overrun. Returns true when the page is complete.
   @discardableResult public func continueLayout(budget: Duration) -> Bool {
     let clock = ContinuousClock()
     let deadline = clock.now.advanced(by: budget)
@@ -249,16 +256,12 @@ public final class Page {
           let next = Int(Double(layoutStepCharacters) * ratio.squareRoot())
           layoutStepCharacters = min(max(next, Self.layoutStepRange.lowerBound), Self.layoutStepRange.upperBound)
         }
+      } else if let pending = pendingThroughLine,
+        builder.nextUnitFirstLine == nil || pending - builtThroughLine >= Self.appendLines
+      {
+        appendBuiltUnits()
       } else {
-        let lines = max(Self.minimumBuildStep, Int(target * buildLinesPerSecond))
-        let before = builtThroughLine
-        build(startingAtOrBefore: before + lines, until: started.advanced(by: .seconds(target)))
-        let elapsed = Self.seconds(clock.now - started)
-        if builtThroughLine > before, elapsed > 0 {
-          // Lean toward the slower measurement, so the next build step is more likely to fit.
-          let measured = Double(builtThroughLine - before) / elapsed
-          buildLinesPerSecond = measured < buildLinesPerSecond ? measured : 0.7 * buildLinesPerSecond + 0.3 * measured
-        }
+        buildUnits(startingAtOrBefore: nil, until: started.advanced(by: .seconds(target)))
       }
       lastStep = clock.now - started
     }
@@ -334,7 +337,7 @@ public final class Page {
   /// downward. `draw` only translates by `-rect.origin`.
   ///
   /// Lays out synchronously, with no time bound, through `rect.maxY`. A `rect` far below `laidOutHeightPx` costs
-  /// layout of everything above it, about 0.7 s for a 50,000-line document; lay out ahead with
+  /// layout of everything above it, about 0.9 s for a 50,000-line document; lay out ahead with
   /// `continueLayout(budget:)` to avoid that.
   public func draw(rect: CGRect, in context: CGContext) {
     ensureLayout(throughY: Double(rect.maxY))
@@ -485,15 +488,29 @@ public final class Page {
 
   // MARK: Building
 
-  /// Builds units not built yet, at least one, while they start at or before `line` (all when `nil`) and the
-  /// clock is before `deadline`, then appends them to the text.
+  /// Builds units not built yet, at least one while any is left, while they start at or before `line` (all when `nil`)
+  /// and the clock is before `deadline`, then appends them to the text with any built earlier.
   private func build(startingAtOrBefore line: Int?, until deadline: ContinuousClock.Instant?) {
     guard !isFullyBuilt else { return }
+    if builder.nextUnitFirstLine != nil { buildUnits(startingAtOrBefore: line, until: deadline) }
+    appendBuiltUnits()
+  }
+
+  /// Builds units not built yet, at least one, while they start at or before `line` (all when `nil`) and the clock is
+  /// before `deadline`. Call only while a unit is left. They join the text at the next `appendBuiltUnits()`.
+  private func buildUnits(startingAtOrBefore line: Int?, until deadline: ContinuousClock.Instant?) {
     let clock = ContinuousClock()
     repeat {
-      builtThroughLine = max(builtThroughLine, builder.appendNextUnit())
+      pendingThroughLine = max(pendingThroughLine ?? 0, builder.appendNextUnit())
     } while builder.nextUnitFirstLine.map({ next in line.map { next <= $0 } ?? true }) ?? false
       && deadline.map({ clock.now < $0 }) ?? true
+  }
+
+  /// Appends every unit built since the last call to the text, in one edit.
+  private func appendBuiltUnits() {
+    guard let pending = pendingThroughLine else { return }
+    builtThroughLine = max(builtThroughLine, pending)
+    pendingThroughLine = nil
     let batch = builder.finishBatch()
     if spansAreInLineOrder, let previous = spans.last, let next = batch.spans.first {
       spansAreInLineOrder = next.lines.start >= previous.lines.end

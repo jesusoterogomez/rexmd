@@ -691,10 +691,10 @@ struct AttributedBuilder: PageTextBuilder {
   private mutating func decorate(_ range: NSRange, _ decoration: BlockDecoration) {
     var runs: [(NSRange, [BlockDecoration])] = []
     output.enumerateAttribute(.blockDecorations, in: range) { value, run, _ in
-      runs.append((run, value as? [BlockDecoration] ?? []))
+      runs.append((run, (value as? BlockDecorations)?.decorations ?? []))
     }
     for (run, inner) in runs {
-      output.addAttribute(.blockDecorations, value: [decoration] + inner, range: run)
+      output.addAttribute(.blockDecorations, value: BlockDecorations([decoration] + inner), range: run)
     }
   }
 

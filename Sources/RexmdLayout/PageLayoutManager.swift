@@ -1,7 +1,7 @@
 import AppKit
 
 extension NSAttributedString.Key {
-  /// `[BlockDecoration]`, outermost block first, over the characters of every decorated block.
+  /// `BlockDecorations` over the characters of every decorated block.
   static let blockDecorations = NSAttributedString.Key("rexmd.blockDecorations")
   /// `InlineCodeChip`, over the characters of inline code.
   static let inlineCodeChip = NSAttributedString.Key("rexmd.inlineCodeChip")
@@ -37,6 +37,32 @@ final class BlockDecoration: NSObject {
     self.indent = indent
     self.topInset = topInset
     self.bottomInset = bottomInset
+  }
+}
+
+/// The decorations over a run of characters, outermost block first: the value of `.blockDecorations`.
+///
+/// Not a `[BlockDecoration]`: NSAttributedString keeps every distinct attribute dictionary of the process in one hash
+/// table, and a bridged array hashes to its count, so the runs of every list item's marker collided there and building
+/// a page took time quadratic in its decorated blocks. Equal, as an array would be, when it holds the same decorations
+/// in the same order, and hashed from them. The hash is worked out once, since the table asks for it again each time it
+/// grows.
+final class BlockDecorations: NSObject {
+  let decorations: [BlockDecoration]
+  private let contentHash: Int
+
+  init(_ decorations: [BlockDecoration]) {
+    self.decorations = decorations
+    var hasher = Hasher()
+    for decoration in decorations { hasher.combine(ObjectIdentifier(decoration)) }
+    contentHash = hasher.finalize()
+  }
+
+  override var hash: Int { contentHash }
+
+  override func isEqual(_ object: Any?) -> Bool {
+    guard let other = object as? BlockDecorations else { return false }
+    return other.decorations.count == decorations.count && zip(other.decorations, decorations).allSatisfy { $0 === $1 }
   }
 }
 
@@ -102,7 +128,8 @@ final class PageLayoutManager: NSLayoutManager {
     var seen = Set<ObjectIdentifier>()
     var found: [BlockDecoration] = []
     textStorage.enumerateAttribute(.blockDecorations, in: characters) { value, _, _ in
-      for decoration in value as? [BlockDecoration] ?? [] where seen.insert(ObjectIdentifier(decoration)).inserted {
+      for decoration in (value as? BlockDecorations)?.decorations ?? []
+      where seen.insert(ObjectIdentifier(decoration)).inserted {
         found.append(decoration)
       }
     }
