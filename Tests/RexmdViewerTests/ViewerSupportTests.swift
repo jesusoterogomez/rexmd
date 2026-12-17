@@ -86,9 +86,21 @@ import Testing
     #expect(ledger.count == 0)
   }
 
+  @Test func thePointerStaysOverThePaneUntilItMovesWithNoReport() {
+    #expect(!pointerStayed(at: CGPoint(x: 10, y: 10), since: nil))
+    #expect(pointerStayed(at: CGPoint(x: 10, y: 10), since: CGPoint(x: 11.5, y: 8.5)))
+    #expect(!pointerStayed(at: CGPoint(x: 10, y: 10), since: CGPoint(x: 13, y: 10)))
+    #expect(sidewaysTickPx(cellWidthPx: 16) == 48)
+    #expect(sidewaysTickPx(cellWidthPx: 0) == 3)
+  }
+
   @Test func nativeEventsBecomeDevicePixelsAndGesturePhases() {
     let event = NativeScrollEvent(scrollingDeltaY: 3, hasPreciseDeltas: true, phase: .changed, momentumPhase: [], scale: 2)
     #expect(event == NativeScrollEvent(deltaPx: -6, phase: .changed, momentum: .none))
+    // Fingers moving left (negative points) show more of the right side.
+    let sideways = NativeScrollEvent(
+      scrollingDeltaY: 0, scrollingDeltaX: -4, hasPreciseDeltas: true, phase: .changed, momentumPhase: [], scale: 2)
+    #expect(sideways?.deltaXPx == 8)
     #expect(NativeScrollEvent(scrollingDeltaY: 3, hasPreciseDeltas: false, phase: [], momentumPhase: [], scale: 2) == nil)
     #expect(NativeScrollEvent.gesturePhase(.began) == .began)
     #expect(NativeScrollEvent.gesturePhase(.stationary) == .changed)

@@ -62,7 +62,7 @@ extension Page {
 
   /// The character boundary nearest page position (`x`, `y`). Only laid-out text is looked at: `y` below the laid-out
   /// part is taken as its last line, so this never lays out. On the raw page the boundary is kept out of the line
-  /// numbers.
+  /// numbers. On a code line the boundary is the one shown at `x`, with the block scrolled sideways.
   public func characterIndex(atX x: Double, y: Double) -> Int {
     guard storage.length > 0, laidCharacters > 0 else { return 0 }
     let bottom = isLayoutComplete ? CGFloat(heightPx) : laidOutHeightPx - 1
@@ -70,6 +70,9 @@ extension Page {
     var fraction: CGFloat = 0
     let character = layoutManager.characterIndex(
       for: point, in: container, fractionOfDistanceBetweenInsertionPoints: &fraction)
+    if let box = codeBoxIndex(containing: min(character, storage.length - 1)) {
+      return codeBoundary(atX: point.x, onLineOf: min(character, storage.length - 1), box: box)
+    }
     // Past the middle of a glyph is the boundary after it, except after a line's break, which would be the next line:
     // on an empty line (a raw page has many) the break is all the line has.
     let isBreak = character < storage.length && Self.isLineBreak(storage.mutableString.character(at: character))
@@ -207,12 +210,21 @@ extension Page {
           part.length -= 1
         }
       }
-      if part.length > 0 {
+      // A code line: measured from glyph locations, shifted with its block and cut to the box.
+      let codeBox = codeBoxIndex(containing: lineCharacters.location)
+      if part.length > 0, let codeBox {
+        let minX = codeX(atBoundary: part.location), maxX = codeX(atBoundary: part.upperBound)
+        let line = CGRect(x: minX, y: used.minY, width: maxX - minX, height: used.height)
+        if let shown = shownCodeRect(line, box: codeBox) { rects.append(shown) }
+      } else if part.length > 0 {
         var rect = layoutManager.boundingRect(
           forGlyphRange: layoutManager.glyphRange(forCharacterRange: part, actualCharacterRange: nil), in: container)
         rect.origin.y = used.minY
         rect.size.height = used.height
         rects.append(rect)
+      } else if reachesNewline, let codeBox {
+        let mark = CGRect(x: codeX(atBoundary: part.location), y: used.minY, width: typography.px(4), height: used.height)
+        if let shown = shownCodeRect(mark, box: codeBox) { rects.append(shown) }
       } else if reachesNewline {
         rects.append(CGRect(x: markX, y: used.minY, width: typography.px(4), height: used.height))
       }
@@ -333,11 +345,13 @@ extension Page {
     return lineFragment(ofCharacter: character)
   }
 
-  /// The x of the insertion point at boundary `index`, from the text container's left edge.
+  /// The x of the insertion point at boundary `index`, from the text container's left edge, as shown: on a code line,
+  /// shifted with its block.
   private func caretX(at index: Int) -> CGFloat {
     let length = storage.length
     guard length > 0 else { return 0 }
     let character = min(index, length - 1)
+    if let box = codeBoxIndex(containing: character) { return codeX(atBoundary: index) - codeOffsetPx(box) }
     let glyph = layoutManager.glyphIndexForCharacter(at: character)
     let fragment = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil, withoutAdditionalLayout: true)
     let x = fragment.minX + layoutManager.location(forGlyphAt: glyph).x

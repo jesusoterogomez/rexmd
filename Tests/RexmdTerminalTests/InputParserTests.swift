@@ -10,6 +10,15 @@ import Testing
     #expect(p.feed(Array("\u{1b}[<35;5;6M".utf8)) == [.mouse(.init(kind: .move, xPx: 4, yPx: 5))])
   }
 
+  @Test func sidewaysWheelAndShiftedWheel() {
+    var p = InputParser()
+    #expect(p.feed(Array("\u{1b}[<66;10;20M".utf8)) == [.mouse(.init(kind: .wheelLeft, xPx: 9, yPx: 19))])
+    #expect(p.feed(Array("\u{1b}[<67;10;20M".utf8)) == [.mouse(.init(kind: .wheelRight, xPx: 9, yPx: 19))])
+    // Shift is bit 4, for wheel ticks as for clicks.
+    #expect(p.feed(Array("\u{1b}[<68;10;20M".utf8)) == [.mouse(.init(kind: .wheelUp, xPx: 9, yPx: 19, shift: true))])
+    #expect(p.feed(Array("\u{1b}[<71;10;20M".utf8)) == [.mouse(.init(kind: .wheelRight, xPx: 9, yPx: 19, shift: true))])
+  }
+
   @Test func splitAcrossFeeds() {
     var p = InputParser()
     #expect(p.feed(Array("\u{1b}[<64;1".utf8)) == [])

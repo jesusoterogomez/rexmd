@@ -1,6 +1,7 @@
 import Foundation
 import RexmdDocument
 import RexmdLayout
+import RexmdScroll
 
 /// Following the terminal's theme and the file on disk, and replacing the pages when either changes.
 extension Viewer {
@@ -188,7 +189,9 @@ extension Viewer {
     deleteAllTiles()
     document = next.change.document
     theme = next.change.theme
+    keepCodeOffsets()
     pages = next.pages
+    giveCodeOffsets(to: pages[ViewMode.preview.pageIndex])
     if next.change.endsMissing { fileMissing = false }
     lastSwapMs = ((monotonicSeconds() - next.change.changedAt) * 1000).rounded()
     if let page = activePage {

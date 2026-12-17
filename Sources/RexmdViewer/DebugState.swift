@@ -64,6 +64,8 @@ public struct DebugState: Codable, Equatable {
   public var zoom: Double = 1
   /// Frames that applied a new width: `[count, over 16 ms, longest ms, its apply ms, its draw ms]`.
   public var resizeFrames: [Double] = []
+  /// The shown page's code blocks scrolled sideways: device pixels by block number in page order (from 0).
+  public var codeOffsetsPx: [String: Double] = [:]
 
   public init(
     mode: String, offset: Double, pageHeightPx: Int, widthPx: Int, tiles: Int, nativeEvents: Int, tooSmall: Bool,

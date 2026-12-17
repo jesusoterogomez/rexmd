@@ -64,7 +64,7 @@ public final class Page {
   /// Characters before this one are laid out.
   private(set) var laidCharacters = 0
   /// The bottom of the laid-out text, from the top of the text container.
-  private var laidHeight: CGFloat = 0
+  private(set) var laidHeight: CGFloat = 0
   /// The page position of the text container's top: the top margin, plus room for a decoration that
   /// reaches above the first line, such as the front-matter table's border.
   private(set) var textTop: CGFloat = 0
@@ -92,6 +92,14 @@ public final class Page {
   /// Called on the main queue when tokens for one of the page's code blocks have arrived; call
   /// `applyPendingHighlights()` then and redraw the rects it returns.
   public var onHighlightsReady: (@MainActor () -> Void)?
+  /// Every built code block's box, in page order (Page+CodeScroll.swift).
+  var codeBoxes: [PageCodeBox] = []
+  /// How far each code block is scrolled sideways, by its number in page order, in points of the layout (device pixels
+  /// over scale times zoom), so a page at another zoom shows the same columns. May exceed a box's scroll range after a
+  /// change of width or zoom; drawing and hit-testing clamp it (`codeOffsetPx`).
+  var codeOffsetPoints: [Int: Double] = [:]
+  /// The code block whose sideways indicator shows, and how visible it is (1 to 3, as `FadeTimer` steps it).
+  var codeIndicator: (box: Int, step: Int)?
   /// Every built image's cell, in page order.
   private var imageCells: [ImageAttachmentCell] = []
   /// Characters of images whose decode finished since the last `takeReadyImageRects()`.
@@ -352,7 +360,9 @@ public final class Page {
   }
 
   /// Draws the part of the page in `rect`, given in page pixels, so that `rect`'s top-left corner lands on the
-  /// context's origin. Fills `rect` with the background, then draws block decorations, then text.
+  /// context's origin. Fills `rect` with the background, then draws block decorations, the selection, text, and the
+  /// sideways indicator of a code block being scrolled. Code is drawn at its block's sideways offset, cut off at the
+  /// box's padding.
   ///
   /// The context must already be flipped: its user space has the origin at its top-left corner and y increasing
   /// downward. `draw` only translates by `-rect.origin`.
@@ -378,7 +388,7 @@ public final class Page {
     NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
     layoutManager.drawBackground(forGlyphRange: glyphs, at: origin)
     drawSelection(in: context, glyphs: glyphs, origin: origin)
-    layoutManager.drawGlyphs(forGlyphRange: glyphs, at: origin)
+    drawText(glyphs, origin: origin, rect: rect, in: context)
   }
 
   // MARK: Highlighting
@@ -542,6 +552,7 @@ public final class Page {
     }
     spans += batch.spans
     links += batch.links
+    codeBoxes += batch.codeBoxes
     for attachment in batch.attachments {
       attachmentCharacters.append(attachment.character)
       attachmentHeightsThrough.append((attachmentHeightsThrough.last ?? 0) + attachment.height)

@@ -154,16 +154,11 @@ final class PageLayoutManager: NSLayoutManager {
       marker.draw(in: box, context: context)
       return
     }
-    let top = lineFragmentUsedRect(forGlyphAt: firstGlyph, effectiveRange: nil).minY - decoration.topInset
+    let extent = verticalExtent(of: decoration)
     // The block's end may not be laid out yet; it is then below everything being drawn, so run past the clip.
-    let lastCharacter = range.upperBound - 1
-    let bottom: CGFloat
-    if lastCharacter < firstUnlaidCharacterIndex() {
-      let lastGlyph = glyphIndexForCharacter(at: lastCharacter)
-      bottom = lineFragmentUsedRect(forGlyphAt: lastGlyph, effectiveRange: nil).maxY + decoration.bottomInset
-    } else {
-      bottom = context.boundingBoxOfClipPath.maxY - origin.y + 2 * max(codeCornerRadius, frontMatterCornerRadius)
-    }
+    let top = extent.top
+    let bottom =
+      extent.bottom ?? context.boundingBoxOfClipPath.maxY - origin.y + 2 * max(codeCornerRadius, frontMatterCornerRadius)
     guard bottom > top else { return }
     // Whole pixels, so edges are crisp.
     let minY = (top + origin.y).rounded(), maxY = (bottom + origin.y).rounded()
@@ -207,6 +202,18 @@ final class PageLayoutManager: NSLayoutManager {
     case .listMarker:
       break
     }
+  }
+
+  /// The top and bottom of a block decoration's box, from the text container's top; the bottom is nil while the block's
+  /// last character is not laid out. Its first character must be laid out.
+  func verticalExtent(of decoration: BlockDecoration) -> (top: CGFloat, bottom: CGFloat?) {
+    let range = decoration.range
+    let top = lineFragmentUsedRect(forGlyphAt: glyphIndexForCharacter(at: range.location), effectiveRange: nil).minY
+      - decoration.topInset
+    let lastCharacter = range.upperBound - 1
+    guard lastCharacter < firstUnlaidCharacterIndex() else { return (top, nil) }
+    let lastGlyph = glyphIndexForCharacter(at: lastCharacter)
+    return (top, lineFragmentUsedRect(forGlyphAt: lastGlyph, effectiveRange: nil).maxY + decoration.bottomInset)
   }
 
   /// A rounded chip behind each line's part of every run of inline code or keys in `characters`.

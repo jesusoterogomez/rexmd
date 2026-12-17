@@ -63,6 +63,8 @@ import RexmdTerminal
   var resizeStats = ResizeStats()
   /// The pointer over the bar: what it hovers (Viewer+Bar.swift).
   var barPointer = BarPointer()
+  /// Scrolling wide code blocks sideways (Viewer+CodeScroll.swift).
+  var codeScroll = CodeScrollTracker()
   private var resizeFrame: (start: Double, apply: Double, draw: Double)?
   /// Input logged for diagnosis when `REXMD_INPUT_TRACE=1` (InputTrace.swift).
   let inputTrace = InputTrace.fromEnvironment()
@@ -308,6 +310,7 @@ import RexmdTerminal
       // Frames that lay out pages are left out of the frame-work figures, as urgent layout has its own allowance.
       frameIsMeasured = !ranLayout && incoming == nil
       stepSelectionAutoscroll()
+      stepCodeIndicator(at: t)
       let drawStart = monotonicSeconds()
       draw(at: t)
       resizeFrame?.draw = monotonicSeconds() - drawStart
@@ -386,6 +389,7 @@ import RexmdTerminal
     }
     incoming = nil
     deleteAllTiles()
+    keepCodeOffsets()
     pages = [nil, nil]
     pagesBuiltFor = PageBuild(widthPx: widthPx, scale: scale)
     cache = TileCache(budgetBytes: Self.tileBudgetBytes, tileBytes: widthPx * TileRasterizer.tileHeightPx * 4)
@@ -451,6 +455,9 @@ import RexmdTerminal
     inputSinceLastTick = true
   }
 
+  /// A code block scrolled sideways: input, so the next frame gets no idle layout. The view did not move.
+  func noteCodeInput() { inputSinceLastTick = true }
+
   /// Deletes every tile image and forgets what the terminal shows of the page.
   func deleteAllTiles() {
     for id in cache.removeAll() { pending += Kitty.deleteImage(id: id) }
@@ -475,6 +482,7 @@ import RexmdTerminal
     if let page = pages[mode.pageIndex] { return page }
     let page = makePage(mode, document: document, theme: theme, initialLines: initialLines)
     pages[mode.pageIndex] = page
+    giveCodeOffsets(to: page)
     return page
   }
 
@@ -769,7 +777,7 @@ import RexmdTerminal
 
   // MARK: Input
 
-  private var isShowingPage: Bool { geometry != nil && !tooSmall && activePage != nil && !fileMissing }
+  var isShowingPage: Bool { geometry != nil && !tooSmall && activePage != nil && !fileMissing }
 
   private func handle(_ event: InputEvent) {
     switch event {
@@ -819,10 +827,12 @@ import RexmdTerminal
     guard isShowingPage, let page = activePage else { return }
     let t = monotonicSeconds()
     switch mouse.kind {
-    case .wheelUp, .wheelDown:
+    case .wheelUp, .wheelDown, .wheelLeft, .wheelRight:
+      if codeWheelTick(mouse.kind, x: mouse.xPx, y: mouse.yPx, shift: mouse.shift, at: t) { return }
       noteRelativeScroll()
       scroll.wheelTick(direction: mouse.kind == .wheelUp ? -1 : 1, at: t)
     case .press:
+      noteCodePointer(x: mouse.xPx, y: mouse.yPx)
       if pressPath(x: mouse.xPx, y: mouse.yPx) { return }
       if let target = chromeLayout?.mode(atX: mouse.xPx, y: mouse.yPx) {
         switchMode(to: target)
@@ -843,6 +853,7 @@ import RexmdTerminal
       case .missed: selectionPress(x: mouse.xPx, y: mouse.yPx, shift: mouse.shift, at: t)
       }
     case .move:
+      noteCodePointer(x: mouse.xPx, y: mouse.yPx)
       if let offset = drag.offset(
         pointerY: mouse.yPx, scrollbar: scrollbar, thumbLength: thumbLengthPx(of: page), maxOffset: scroll.maxOffset)
       {
@@ -881,8 +892,11 @@ import RexmdTerminal
 
   private func receive(_ event: NativeScrollEvent) {
     nativeEventCount += 1
+    let t = monotonicSeconds()
+    // A sideways gesture over a wide code block scrolls it; the rest, even 0, goes to the scroll model with the phases.
+    let vertical = receiveNative(event, at: t)
     let before = scroll.offset
-    scroll.nativeScroll(deltaPx: event.deltaPx, phase: event.phase, momentum: event.momentum, at: monotonicSeconds())
+    scroll.nativeScroll(deltaPx: vertical, phase: event.phase, momentum: event.momentum, at: t)
     // A gesture that moved this page is scroll input.
     if scroll.offset != before { noteRelativeScroll() }
   }
@@ -903,6 +917,12 @@ import RexmdTerminal
       pane: lastPaneRead.map { "\($0.columns)x\($0.rows) \($0.widthPx)x\($0.heightPx)px" } ?? "",
       waitingFor: waitingFor)
     state.addSelection(self, at: t)
+    if let page = activePage {
+      for block in page.codeScrollPositions.keys {
+        let px = page.codeBlockOffsetPx(block)
+        if px != 0 { state.codeOffsetsPx[String(block)] = px }
+      }
+    }
     debugWriter?.update(state, at: t)
   }
 }

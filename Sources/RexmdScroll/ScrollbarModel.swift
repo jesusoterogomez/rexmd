@@ -16,8 +16,8 @@ public struct ScrollbarModel: Sendable {
   public var thumbLeftPx: Int { paneWidthPx - rightInsetPx - thumbWidthPx }
 
   private let rightInsetPx, minimumLengthPx, revealWidthPx: Int
-  /// The time of the latest scroll or nearby pointer, nil before either.
-  private var shownAt: Double?
+  /// Shown from the latest scroll or nearby pointer.
+  private var fade = FadeTimer()
 
   public init(scale: Double) {
     func px(_ points: Double) -> Int { Int((points * scale).rounded()) }
@@ -57,8 +57,7 @@ public struct ScrollbarModel: Sendable {
 
   /// Shows the scrollbar from `t`.
   public mutating func noteScroll(at t: Double) {
-    guard t.isFinite else { return }
-    shownAt = max(shownAt ?? t, t)
+    fade.show(at: t)
   }
 
   /// Shows the scrollbar from `t` when the pointer is within 16 pt of the right edge and below the bar, so reaching
@@ -70,11 +69,7 @@ public struct ScrollbarModel: Sendable {
 
   /// How visible the scrollbar is at `t`: 3 solid, 2 and 1 fading, 0 hidden.
   public func opacityStep(at t: Double) -> Int {
-    guard let shownAt, t.isFinite else { return 0 }
-    let fading = t - shownAt - Self.solidSeconds
-    guard fading >= 0 else { return 3 }
-    guard fading < 2 * Self.stepSeconds else { return 0 }
-    return 2 - Int(fading / Self.stepSeconds)
+    fade.opacityStep(at: t)
   }
 
   /// Whether the pointer at `x`, `y` can grab the thumb: along its length, anywhere within 16 pt of the right edge,
@@ -85,6 +80,32 @@ public struct ScrollbarModel: Sendable {
 
   private func isInRevealZone(x: Int) -> Bool {
     x >= paneWidthPx - revealWidthPx && x < paneWidthPx
+  }
+}
+
+/// How an overlay scroll indicator fades: solid (step 3) for 1.2 s after the latest `show(at:)`, then steps 2, 1 and 0
+/// (hidden) at 80 ms intervals. Used by the page's scrollbar and by a code block's sideways indicator.
+///
+/// Times are in seconds from any clock that only moves forward; an earlier time than the latest one passed in does not
+/// shorten the showing, and a time that is not finite is ignored. The timer reads no clock.
+public struct FadeTimer: Sendable {
+  /// The time of the latest showing, nil before any.
+  private var shownAt: Double?
+
+  public init() {}
+
+  public mutating func show(at t: Double) {
+    guard t.isFinite else { return }
+    shownAt = max(shownAt ?? t, t)
+  }
+
+  /// How visible the indicator is at `t`: 3 solid, 2 and 1 fading, 0 hidden.
+  public func opacityStep(at t: Double) -> Int {
+    guard let shownAt, t.isFinite else { return 0 }
+    let fading = t - shownAt - Self.solidSeconds
+    guard fading >= 0 else { return 3 }
+    guard fading < 2 * Self.stepSeconds else { return 0 }
+    return 2 - Int(fading / Self.stepSeconds)
   }
 
   private static let solidSeconds = 1.2

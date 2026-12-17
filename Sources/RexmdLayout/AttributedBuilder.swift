@@ -30,6 +30,16 @@ struct PageCodeBlock {
   var text: String
 }
 
+/// A code block's box on the page, which scrolls sideways when its widest line does not fit (Page+CodeScroll.swift).
+struct PageCodeBox {
+  /// The box's decoration: its characters (every line of the code, each with its newline) and its left edge.
+  var decoration: BlockDecoration
+  /// The width of the code's widest line, measured when built, so a box's scroll range needs no layout.
+  var textWidth: CGFloat
+
+  var characters: NSRange { decoration.range }
+}
+
 /// Text built since the previous batch, with the spans, links and attachments in it. Ranges and characters count
 /// from the page's first character.
 struct BuiltBatch {
@@ -40,6 +50,8 @@ struct BuiltBatch {
   var attachments: [PageAttachment] = []
   /// Code blocks with a language whose tokens were not known yet when they were built, in page order.
   var unhighlightedCode: [PageCodeBlock] = []
+  /// Every code block's box, in page order.
+  var codeBoxes: [PageCodeBox] = []
 }
 
 /// Turns blocks into styled text for the preview page, one top-level block at a time.
@@ -62,6 +74,9 @@ struct AttributedBuilder: PageTextBuilder {
   private var links: [PageLink] = []
   private var attachments: [PageAttachment] = []
   private var unhighlightedCode: [PageCodeBlock] = []
+  private var codeBoxes: [PageCodeBox] = []
+  /// The width of one printable ASCII character in code, measured once.
+  private var codeAdvance: CGFloat?
   /// Paragraphs of the top-level block being built, with ranges in `output`.
   private var paragraphs: [(range: NSRange, spec: ParagraphSpec)] = []
   /// Padding of decorated blocks that have started but have no paragraph yet.
@@ -107,13 +122,15 @@ struct AttributedBuilder: PageTextBuilder {
   /// Hands over everything built since the previous call.
   mutating func finishBatch() -> BuiltBatch {
     let batch = BuiltBatch(
-      text: output, spans: spans, links: links, attachments: attachments, unhighlightedCode: unhighlightedCode)
+      text: output, spans: spans, links: links, attachments: attachments, unhighlightedCode: unhighlightedCode,
+      codeBoxes: codeBoxes)
     offset += output.length
     output = NSMutableAttributedString()
     spans = []
     links = []
     attachments = []
     unhighlightedCode = []
+    codeBoxes = []
     paragraphs = []
     return batch
   }
@@ -224,11 +241,13 @@ struct AttributedBuilder: PageTextBuilder {
     return hasImage
   }
 
-  /// A code block: monospaced lines in a rounded, outlined box, cut off at the right edge rather than wrapped.
+  /// A code block: monospaced lines in a rounded, outlined box, not wrapped. A line wider than the box is cut off at
+  /// the box's padding when drawn, and the box scrolls sideways (Page+CodeScroll.swift).
   private mutating func appendCodeBox(_ text: String, language: String?, lines: LineRange, _ context: Context) {
     flushMarker(context)
     let block = beginDecoratedBlock(padding: typography.codePaddingY)
     let style = TextStyle(size: typography.codeSize, color: theme.foreground, monospaced: true)
+    var textWidth: CGFloat = 0
     for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
       let start = output.length
       var spec = beginParagraph(context)
@@ -238,6 +257,7 @@ struct AttributedBuilder: PageTextBuilder {
       spec.clips = true
       spec.gap = 0
       append(String(line), style)
+      textWidth = max(textWidth, codeLineWidth(line, style))
       endParagraph(start: start, spec: spec, newlineStyle: style, lines: nil)
     }
     recordSpan(from: block.start, lines: lines)
@@ -257,10 +277,32 @@ struct AttributedBuilder: PageTextBuilder {
       }
     }
     setTrailingGap(context.gap)
-    finishDecoratedBlock(
+    let decoration = finishDecoratedBlock(
       block, style: .codeBox(fill: theme.codeBackground.cgColor, border: theme.border.cgColor),
       padding: typography.codePaddingY, indent: context.indent)
+    if let decoration { codeBoxes.append(PageCodeBox(decoration: decoration, textWidth: textWidth)) }
   }
+
+  /// How wide a line of code is drawn: printable ASCII at the font's one advance per character, anything else (tabs,
+  /// other scripts, emoji) measured. Tabs are measured with no tab stops, as code paragraphs have none.
+  private mutating func codeLineWidth(_ line: Substring, _ style: TextStyle) -> CGFloat {
+    if line.utf8.allSatisfy({ $0 >= 0x20 && $0 < 0x7F }) {
+      let advance =
+        codeAdvance ?? NSAttributedString(string: "0", attributes: attributes(style)).size().width
+      codeAdvance = advance
+      return CGFloat(line.utf8.count) * advance
+    }
+    var measured = attributes(style)
+    measured[.paragraphStyle] = Self.measuringStyle
+    return NSAttributedString(string: String(line), attributes: measured).size().width
+  }
+
+  /// No tab stops, as code paragraphs have.
+  private static let measuringStyle: NSParagraphStyle = {
+    let style = NSMutableParagraphStyle()
+    style.tabStops = []
+    return style
+  }()
 
   private mutating func appendQuote(_ blocks: [Block], _ context: Context) {
     flushMarker(context)
@@ -669,22 +711,23 @@ struct AttributedBuilder: PageTextBuilder {
   }
 
   /// Ends a decorated block: pads its last paragraph by `padding` and records the decoration over its characters.
-  private mutating func finishDecoratedBlock(
+  /// Returns the decoration, or nil when the block has no paragraph.
+  @discardableResult private mutating func finishDecoratedBlock(
     _ block: DecoratedBlock, style: BlockDecoration.Style, padding: CGFloat, indent: CGFloat
-  ) {
+  ) -> BlockDecoration? {
     guard paragraphs.count > block.firstParagraph, var last = paragraphs.last else {
       pendingPadBefore = block.outerPadBefore
-      return
+      return nil
     }
     last.spec.padAfter += padding
     restyleLastParagraph(last.spec)
     let first = paragraphs[block.firstParagraph].spec
     let local = NSRange(location: block.start, length: output.length - block.start)
-    decorate(
-      local,
-      BlockDecoration(
-        style: style, range: NSRange(location: offset + local.location, length: local.length), indent: indent,
-        topInset: first.padBefore - block.outerPadBefore, bottomInset: last.spec.padAfter - last.spec.lineSpacing))
+    let decoration = BlockDecoration(
+      style: style, range: NSRange(location: offset + local.location, length: local.length), indent: indent,
+      topInset: first.padBefore - block.outerPadBefore, bottomInset: last.spec.padAfter - last.spec.lineSpacing)
+    decorate(local, decoration)
+    return decoration
   }
 
   /// Adds `decoration` outside any decorations already over `range`.

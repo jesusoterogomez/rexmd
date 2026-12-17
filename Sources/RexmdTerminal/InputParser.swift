@@ -22,14 +22,14 @@ public enum Key: Equatable, Sendable {
   case control(Character)
 }
 
-public enum MouseKind: Equatable, Sendable { case press, release, move, wheelUp, wheelDown }
+public enum MouseKind: Equatable, Sendable { case press, release, move, wheelUp, wheelDown, wheelLeft, wheelRight }
 
 public struct MouseEvent: Equatable, Sendable {
   public var kind: MouseKind
   /// 0-based pixel position, never negative. During a drag it can go past the
   /// pane's right or bottom edge, so callers must bounds-check.
   public var xPx, yPx: Int
-  /// Whether Shift was held, for a press, release or move.
+  /// Whether Shift was held, for a press, release, move or wheel tick.
   public var shift: Bool
 
   public init(kind: MouseKind, xPx: Int, yPx: Int, shift: Bool = false) {
@@ -353,7 +353,7 @@ public struct InputParser {
   /// An SGR mouse report: button code bits are the button (low 2 bits), shift 4,
   /// alt 8, ctrl 16, motion 32 and wheel 64. Coordinates are 1-based pixels;
   /// a reported 0 is clamped to 0 after conversion to 0-based.
-  /// Press and release are reported for the left button only.
+  /// Press and release are reported for the left button only. Wheel buttons 64 to 67 are up, down, left and right.
   private static func mouse(button: Int, x: Int, y: Int, released: Bool) -> MouseEvent? {
     let kind: MouseKind
     // Buttons 8 to 11 (back, forward and others) set bit 128; none of them is the left button.
@@ -363,7 +363,8 @@ public struct InputParser {
       switch button & 3 {
       case 0: kind = .wheelUp
       case 1: kind = .wheelDown
-      default: return nil
+      case 2: kind = .wheelLeft
+      default: kind = .wheelRight
       }
     } else if button & 32 != 0 {
       kind = .move
@@ -371,7 +372,7 @@ public struct InputParser {
       guard button & 3 == 0 else { return nil }
       kind = released ? .release : .press
     }
-    let shift = button & 64 == 0 && button & 4 != 0
+    let shift = button & 4 != 0
     return MouseEvent(kind: kind, xPx: max(0, x - 1), yPx: max(0, y - 1), shift: shift)
   }
 
