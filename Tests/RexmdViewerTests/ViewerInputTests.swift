@@ -14,7 +14,9 @@ import Testing
     #expect(action(.char("g")) == .jumpToTop && action(.home) == .jumpToTop)
     #expect(action(.char("G")) == .jumpToEnd && action(.end) == .jumpToEnd)
     #expect(action(.char("r")) == .toggleMode)
-    #expect(action(.char("q")) == .quit && action(.control("c")) == .quit)
+    #expect(action(.control("c")) == .quit)
+    // `q` does nothing: only Ctrl-C quits.
+    #expect(action(.char("q")) == nil)
     #expect(action(.char("x")) == nil && action(.control("d")) == nil && action(.command("c")) == nil)
   }
 

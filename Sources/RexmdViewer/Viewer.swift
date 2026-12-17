@@ -126,7 +126,7 @@ import RexmdTerminal
     images = FileImageProvider(baseDirectory: self.file.deletingLastPathComponent())
   }
 
-  /// Runs until `q`, Ctrl-C, SIGINT, SIGTERM, SIGHUP or the end of input, then restores the terminal and exits. A file
+  /// Runs until Ctrl-C, SIGINT, SIGTERM, SIGHUP or the end of input, then restores the terminal and exits. A file
   /// that cannot be read exits with status 1 before touching the terminal.
   public func run() -> Never {
     startTime = processStartTime()

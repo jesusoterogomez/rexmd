@@ -63,7 +63,9 @@ Keys:
 | `g`, Home | Jump to the top |
 | `G`, End | Jump to the end |
 | `r` | Switch between preview and raw source |
-| `q`, Ctrl-C | Quit and close the pane |
+| Ctrl-C | Quit (a pane opened by rexmd closes) |
+
+`q` does nothing, so a stray `q` never closes the viewer. Closing the pane in Rex also quits it.
 
 The trackpad and the mouse wheel scroll the page, the scrollbar thumb can be dragged, and a click on `raw` or
 `preview` in the bar switches the view.

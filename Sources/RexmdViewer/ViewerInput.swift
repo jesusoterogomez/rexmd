@@ -9,7 +9,8 @@ public enum ViewerAction: Equatable, Sendable {
 }
 
 /// The action for `key`: arrows and `j`/`k` move 3 rows, space and page down 0.9 of the view, `b` and page up the
-/// reverse, `g`/home and `G`/end jump, `r` switches between preview and raw, `q` and Ctrl-C quit. Nil for other keys.
+/// reverse, `g`/home and `G`/end jump, `r` switches between preview and raw, Ctrl-C quits. Nil for other keys, `q`
+/// among them: it does nothing, so a stray `q` never closes the pane.
 public func keyAction(_ key: Key, rowHeightPx: Double, viewHeightPx: Double) -> ViewerAction? {
   let rows = 3 * rowHeightPx, page = 0.9 * viewHeightPx
   switch key {
@@ -20,7 +21,7 @@ public func keyAction(_ key: Key, rowHeightPx: Double, viewHeightPx: Double) -> 
   case .home, .char("g"): return .jumpToTop
   case .end, .char("G"): return .jumpToEnd
   case .char("r"): return .toggleMode
-  case .char("q"), .control("c"): return .quit
+  case .control("c"): return .quit
   default: return nil
   }
 }

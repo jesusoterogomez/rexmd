@@ -279,10 +279,14 @@ close_viewer
 check="quit"
 open_viewer "$root/Tests/Fixtures/sample.md" "$check"
 quit_block=$block
+# `q` does nothing: the viewer keeps running.
 rex send -b "$block" q
+sleep 0.5
+kill -0 "$pid" 2>/dev/null || fail "$check" "the viewer still running 0.5 s after q" "it exited"
+rex send-key -b "$block" ctrl+c
 until=$(deadline 3)
 while kill -0 "$pid" 2>/dev/null || pane_exists "$quit_block"; do
-  past "$until" && fail "$check" "the viewer to exit and its pane to close within 3 s after q" \
+  past "$until" && fail "$check" "the viewer to exit and its pane to close within 3 s after Ctrl-C" \
     "process running: $(kill -0 "$pid" 2>/dev/null && echo yes || echo no), pane open: $(pane_exists "$quit_block" && echo yes || echo no)"
   sleep 0.05
 done
@@ -292,7 +296,7 @@ count_graphics_text "$anchor"
 [ "$graphics_lines" -le "$graphics_before" ] \
   || fail "$check" "no new kitty graphics text in the neighbouring pane (lines before the run: $graphics_before)" \
     "$graphics_lines lines"
-ok "$check: q closed the pane; no kitty graphics text in the neighbouring pane"
+ok "$check: q did nothing, Ctrl-C closed the pane; no kitty graphics text in the neighbouring pane"
 
 echo "$passed checks passed"
 
