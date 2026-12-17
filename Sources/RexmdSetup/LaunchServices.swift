@@ -9,6 +9,8 @@ public protocol LaunchServicesClient {
   func register(appAt url: URL) throws
   /// The bundle identifier of the app that opens files of `type` (a uniform type identifier), or nil when none does.
   func defaultHandler(forContentType type: String) -> String?
+  /// The app bundle LaunchServices launches for files of `type`, or nil when none does.
+  func defaultHandlerURL(forContentType type: String) -> URL?
   /// Makes the app at `url` the one that opens files of `type`.
   func setDefaultHandler(appAt url: URL, forContentType type: String) throws
   /// Where the app with `bundleID` is installed, or nil when it is not.
@@ -30,8 +32,12 @@ public struct SystemLaunchServices: LaunchServicesClient {
   }
 
   public func defaultHandler(forContentType type: String) -> String? {
-    guard let app = NSWorkspace.shared.urlForApplication(toOpen: Self.contentType(type)) else { return nil }
+    guard let app = defaultHandlerURL(forContentType: type) else { return nil }
     return Bundle(url: app)?.bundleIdentifier
+  }
+
+  public func defaultHandlerURL(forContentType type: String) -> URL? {
+    NSWorkspace.shared.urlForApplication(toOpen: Self.contentType(type))
   }
 
   public func setDefaultHandler(appAt url: URL, forContentType type: String) throws {

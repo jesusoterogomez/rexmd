@@ -44,13 +44,25 @@ public struct Installer {
       throw SetupError("rex not found on PATH: run \"rexmd setup\" from a Rex pane")
     }
 
+    // An unreadable config would lose the recorded handler; only a missing one is a fresh setup.
+    let existing: Config?
+    do {
+      existing = try Config.load(from: paths.configFile)
+    } catch {
+      throw SetupError(
+        "cannot read \(paths.configFile.path), which records the previous Markdown handler: "
+          + "fix it, or delete it to start over, and run setup again")
+    }
+
     let markdown = HandlerIdentity.markdownContentType
     let current = launchServices.defaultHandler(forContentType: markdown)
     let mdViewerWasHandler = current == HandlerIdentity.mdViewerBundleID
-    let existing = try? Config.load(from: paths.configFile)
     let mdViewerRecorded = mdViewerWasHandler ? paths.mdViewerRecordedHandler() : nil
+    let fromCurrent = previousHandlerToRecord(current: current, mdViewerRecorded: mdViewerRecorded)
+    // md-viewer without a usable record: a handler rexmd recorded earlier says more than md-viewer itself.
+    let mdViewerUnknown = fromCurrent == HandlerIdentity.mdViewerBundleID
     let previous =
-      previousHandlerToRecord(current: current, mdViewerRecorded: mdViewerRecorded) ?? existing?.previousHandler
+      mdViewerUnknown ? (existing?.previousHandler ?? fromCurrent) : (fromCurrent ?? existing?.previousHandler)
 
     try manager.createDirectory(at: paths.directory, withIntermediateDirectories: true)
     if manager.fileExists(atPath: paths.handlerApp.path) { try manager.removeItem(at: paths.handlerApp) }
@@ -61,10 +73,15 @@ public struct Installer {
     try launchServices.setDefaultHandler(appAt: paths.handlerApp, forContentType: markdown)
 
     var messages = ["Installed \(paths.handlerApp.path) as the Markdown handler."]
-    if let previous {
+    if let previous, isForwardable(previous) {
       messages.append("Markdown paths cmd+clicked in Rex open in rexmd; other opens go to \(previous).")
     } else {
       messages.append("Markdown paths cmd+clicked in Rex open in rexmd; other opens go to TextEdit.")
+    }
+    if mdViewerUnknown {
+      messages.append(
+        "md-viewer's config at \(paths.mdViewerConfigFile.path) names no earlier Markdown app; "
+          + "\"rexmd uninstall\" will give the role back to \(previous ?? "TextEdit").")
     }
     if mdViewerWasHandler { messages.append(Self.mdViewerMessage) }
     return messages
@@ -75,8 +92,14 @@ public struct Installer {
   public func uninstall() throws -> [String] {
     let manager = FileManager.default
     let markdown = HandlerIdentity.markdownContentType
-    let config = try? Config.load(from: paths.configFile)
     var messages: [String] = []
+    let config: Config?
+    do {
+      config = try Config.load(from: paths.configFile)
+    } catch {
+      config = nil
+      messages.append("Cannot read \(paths.configFile.path); the previous Markdown handler is unknown.")
+    }
 
     let current = launchServices.defaultHandler(forContentType: markdown)
     if current == HandlerIdentity.bundleID {

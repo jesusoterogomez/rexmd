@@ -41,14 +41,14 @@ func runInstallStep(_ step: () throws -> [String]) -> Never {
   exit(1)
 }
 
-/// Listens for trackpad scroll events for `seconds` through the viewer's own monitor and says whether any arrived.
-@MainActor func receivesNativeScroll(seconds: TimeInterval) -> Bool {
+/// Listens for trackpad scroll events for `seconds` through the viewer's own monitor.
+@MainActor func listenForNativeScroll(seconds: TimeInterval) -> Doctor.ScrollListenResult {
   let app = NSApplication.shared
   app.setActivationPolicy(.accessory)
   app.finishLaunching()
   var received = false
   let monitor = NativeScrollMonitor(scale: { DisplayScale.fallback }) { _ in received = true }
-  guard monitor.isInstalled else { return false }
+  guard monitor.isInstalled else { return .monitorUnavailable }
   defer { monitor.stop() }
   print("Scroll on the trackpad now, over any window (\(Int(seconds)) s)...")
   let deadline = Date().addingTimeInterval(seconds)
@@ -58,14 +58,14 @@ func runInstallStep(_ step: () throws -> [String]) -> Never {
       app.sendEvent(event)
     }
   }
-  return received
+  return received ? .received : .noEvents
 }
 
 @MainActor func runDoctor() -> Never {
   var lines = Doctor(paths: .current, launchServices: SystemLaunchServices()).checks()
   for line in lines { print(line.text) }
   let scroll = Doctor.nativeScroll(interactive: isatty(STDIN_FILENO) != 0) {
-    receivesNativeScroll(seconds: Doctor.scrollListenSeconds)
+    listenForNativeScroll(seconds: Doctor.scrollListenSeconds)
   }
   print(scroll.text)
   lines.append(scroll)

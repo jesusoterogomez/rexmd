@@ -15,6 +15,7 @@ Foundation, AppKit and the other Apple frameworks used are part of macOS.
   vendored at `Sources/RexmdLayout/Resources/highlight.min.js` and compiled into the `rexmd` binary through
   `Sources/RexmdLayout/EmbeddedHighlightJS.swift`.
 - Source: https://github.com/highlightjs/cdn-release/blob/11.11.1/build/highlight.min.js
+- Copyright, from the bundle's header: (c) 2006-2024 Josh Goebel <hello@joshgoebel.com> and other contributors
 - Licence: BSD-3-Clause, from https://github.com/highlightjs/cdn-release/blob/11.11.1/LICENSE (also kept beside the
   vendored file in `Sources/RexmdLayout/Resources/THIRD_PARTY_NOTICES`):
 

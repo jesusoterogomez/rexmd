@@ -31,15 +31,42 @@ import Testing
 
 @Test func routingEdges() {
   // Any Rex build (the server, a beta) counts as Rex.
-  #expect(
-    route(senderBundleID: "com.superlogical.rex.beta", previousHandler: nil, handlerExists: { _ in true }) == .rexPreview)
+  let beta = "com.superlogical.rex.beta"
+  #expect(route(senderBundleID: beta, previousHandler: nil, handlerExists: { _ in true }) == .rexPreview)
   #expect(route(senderBundleID: "com.apple.finder", previousHandler: nil, handlerExists: { _ in true }) == .textEdit)
+  // A recorded md-viewer is for uninstall only: forwarding to it could hand the open back to rexmd.
+  let finder = "com.apple.finder"
+  #expect(
+    route(senderBundleID: finder, previousHandler: HandlerIdentity.mdViewerBundleID, handlerExists: { _ in true })
+      == .textEdit)
 }
 
-@Test func neverRecordsRexmdFromMdViewer() {
-  #expect(
-    previousHandlerToRecord(current: HandlerIdentity.mdViewerBundleID, mdViewerRecorded: HandlerIdentity.bundleID) == nil)
+@Test func mdViewerWithoutUsableRecordIsRecorded() {
+  let mdViewer = HandlerIdentity.mdViewerBundleID
+  #expect(previousHandlerToRecord(current: mdViewer, mdViewerRecorded: nil) == mdViewer)
+  #expect(previousHandlerToRecord(current: mdViewer, mdViewerRecorded: HandlerIdentity.bundleID) == mdViewer)
+  #expect(previousHandlerToRecord(current: mdViewer, mdViewerRecorded: mdViewer) == mdViewer)
   #expect(previousHandlerToRecord(current: nil, mdViewerRecorded: nil) == nil)
+}
+
+@Test func failedOpensFallBack() {
+  let cursor = "com.cursor"
+  func next(_ attempt: OpenRoute, _ outcome: OpenOutcome, previous: String?, exists: Bool = true) -> NextOpenStep {
+    nextOpenStep(after: attempt, outcome: outcome, previousHandler: previous, handlerExists: { _ in exists })
+  }
+  // Opened: done, whatever the way.
+  #expect(next(.rexPreview, .opened, previous: cursor) == .done)
+  #expect(next(.forward(bundleID: cursor), .opened, previous: cursor) == .done)
+  #expect(next(.textEdit, .opened, previous: cursor) == .done)
+  // A failed preview goes to the previous handler, else TextEdit; never back to rexmd or to md-viewer.
+  #expect(next(.rexPreview, .failed, previous: cursor) == .retry(.forward(bundleID: cursor)))
+  #expect(next(.rexPreview, .failed, previous: cursor, exists: false) == .retry(.textEdit))
+  #expect(next(.rexPreview, .failed, previous: nil) == .retry(.textEdit))
+  #expect(next(.rexPreview, .failed, previous: HandlerIdentity.bundleID) == .retry(.textEdit))
+  #expect(next(.rexPreview, .failed, previous: HandlerIdentity.mdViewerBundleID) == .retry(.textEdit))
+  // A failed forward goes to TextEdit; a failed TextEdit gives up.
+  #expect(next(.forward(bundleID: cursor), .failed, previous: cursor) == .retry(.textEdit))
+  #expect(next(.textEdit, .failed, previous: cursor) == .giveUp)
 }
 
 // MARK: Fakes and helpers
@@ -67,6 +94,12 @@ private final class RecordingLaunchServices: LaunchServicesClient {
   }
 
   func defaultHandler(forContentType type: String) -> String? { defaults[type] }
+
+  /// Where the default resolves to; `resolvedOverride` stands in for LaunchServices picking another copy.
+  var resolvedOverride: URL?
+  func defaultHandlerURL(forContentType type: String) -> URL? {
+    resolvedOverride ?? defaults[type].flatMap { apps[$0] }
+  }
 
   func setDefaultHandler(appAt url: URL, forContentType type: String) throws {
     defaultsSet.append((url, type))
@@ -107,12 +140,14 @@ private struct Sandbox {
   }
 
   func writeMdViewerConfig(previous: String) throws {
+    try writeMdViewerConfig(
+      raw: #"{"editor": "cursor --wait", "previousHandlers": {"net.daringfireball.markdown": "\#(previous)"}}"#)
+  }
+
+  func writeMdViewerConfig(raw: String) throws {
     let dir = home.appendingPathComponent("Library/Application Support/md-viewer")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    let json = """
-      {"editor": "cursor --wait", "previousHandlers": {"net.daringfireball.markdown": "\(previous)"}}
-      """
-    try Data(json.utf8).write(to: dir.appendingPathComponent("config.json"))
+    try Data(raw.utf8).write(to: dir.appendingPathComponent("config.json"))
   }
 
   func remove() { try? FileManager.default.removeItem(at: root) }
@@ -176,6 +211,61 @@ private let mdViewerURL = URL(fileURLWithPath: "/opt/homebrew/md-viewer.app")
   #expect(!FileManager.default.fileExists(atPath: box.paths.directory.path))
 }
 
+@Test func setupRecordsMdViewerWhenItsConfigSaysNothing() throws {
+  let mdViewer = HandlerIdentity.mdViewerBundleID
+  // Missing, malformed, and without the Markdown entry.
+  for raw in [nil, "{not json", #"{"previousHandlers": {"public.plain-text": "com.x"}}"#] {
+    let box = try Sandbox()
+    defer { box.remove() }
+    if let raw { try box.writeMdViewerConfig(raw: raw) }
+    let ls = RecordingLaunchServices(apps: [mdViewer: mdViewerURL], markdownDefault: mdViewer)
+    ls.registeredBundleID = HandlerIdentity.bundleID
+
+    let messages = try box.installer(ls).setup()
+
+    #expect(try Config.load(from: box.paths.configFile)?.previousHandler == mdViewer)
+    #expect(messages.contains(Installer.mdViewerMessage))
+    #expect(messages.contains { $0.contains("other opens go to TextEdit") })
+    #expect(messages.contains { $0.contains(box.paths.mdViewerConfigFile.path) })
+    // Uninstall gives md-viewer back.
+    _ = try box.installer(ls).uninstall()
+    #expect(ls.defaults[HandlerIdentity.markdownContentType] == mdViewer)
+  }
+}
+
+@Test func setupKeepsEarlierRecordOverUninformativeMdViewer() throws {
+  let box = try Sandbox()
+  defer { box.remove() }
+  let mdViewer = HandlerIdentity.mdViewerBundleID
+  let ls = RecordingLaunchServices(apps: [cursorID: cursorURL, mdViewer: mdViewerURL], markdownDefault: cursorID)
+  ls.registeredBundleID = HandlerIdentity.bundleID
+  _ = try box.installer(ls).setup()
+  // md-viewer takes the role back and records rexmd as what it replaced.
+  ls.defaults[HandlerIdentity.markdownContentType] = mdViewer
+  try box.writeMdViewerConfig(previous: HandlerIdentity.bundleID)
+
+  _ = try box.installer(ls).setup()
+
+  #expect(try Config.load(from: box.paths.configFile)?.previousHandler == cursorID)
+}
+
+@Test func setupRefusesUnreadableConfig() throws {
+  let box = try Sandbox()
+  defer { box.remove() }
+  try FileManager.default.createDirectory(at: box.paths.directory, withIntermediateDirectories: true)
+  try Data("{broken".utf8).write(to: box.paths.configFile)
+  let ls = RecordingLaunchServices(apps: [cursorID: cursorURL], markdownDefault: cursorID)
+  do {
+    _ = try box.installer(ls).setup()
+    Issue.record("setup succeeded over an unreadable config")
+  } catch let error as SetupError {
+    #expect(error.description.contains(box.paths.configFile.path))
+  }
+  #expect(!ls.changedAnything)
+  #expect(!FileManager.default.fileExists(atPath: box.paths.handlerApp.path))
+  #expect(try String(contentsOf: box.paths.configFile, encoding: .utf8) == "{broken")
+}
+
 @Test func setupWithoutRexChangesNothing() throws {
   let box = try Sandbox(rex: false)
   defer { box.remove() }
@@ -232,6 +322,41 @@ private let mdViewerURL = URL(fileURLWithPath: "/opt/homebrew/md-viewer.app")
   #expect(!FileManager.default.fileExists(atPath: box.paths.directory.path))
 }
 
+@Test func uninstallTwice() throws {
+  let box = try Sandbox()
+  defer { box.remove() }
+  let ls = RecordingLaunchServices(apps: [cursorID: cursorURL], markdownDefault: cursorID)
+  ls.registeredBundleID = HandlerIdentity.bundleID
+  _ = try box.installer(ls).setup()
+  _ = try box.installer(ls).uninstall()
+  let setCount = ls.defaultsSet.count
+
+  let messages = try box.installer(ls).uninstall()
+
+  #expect(ls.defaultsSet.count == setCount)
+  #expect(ls.defaults[HandlerIdentity.markdownContentType] == cursorID)
+  #expect(messages.contains("Nothing installed at \(box.paths.directory.path)."))
+}
+
+@Test func uninstallLeavesAnotherAppsDefault() throws {
+  let box = try Sandbox()
+  defer { box.remove() }
+  let textEdit = URL(fileURLWithPath: "/System/Applications/TextEdit.app")
+  let ls = RecordingLaunchServices(
+    apps: [cursorID: cursorURL, HandlerIdentity.textEditBundleID: textEdit], markdownDefault: cursorID)
+  ls.registeredBundleID = HandlerIdentity.bundleID
+  _ = try box.installer(ls).setup()
+  // The user picks TextEdit for Markdown after setup; the config still records Cursor.
+  ls.defaults[HandlerIdentity.markdownContentType] = HandlerIdentity.textEditBundleID
+  let setCount = ls.defaultsSet.count
+
+  _ = try box.installer(ls).uninstall()
+
+  #expect(ls.defaultsSet.count == setCount)
+  #expect(ls.defaults[HandlerIdentity.markdownContentType] == HandlerIdentity.textEditBundleID)
+  #expect(!FileManager.default.fileExists(atPath: box.paths.directory.path))
+}
+
 // MARK: Doctor
 
 @Test func doctorAllGood() throws {
@@ -273,18 +398,38 @@ private let mdViewerURL = URL(fileURLWithPath: "/opt/homebrew/md-viewer.app")
   #expect(lines[1].status == .fail)
 }
 
+@Test func doctorNamesTheResolvedHandlerCopy() throws {
+  let box = try Sandbox()
+  defer { box.remove() }
+  let ls = RecordingLaunchServices(apps: [cursorID: cursorURL], markdownDefault: cursorID)
+  ls.registeredBundleID = HandlerIdentity.bundleID
+  _ = try box.installer(ls).setup()
+  let line = Doctor(paths: box.paths, launchServices: ls).checks()[1]
+  #expect(line.status == .ok)
+  #expect(line.text.hasSuffix(box.paths.handlerApp.path))
+
+  // LaunchServices resolves the bundle id to another copy, such as the one in ~/.local/bin.
+  let otherCopy = box.bin.appendingPathComponent("rexmd-handler.app")
+  ls.resolvedOverride = otherCopy
+  let other = Doctor(paths: box.paths, launchServices: ls).checks()[1]
+  #expect(other.status == .fail)
+  #expect(other.text.contains(otherCopy.path))
+}
+
 @Test func doctorNativeScroll() {
   var listened = false
   let skipped = Doctor.nativeScroll(interactive: false) {
     listened = true
-    return true
+    return .received
   }
   #expect(skipped.status == .skipped)
   #expect(!listened)
-  #expect(Doctor.nativeScroll(interactive: true) { true }.status == .ok)
-  let failed = Doctor.nativeScroll(interactive: true) { false }
+  #expect(Doctor.nativeScroll(interactive: true) { .received }.status == .ok)
+  let failed = Doctor.nativeScroll(interactive: true) { .noEvents }
   #expect(failed.status == .fail)
-  #expect(failed.text.hasPrefix("FAIL "))
+  #expect(failed.text.hasPrefix("FAIL no native scroll events in 3 s"))
+  let unavailable = Doctor.nativeScroll(interactive: true) { .monitorUnavailable }
+  #expect(unavailable.text == "FAIL native scroll: could not install the event monitor")
 }
 
 // MARK: Open
@@ -373,8 +518,8 @@ private let mdViewerURL = URL(fileURLWithPath: "/opt/homebrew/md-viewer.app")
   let named = ["REX_SESSION": "session:mine"]
   #expect(OpenCommand.rexEnvironment(named, lastFocusedSession: { shown }) == named)
   // From the handler app or another terminal, the session Rex.app last focused.
-  #expect(
-    OpenCommand.rexEnvironment(["PATH": "/bin"], lastFocusedSession: { shown }) == ["PATH": "/bin", "REX_SESSION": shown])
+  let outside = OpenCommand.rexEnvironment(["PATH": "/bin"], lastFocusedSession: { shown })
+  #expect(outside == ["PATH": "/bin", "REX_SESSION": shown])
   #expect(OpenCommand.rexEnvironment(["PATH": "/bin"], lastFocusedSession: { nil }) == ["PATH": "/bin"])
 }
 

@@ -53,9 +53,19 @@ public struct Doctor {
   }
 
   func defaultHandlerLine() -> DoctorLine {
-    switch launchServices.defaultHandler(forContentType: HandlerIdentity.markdownContentType) {
+    let markdown = HandlerIdentity.markdownContentType
+    switch launchServices.defaultHandler(forContentType: markdown) {
     case HandlerIdentity.bundleID:
-      return DoctorLine(.ok, "the handler app opens Markdown files")
+      // Several copies share the bundle id (the build directory, ~/.local/bin); only the installed one is current.
+      let resolved = launchServices.defaultHandlerURL(forContentType: markdown)
+      guard let resolved, resolved.resolvingSymlinksInPath().path == paths.handlerApp.resolvingSymlinksInPath().path
+      else {
+        return DoctorLine(
+          .fail,
+          "Markdown files open with another copy of the handler app, \(resolved?.path ?? "unknown"), "
+            + "not \(paths.handlerApp.path): run \"rexmd setup\" again, and delete that copy if this persists")
+      }
+      return DoctorLine(.ok, "the handler app opens Markdown files: \(resolved.path)")
     case let other?:
       return DoctorLine(.fail, "Markdown files open with \(other), not the handler app: run \"rexmd setup\"")
     case nil:
@@ -79,17 +89,26 @@ public struct Doctor {
     return DoctorLine(.ok, "rex at \(config.rexPath)")
   }
 
-  /// The native-scroll check. `listen` waits for trackpad scroll events and says whether any arrived; it is only
-  /// called when someone is at the terminal to scroll, so a script or pipe does not wait for nothing.
-  public static func nativeScroll(interactive: Bool, listen: () -> Bool) -> DoctorLine {
+  /// What listening for trackpad scroll events found.
+  public enum ScrollListenResult: Equatable, Sendable {
+    case received, noEvents, monitorUnavailable
+  }
+
+  /// The native-scroll check. `listen` waits for trackpad scroll events; it is only called when someone is at the
+  /// terminal to scroll, so a script or pipe does not wait for nothing.
+  public static func nativeScroll(interactive: Bool, listen: () -> ScrollListenResult) -> DoctorLine {
     guard interactive else {
       return DoctorLine(.skipped, "native scroll events: not checked, standard input is not a terminal")
     }
-    guard listen() else {
+    switch listen() {
+    case .received:
+      return DoctorLine(.ok, "native scroll events received")
+    case .noEvents:
       return DoctorLine(
         .fail,
         "no native scroll events in \(Int(scrollListenSeconds)) s: the viewer will scroll by whole wheel ticks")
+    case .monitorUnavailable:
+      return DoctorLine(.fail, "native scroll: could not install the event monitor")
     }
-    return DoctorLine(.ok, "native scroll events received")
   }
 }
