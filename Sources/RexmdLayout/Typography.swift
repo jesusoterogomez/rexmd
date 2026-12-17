@@ -65,11 +65,14 @@ struct Typography {
   var codePaddingX: CGFloat { px(12) }
   var codePaddingY: CGFloat { px(10) }
   var codeCornerRadius: CGFloat { px(8) }
-  /// Inline code's chip: its corner radius, its inset from the top and bottom of the line, and how far it reaches
-  /// past the code on either side, which is also the extra space between the code and the text around it.
+  /// Inline code's chip: its corner radius, how far it reaches above the code font's ascender and below its
+  /// descender, and how far it reaches past the code on either side, which is also the extra space between the code
+  /// and the text around it.
   var inlineCodeCornerRadius: CGFloat { px(4) }
   var inlineCodeInsetY: CGFloat { px(1) }
   var inlineCodePaddingX: CGFloat { px(3) }
+  /// Space between two chips that touch in the source, such as neighbouring `<kbd>` keys.
+  var chipGap: CGFloat { px(2) }
 
   /// How far a list in body text sets its marker column in from the margin. A nested list's marker column starts at
   /// its item's text instead.

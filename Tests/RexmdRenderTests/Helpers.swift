@@ -2,7 +2,8 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import RexmdDocument
-import RexmdLayout
+// Testable only for `ImageAttachmentCell.waitForStartedDecodes()`, an internal test hook.
+@testable import RexmdLayout
 import RexmdRender
 import RexmdTerminal
 import Testing
@@ -24,34 +25,41 @@ let fixturesDirectory = URL(fileURLWithPath: #filePath)
 
 /// `samplePage(theme:widthPx:)` laid out whole and drawn once, which starts decoding its image, then returned once its
 /// image is ready and its code block's colours are applied, so drawing it again gives its final pixels.
+///
+/// Waits on the results themselves, not on a clock: tests share the main thread, and a result that reaches the page
+/// through the main queue waits behind every main-actor job queued before it, so a deadline could pass first.
 @MainActor func settledSamplePage(theme: Theme, widthPx: Int = 1200) async throws -> Page {
   let page = try samplePage(theme: theme, widthPx: widthPx)
-  let arrived = Arrivals()
-  page.onImagesReady = { arrived.images = true }
-  page.onHighlightsReady = { arrived.highlights = true }
+  let highlights = HighlightArrival()
+  // Set before anything can arrive: tokens reach the page through the main queue, which this function holds until it
+  // first awaits.
+  page.onHighlightsReady = { highlights.arrive() }
   page.ensureLayout(throughY: .infinity)
   page.draw(rect: CGRect(x: 0, y: 0, width: widthPx, height: page.heightPx), in: bitmap(width: widthPx, height: 1))
-  let settled = await waitUntil { arrived.images && arrived.highlights }
-  if !settled { Issue.record("sample.md's image or highlights were not ready within 10 seconds") }
+  await ImageAttachmentCell.waitForStartedDecodes()
+  if page.takeReadyImageRects().isEmpty { Issue.record("sample.md's image was not ready once its decode finished") }
+  await highlights.wait()
   while !page.applyPendingHighlights().isEmpty {}
-  _ = page.takeReadyImageRects()
   return page
 }
 
-/// Which of a page's asynchronous results have arrived.
-@MainActor final class Arrivals {
-  var images = false
-  var highlights = false
-}
+/// Whether a page's highlight tokens have arrived, and a task waiting for them.
+@MainActor final class HighlightArrival {
+  private var arrived = false
+  private var waiter: CheckedContinuation<Void, Never>?
 
-/// Waits, up to 10 seconds, until `condition` holds, letting the main queue run meanwhile. Returns whether it held.
-@MainActor func waitUntil(_ condition: () -> Bool) async -> Bool {
-  let deadline = ContinuousClock.now + .seconds(10)
-  while !condition() {
-    guard ContinuousClock.now < deadline else { return false }
-    try? await Task.sleep(for: .milliseconds(2))
+  /// Called from `onHighlightsReady`, which may be called more than once.
+  func arrive() {
+    arrived = true
+    waiter?.resume()
+    waiter = nil
   }
-  return true
+
+  /// Returns once `arrive()` has been called, at once if it already has.
+  func wait() async {
+    guard !arrived else { return }
+    await withCheckedContinuation { waiter = $0 }
+  }
 }
 
 /// An sRGB RGBA bitmap, top row first in memory, with CoreGraphics' own user space: y increasing upward.

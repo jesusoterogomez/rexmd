@@ -1,37 +1,31 @@
 import Foundation
 
-/// The inline HTML the preview renders: `<br>` as a line break and `<kbd>…</kbd>` as a key. Any other tag, and a
-/// `<kbd>` with no closing tag in the same run of text, stays as written.
+/// The inline HTML tags the preview renders: `<br>` as a line break, and `<kbd>` with its closing tag as a key around
+/// the inlines between them. Any other tag is shown as written.
 ///
-/// The block model joins inline HTML onto the text around it, so tags are found in text runs. A run ends at
-/// emphasis, a link, inline code or a line break, so a `<kbd>` closed only after one of those is shown as written.
-/// Text that spells out a tag with escapes or entities looks the same as the tag and is rendered as one too.
+/// Tags come from the block model's `.html` inlines, one tag each, so text that only spells a tag, as `\<br>` or
+/// `&lt;kbd&gt;` does, is never taken for one.
 enum InlineHTML {
-  enum Piece: Equatable {
-    case text(String)
+  enum Tag: Equatable {
+    /// `<br>`, `<br/>` or `<br />`.
     case lineBreak
-    /// The text between `<kbd>` and `</kbd>`.
-    case key(String)
+    case keyOpen
+    case keyClose
+    /// Any other HTML, shown as written.
+    case other
   }
 
-  /// `<br>`, `<br/>` or `<br />`, or a `<kbd>` and its closing tag with the text between in group 1, in any case.
-  private static let tags = try! NSRegularExpression(
-    pattern: #"<br\s*/?>|<kbd\s*>(.*?)</kbd\s*>"#, options: [.caseInsensitive])
+  private static let lineBreak = try! NSRegularExpression(pattern: #"^<br\s*/?>$"#, options: [.caseInsensitive])
+  private static let keyOpen = try! NSRegularExpression(pattern: #"^<kbd\s*>$"#, options: [.caseInsensitive])
+  private static let keyClose = try! NSRegularExpression(pattern: #"^</kbd\s*>$"#, options: [.caseInsensitive])
 
-  /// `text` split into plain text, line breaks and keys, in order.
-  static func pieces(of text: String) -> [Piece] {
-    guard text.contains("<") else { return [.text(text)] }
-    let string = text as NSString
-    var pieces: [Piece] = [], position = 0
-    for match in tags.matches(in: text, range: NSRange(location: 0, length: string.length)) {
-      if match.range.location > position {
-        pieces.append(.text(string.substring(with: NSRange(location: position, length: match.range.location - position))))
-      }
-      let key = match.range(at: 1)
-      pieces.append(key.location == NSNotFound ? .lineBreak : .key(string.substring(with: key)))
-      position = match.range.upperBound
+  /// What the HTML of one `.html` inline is, in any letter case.
+  static func tag(_ html: String) -> Tag {
+    let range = NSRange(location: 0, length: (html as NSString).length)
+    for (pattern, tag) in [(lineBreak, Tag.lineBreak), (keyOpen, .keyOpen), (keyClose, .keyClose)]
+    where pattern.firstMatch(in: html, range: range) != nil {
+      return tag
     }
-    if position < string.length { pieces.append(.text(string.substring(from: position))) }
-    return pieces
+    return .other
   }
 }

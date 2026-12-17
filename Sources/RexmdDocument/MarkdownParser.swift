@@ -244,8 +244,10 @@ private struct CmarkConverter {
       return
     }
     switch type {
-    case CMARK_NODE_TEXT, CMARK_NODE_HTML_INLINE:
+    case CMARK_NODE_TEXT:
       appendText(literal(node), to: &result)
+    case CMARK_NODE_HTML_INLINE:
+      result.append(.html(literal(node)))
     case CMARK_NODE_CODE:
       result.append(.code(literal(node)))
     case CMARK_NODE_SOFTBREAK:
@@ -276,7 +278,7 @@ private struct CmarkConverter {
   }
 
   /// Appends text, joined onto a text inline already at the end. cmark splits text at brackets and other
-  /// delimiters, and inline HTML also becomes text.
+  /// delimiters.
   private func appendText(_ text: String, to result: inout [Inline]) {
     guard !text.isEmpty else { return }
     if case .text(let previous)? = result.last {
@@ -363,7 +365,7 @@ private struct CmarkConverter {
 private func plainText(_ inlines: [Inline]) -> String {
   inlines.map { inline in
     switch inline {
-    case .text(let text), .code(let text): text
+    case .text(let text), .code(let text), .html(let text): text
     case .softBreak, .lineBreak: " "
     case .emphasis(let children), .strong(let children), .strikethrough(let children), .link(_, let children):
       plainText(children)

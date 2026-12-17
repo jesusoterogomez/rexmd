@@ -129,6 +129,15 @@ import RexmdDocument
     #expect(blocks.map(\.lines) == [LineRange(start: 2, end: 2)])
   }
 
+  /// Each inline tag is an `.html` inline of its own; text that only spells a tag stays text.
+  @Test func inlineHTMLIsKeptApartFromText() {
+    let doc = parseMarkdown(Data("a<br>b <kbd>C</kbd> \\<br> &lt;i&gt;\n".utf8))
+    #expect(
+      doc.blocks.first?.kind
+        == .paragraph([.text("a"), .html("<br>"), .text("b "), .html("<kbd>"), .text("C"), .html("</kbd>"),
+          .text(" <br> <i>")]))
+  }
+
   @Test func inlineHTMLIsLeftOutOfSlugs() {
     let doc = parseMarkdown(Data("# Hi <em>x</em>\n".utf8))
     guard case .heading(_, _, let slug) = doc.blocks.first?.kind else { Issue.record("not a heading"); return }

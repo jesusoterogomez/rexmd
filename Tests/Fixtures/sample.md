@@ -54,6 +54,8 @@ struct Greeting {
 A long paragraph that wraps across several lines of the content column, so the line height, the measure and the space between wrapped lines can be judged at a glance. It also cites a second footnote.[^second] Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to copy,<br>then carry on reading.
 
 Run `git push --y` and `typeof jq` before the release.[^note]
+Open the palette with <kbd>Cmd</kbd><kbd>Shift</kbd><kbd>P</kbd>,<br>
+then pick a command; \<br> and &lt;kbd&gt; stay as written.
 
 - Level one bullet
   - Level two bullet
@@ -84,5 +86,6 @@ An indented code block follows.
 | Name | Example |
 | ---- | ------- |
 | Code | `let x = 1` and a [link](https://example.com) |
+| Descenders | `gjpqy` and <kbd>g</kbd> |
 
 [^second]: The second footnote, with a little more text.

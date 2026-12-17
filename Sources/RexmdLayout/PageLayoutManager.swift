@@ -48,7 +48,7 @@ final class InlineCodeChip: NSObject {
   /// The outline's thickness.
   let line: CGFloat
   let cornerRadius: CGFloat
-  /// How far the chip reaches above the font's ascender and below its descender, within the line's used rect.
+  /// How far the chip reaches above the font's ascender and below its descender.
   let insetY: CGFloat
   /// How far the chip reaches left of the code's first glyph. The code's last character carries as much kerning, which
   /// the chip covers on the right.
@@ -185,9 +185,10 @@ final class PageLayoutManager: NSLayoutManager {
   /// A rounded chip behind each line's part of every run of inline code or keys in `characters`.
   ///
   /// A chip reaches `insetY` above the run's ascender and below its descender, around the baseline, so every chip of a
-  /// font is as tall whatever else is on its line, and descenders stay clear of its edge. It is cut to the line's used
-  /// rect, so it never reaches into the next line: inline code is smaller than the body text, so chips on adjacent
-  /// lines stay apart by the line spacing and more.
+  /// font is as tall wherever it is, table cells included, and descenders stay clear of its edge. It is not cut to the
+  /// line: chip text is smaller than the text around it, so its ascender and descender plus the inset stay within the
+  /// line's own ascent and descent plus line spacing, and chips on adjacent lines stay apart. In a table cell, whose
+  /// text has no line spacing, a chip on the cell's last line reaches a pixel or two into the cell's padding.
   private func drawInlineCodeChips(
     in characters: NSRange, of textStorage: NSTextStorage, origin: NSPoint, context: CGContext
   ) {
@@ -206,8 +207,8 @@ final class PageLayoutManager: NSLayoutManager {
           part.upperBound < lineGlyphs.upperBound
           ? fragment.minX + self.location(forGlyphAt: part.upperBound).x : used.maxX + chip.paddingX
         let baseline = fragment.minY + first.y
-        let top = max(used.minY, baseline - font.ascender - chip.insetY)
-        let bottom = min(used.maxY, baseline - font.descender + chip.insetY)
+        let top = baseline - font.ascender - chip.insetY
+        let bottom = baseline - font.descender + chip.insetY
         // Whole pixels, so edges are crisp; the height is rounded once, so every chip of a font is as tall.
         let minX = (left + origin.x).rounded(), maxX = (right + origin.x).rounded()
         let minY = (top + origin.y).rounded(), maxY = minY + (bottom - top).rounded()

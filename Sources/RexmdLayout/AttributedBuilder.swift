@@ -434,21 +434,40 @@ struct AttributedBuilder: PageTextBuilder {
 
   // MARK: Inlines
 
+  /// `inlines` in `style`. A `<br>` tag breaks the line, and the source line break right after it adds no space; a
+  /// `<kbd>` tag with a closing tag later among the same inlines makes the inlines between them a key.
   private mutating func appendInlines(_ inlines: [Inline], _ style: TextStyle) {
-    for inline in inlines {
+    var index = inlines.startIndex
+    var followsBreakTag = false
+    while index < inlines.endIndex {
+      let inline = inlines[index]
+      index += 1
+      let wasBreakTag = followsBreakTag
+      followsBreakTag = false
       switch inline {
       case .text(let text):
-        for piece in InlineHTML.pieces(of: text) {
-          switch piece {
-          case .text(let text): append(text, style)
-          case .lineBreak: append("\u{2028}", style)
-          case .key(let key): appendChip(key, .key, style)
+        append(text, style)
+      case .html(let html):
+        switch InlineHTML.tag(html) {
+        case .lineBreak:
+          append("\u{2028}", style)
+          followsBreakTag = true
+        case .keyOpen:
+          let close = inlines[index...].firstIndex { if case .html(let tag) = $0 { InlineHTML.tag(tag) == .keyClose } else { false } }
+          guard let close else {
+            append(html, style)
+            break
           }
+          let content = Array(inlines[index..<close])
+          if !content.isEmpty { appendChip(.key, style) { builder, keyStyle in builder.appendInlines(content, keyStyle) } }
+          index = close + 1
+        case .keyClose, .other:
+          append(html, style)
         }
       case .code(let code):
-        appendChip(code, .code, style)
+        if !code.isEmpty { appendChip(.code, style) { builder, codeStyle in builder.append(code, codeStyle) } }
       case .softBreak:
-        append(" ", style)
+        if !wasBreakTag { append(" ", style) }
       case .lineBreak:
         append("\u{2028}", style)
       case .emphasis(let children):
@@ -482,23 +501,37 @@ struct AttributedBuilder: PageTextBuilder {
     }
   }
 
-  /// Inline code or a key: monospaced, on a chip. The chip reaches its padding past the text on both sides, and the
-  /// text around it is kerned apart by as much: the character before the chip, or at the start of a paragraph or line
-  /// a word joiner (zero width, no break) put there for it, and the chip's last character.
-  private mutating func appendChip(_ text: String, _ chip: Chip, _ style: TextStyle) {
-    guard !text.isEmpty else { return }
+  /// Inline code or a key: what `content` appends, given the chip's monospaced style, on a chip of its own.
+  ///
+  /// The chip reaches its padding past the text on both sides, and the text around it is kerned apart by as much: the
+  /// character before the chip, and the chip's last character. At the start of a paragraph or line, or right after
+  /// another chip, a word joiner (zero width, no break) is put before the chip to carry that kerning; after another
+  /// chip it carries `chipGap` more, so neighbouring keys stay apart. Every chip has its own `InlineCodeChip`, so
+  /// neighbouring chips are separate runs and draw separately.
+  private mutating func appendChip(
+    _ chip: Chip, _ style: TextStyle, _ content: (inout AttributedBuilder, TextStyle) -> Void
+  ) {
     var chipStyle = style
     chipStyle.size = style.size * typography.codeSize / typography.bodySize
     chipStyle.monospaced = true
-    chipStyle.chip = chip
     let padding = typography.inlineCodePaddingX
     let written = output.mutableString
-    if written.length == 0 || [0x0A, 0x09, 0x2028].contains(written.character(at: written.length - 1)) {
+    let followsChip =
+      written.length > 0 && output.attribute(.inlineCodeChip, at: written.length - 1, effectiveRange: nil) != nil
+    if written.length == 0 || followsChip || [0x0A, 0x09, 0x2028].contains(written.character(at: written.length - 1)) {
       append("\u{2060}", style)
     }
+    let carrier = NSRange(location: output.length - 1, length: 1)
+    output.addAttribute(.kern, value: padding + (followsChip ? typography.chipGap : 0), range: carrier)
+    let start = output.length
+    content(&self, chipStyle)
+    guard output.length > start else { return }
     output.addAttribute(.kern, value: padding, range: NSRange(location: output.length - 1, length: 1))
-    append(text, chipStyle)
-    output.addAttribute(.kern, value: padding, range: NSRange(location: output.length - 1, length: 1))
+    let value = InlineCodeChip(
+      fill: theme.chipBackground.cgColor, border: chip == .key ? theme.border.cgColor : nil, line: typography.hairline,
+      cornerRadius: typography.inlineCodeCornerRadius, insetY: typography.inlineCodeInsetY,
+      paddingX: typography.inlineCodePaddingX)
+    output.addAttribute(.inlineCodeChip, value: value, range: NSRange(location: start, length: output.length - start))
   }
 
   private mutating func append(_ text: String, _ style: TextStyle) {
@@ -667,12 +700,6 @@ struct AttributedBuilder: PageTextBuilder {
     ]
     if style.strikethrough { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
     if style.superscript { attributes[.baselineOffset] = style.size * 0.35 }
-    if let chip = style.chip {
-      attributes[.inlineCodeChip] = InlineCodeChip(
-        fill: theme.chipBackground.cgColor, border: chip == .key ? theme.border.cgColor : nil, line: typography.hairline,
-        cornerRadius: typography.inlineCodeCornerRadius, insetY: typography.inlineCodeInsetY,
-        paddingX: typography.inlineCodePaddingX)
-    }
     attributesCache[style] = attributes
     return attributes
   }
@@ -750,8 +777,6 @@ private struct TextStyle: Hashable {
   var monospaced = false
   var strikethrough = false
   var superscript = false
-  /// Inline code or a key, drawn on a chip.
-  var chip: Chip?
 
   init(size: CGFloat, color: RGB, bold: Bool = false, monospaced: Bool = false) {
     self.size = size

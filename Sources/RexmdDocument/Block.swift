@@ -10,6 +10,9 @@ public struct LineRange: Equatable, Sendable {
 
 public indirect enum Inline: Equatable, Sendable {
   case text(String), code(String), softBreak, lineBreak
+  /// One raw HTML tag written inline, such as `<br>` or `</kbd>`, kept apart from the text around it. Text that only
+  /// spells a tag, with a backslash or entities, is `.text`.
+  case html(String)
   case emphasis([Inline]), strong([Inline]), strikethrough([Inline])
   case link(destination: String, children: [Inline]), image(source: String, alt: String), footnoteReference(String)
 }
