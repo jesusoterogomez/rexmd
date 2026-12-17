@@ -8,10 +8,15 @@ struct BlockSpan {
   var lines: LineRange
 }
 
-/// A link's characters on the page and where it points.
-struct PageLink {
-  var characters: NSRange
-  var destination: String
+/// A link's characters on the page and where it points, as written in the Markdown.
+public struct PageLink: Equatable, Sendable {
+  public var characters: NSRange
+  public var destination: String
+
+  public init(characters: NSRange, destination: String) {
+    self.characters = characters
+    self.destination = destination
+  }
 }
 
 /// An attachment's character on the page and the height of the image or table it draws.

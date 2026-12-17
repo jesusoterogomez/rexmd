@@ -6,11 +6,13 @@ public enum ViewerAction: Equatable, Sendable {
   /// Move the page by this many device pixels, animated; positive goes down the page.
   case scroll(byPx: Double)
   case jumpToTop, jumpToEnd, toggleMode, quit
+  /// Back and forward through the places links were followed from.
+  case historyBack, historyForward
 }
 
 /// The action for `key`: arrows and `j`/`k` move 3 rows, space and page down 0.9 of the view, `b` and page up the
-/// reverse, `g`/home and `G`/end jump, `r` switches between preview and raw, Ctrl-C quits. Nil for other keys, `q`
-/// among them: it does nothing, so a stray `q` never closes the pane.
+/// reverse, `g`/home and `G`/end jump, `r` switches between preview and raw, `[` and Cmd-[ go back, `]` and Cmd-]
+/// forward, Ctrl-C quits. Nil for other keys, `q` among them: it does nothing, so a stray `q` never closes the pane.
 public func keyAction(_ key: Key, rowHeightPx: Double, viewHeightPx: Double) -> ViewerAction? {
   let rows = 3 * rowHeightPx, page = 0.9 * viewHeightPx
   switch key {
@@ -21,6 +23,8 @@ public func keyAction(_ key: Key, rowHeightPx: Double, viewHeightPx: Double) -> 
   case .home, .char("g"): return .jumpToTop
   case .end, .char("G"): return .jumpToEnd
   case .char("r"): return .toggleMode
+  case .char("["), .command("["): return .historyBack
+  case .char("]"), .command("]"): return .historyForward
   case .control("c"): return .quit
   default: return nil
   }

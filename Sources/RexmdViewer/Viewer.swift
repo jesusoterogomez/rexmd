@@ -20,8 +20,9 @@ import RexmdTerminal
 /// changed file makes new pages, laid out a step at a time while the current ones stay on screen, and swapped in, with
 /// the reader's place kept, in one synchronized update once laid out through that place.
 @MainActor public final class Viewer {
-  let file: URL
-  let shownPath: String
+  /// The file shown; another one after a link to it is followed (Viewer+Links.swift).
+  var file: URL
+  var shownPath: String
   private var debugWriter: DebugStateWriter?
   let terminal = TerminalSession()
   private var parser = InputParser()
@@ -29,7 +30,7 @@ import RexmdTerminal
   private var gate = StartupGate()
   var theme = Theme.fallbackDark
   private let highlights = HighlightStore()
-  private let images: FileImageProvider
+  var images: FileImageProvider
   var document = Document(blocks: [], source: "", lineCount: 0)
   private var startTime: Double?
 
@@ -65,6 +66,8 @@ import RexmdTerminal
   var barPointer = BarPointer()
   /// Scrolling wide code blocks sideways (Viewer+CodeScroll.swift).
   var codeScroll = CodeScrollTracker()
+  /// Following links, hovering them and history (Viewer+Links.swift).
+  var links = LinkState()
   private var resizeFrame: (start: Double, apply: Double, draw: Double)?
   /// Input logged for diagnosis when `REXMD_INPUT_TRACE=1` (InputTrace.swift).
   let inputTrace = InputTrace.fromEnvironment()
@@ -80,6 +83,8 @@ import RexmdTerminal
   private var bar = ChromeSlot<BarSpec>()
   private var progress = ChromeSlot<ProgressSpec>()
   private var thumb = ChromeSlot<ThumbSpec>()
+  /// The page-background strip shown above the page while overscroll pulls it down; made when first needed.
+  private var backdrop = ChromeSlot<BackdropSpec>()
   private var nextImageID: UInt32 = 1
   /// Commands for the terminal not written yet: transmissions and deletes.
   private var pending = ""
@@ -109,7 +114,7 @@ import RexmdTerminal
   private var themeFirstQueriedAt = -Double.infinity
   /// A new theme from the terminal, waiting for the rest of its query's answers.
   var pendingTheme: Theme?
-  private var fileWatcher: FileWatcher?
+  var fileWatcher: FileWatcher?
   var isReloading = false
   /// When the first change not read yet reached the viewer; nil when every change was read.
   var unreadChangeAt: Double?
@@ -377,15 +382,20 @@ import RexmdTerminal
   /// Makes the pages again for `widthPx` and the current scale, deleting every tile, and keeps the reader's place.
   private func rebuildPages(widthPx: Int) {
     // Taken without laying out the shown page, which is about to go.
-    let anchor = activePage == nil ? nil : placeToKeep()
+    var anchor = activePage == nil ? nil : placeToKeep()
     let oldPage = activePage
     var sameText = true
-    // Pages on their way were made for the old width; the latest text and theme are taken now instead.
+    // Pages on their way were made for the old width; the latest text and theme are taken now instead, and a file a
+    // link led to, shown where the link said.
     if let latest = changes.takeHeld() ?? incoming?.change {
-      sameText = latest.document.source == document.source
+      sameText = latest.file == file && latest.document.source == document.source
       document = latest.document
       theme = latest.theme
+      adoptFile(latest.file)
+      if let place = latest.place { anchor = place }
+      if let target = latest.mode { mode = target }
       if latest.endsMissing { fileMissing = false }
+      forgetLinkHover()
     }
     incoming = nil
     deleteAllTiles()
@@ -404,7 +414,7 @@ import RexmdTerminal
   /// Puts the view at `place` on `page`. Up to `syncPlaceSeconds` of layout runs at once, which is all a place near the
   /// laid-out part needs; a place further down is shown at its estimated position and set exactly by
   /// `settlePendingPlace` once budgeted layout reaches it, so no frame stalls for long.
-  private func restore(_ place: SourceAnchor, on page: Page) {
+  func restore(_ place: SourceAnchor, on page: Page) {
     let viewHeight = geometry?.viewHeightPx ?? 0
     let isLaidOut = { self.placeIsLaidOut(place, on: page, viewHeightPx: viewHeight) }
     layOut(page, until: isLaidOut, forAtMost: Self.syncPlaceSeconds, clock: monotonicSeconds)
@@ -428,7 +438,7 @@ import RexmdTerminal
   }
 
   /// Whether `page` is laid out through `place` and a view below it, so the place is exact and its tiles drawable.
-  private func placeIsLaidOut(_ place: SourceAnchor, on page: Page, viewHeightPx: Int) -> Bool {
+  func placeIsLaidOut(_ place: SourceAnchor, on page: Page, viewHeightPx: Int) -> Bool {
     canSwapIn(
       placeEndY: page.y(forSourceLine: place.line + 1), viewHeightPx: viewHeightPx,
       laidOutHeightPx: page.laidOutHeightPx, isLayoutComplete: page.isLayoutComplete, isAnimating: false)
@@ -486,8 +496,19 @@ import RexmdTerminal
     return page
   }
 
-  /// A page of `document` in `theme` for the pages' width and the current scale.
-  func makePage(_ mode: ViewMode, document: Document, theme: Theme, initialLines: Int? = nil) -> Page {
+  /// The image provider for pages of the Markdown file `url`: the one in use when it is in the same folder as the file
+  /// shown, else a new one.
+  func imageProvider(for url: URL) -> FileImageProvider {
+    url.deletingLastPathComponent() == file.deletingLastPathComponent()
+      ? images : FileImageProvider(baseDirectory: url.deletingLastPathComponent())
+  }
+
+  /// A page of `document` in `theme` for the pages' width and the current scale. Its images come from `images`, by
+  /// default those of the file shown.
+  func makePage(
+    _ mode: ViewMode, document: Document, theme: Theme, images: FileImageProvider? = nil, initialLines: Int? = nil
+  ) -> Page {
+    let images = images ?? self.images
     let widthPx = pagesBuiltFor?.widthPx ?? geometry?.pane.widthPx ?? 1
     let metrics = LayoutMetrics(widthPx: widthPx, scale: scale, zoom: zoom)
     let page: Page
@@ -518,9 +539,11 @@ import RexmdTerminal
     scroll.maxOffset = Double(max(0, page.heightPx - geometry.viewHeightPx))
   }
 
-  private func switchMode(to target: ViewMode) {
+  func switchMode(to target: ViewMode) {
     guard target != mode, activePage != nil else { return }
     clearSelection()
+    // The hovered link is on the page being left.
+    setHoveredLink(nil)
     let place = placeToKeep()
     cancelMotion()
     mode = target
@@ -577,6 +600,8 @@ import RexmdTerminal
     var thumb: UInt32?
     var thumbTopPx: Int
     var notice: String?
+    var backdrop: UInt32?
+    var backdropHeightPx: Int
   }
 
   private func draw(at t: Double) {
@@ -636,7 +661,9 @@ import RexmdTerminal
 
     // Chrome.
     let paneWidth = geometry.pane.widthPx
-    show(&bar, .bar, BarSpec(widthPx: paneWidth, heightPx: layout.barHeightPx, path: shownPath, mode: mode, theme: theme, scale: scale, note: barNoteShown(at: t), hover: barPointer.hover), at: t) {
+    // While a link is hovered the bar shows where it leads, in place of the path.
+    let barText = links.status ?? shownPath
+    show(&bar, .bar, BarSpec(widthPx: paneWidth, heightPx: layout.barHeightPx, path: barText, mode: mode, theme: theme, scale: scale, note: barNoteShown(at: t), hover: barPointer.hover), at: t) {
       ChromeRenderer.bar(layout: layout, widthPx: $0.widthPx, path: $0.path, mode: $0.mode, theme: $0.theme, scale: $0.scale, note: $0.note, hover: $0.hover)
     }
     let progressSpec = layout.progressHeightPx > 0
@@ -651,6 +678,15 @@ import RexmdTerminal
     show(&thumb, .thumb, thumbSpec, at: t) {
       ChromeRenderer.thumb(lengthPx: $0.lengthPx, scale: $0.scale, theme: $0.theme, opacityStep: $0.opacityStep)
     }
+    // Where overscroll pulls the page's top down, the gap shows the page's own background, not the terminal's.
+    let backdropMaxPx = Int((Double(geometry.viewHeightPx) * ScrollModel.maxStretchFraction).rounded(.up)) + 1
+    let gapPx = notice == nil && offset < 0 ? min(-offset, backdropMaxPx) : 0
+    // Made when first needed and kept, so only a pull on the page's top pays for it; a stale one is made again then.
+    let backdropSpec = gapPx > 0
+      ? BackdropSpec(widthPx: paneWidth, heightPx: backdropMaxPx, theme: theme) : backdrop.spec
+    showFilled(&backdrop, .backdrop, backdropSpec, at: t) {
+      TileRasterizer.fillBackground(of: $0.theme, widthPx: $0.widthPx, heightPx: $0.heightPx, into: $1)
+    }
     guard let barID = bar.imageID else {
       if firstPaintMs == nil { waitingFor = "the bar image" }
       return
@@ -660,7 +696,8 @@ import RexmdTerminal
 
     let key = FrameKey(
       geometry: geometry, pageIndex: pageIndex, slices: slices, tiles: tileIDs, bar: barID, progress: progress.imageID ?? 0,
-      progressWidthPx: progressWidth, thumb: thumb.imageID, thumbTopPx: thumbTop, notice: notice)
+      progressWidthPx: progressWidth, thumb: thumb.imageID, thumbTopPx: thumbTop, notice: notice,
+      backdrop: backdrop.imageID, backdropHeightPx: gapPx)
     let work = tickWork(frameChanged: key != lastFrame, hasPending: !pending.isEmpty, isAnimating: scroll.isAnimating)
     lastTickWasIdle = work == .spareTime
     switch work {
@@ -678,7 +715,9 @@ import RexmdTerminal
         thumbRow: thumbRow, thumbOffsetY: thumbOffsetY, thumbX: scrollbar.thumbLeftPx, lastRow: geometry.pane.rows,
         cellWidthPx: geometry.cellWidthPx, cellHeightPx: geometry.cellHeightPx, barHeightPx: layout.barHeightPx,
         progressHeightPx: layout.progressHeightPx,
-        thumbWidthPx: scrollbar.thumbWidthPx, thumbLengthPx: thumbLength, commands: pending)
+        thumbWidthPx: scrollbar.thumbWidthPx, thumbLengthPx: thumbLength, commands: pending,
+        backdrop: backdrop.imageID, backdropRow: geometry.pageTop.row, backdropOffsetY: geometry.pageTop.offsetPx,
+        backdropHeightPx: gapPx)
       let (output, placed) = encodeFrame(input)
       pending = output
       placedTiles = placed
@@ -763,6 +802,26 @@ import RexmdTerminal
     pending += Kitty.transmitShared(id: upload, width: image.width, height: image.height, shmName: name)
   }
 
+  /// Like `show`, for an image that is one solid colour: `fill` writes its pixels straight into the shared memory, with no
+  /// image to render and convert first, which matters for one as large as the backdrop.
+  private func showFilled<Spec: Equatable & ImageSized>(
+    _ slot: inout ChromeSlot<Spec>, _ part: ChromePart, _ spec: Spec?, at t: Double,
+    fill: (Spec, UnsafeMutableRawPointer) -> Void
+  ) {
+    guard spec == nil || chromeRetry.mayMake(part, at: t) else { return }
+    let (upload, delete) = slot.show(spec) { newImageID() }
+    if let delete { pending += Kitty.deleteImage(id: delete) }
+    guard let upload, let spec else { return }
+    guard
+      let name = terminal.share(widthPx: spec.widthPx, heightPx: spec.heightPx, at: t, fill: { fill(spec, $0) })
+    else {
+      _ = slot.forget(imageID: upload)
+      chromeLost(part, at: t, reason: "cannot be made")
+      return
+    }
+    pending += Kitty.transmitShared(id: upload, width: spec.widthPx, height: spec.heightPx, shmName: name)
+  }
+
   /// Chrome image `part` was lost or could not be made: re-uploads pause after repeated losses, logged once.
   private func chromeLost(_ part: ChromePart, at t: Double, reason: String) {
     if chromeRetry.failed(part, at: t) {
@@ -819,6 +878,8 @@ import RexmdTerminal
       // The end is an estimate until the page is laid out whole: the scheduler keeps heading for it.
       scheduler.follower.start(at: monotonicSeconds())
     case .toggleMode: switchMode(to: mode == .preview ? .raw : .preview)
+    case .historyBack: goBack()
+    case .historyForward: goForward()
     case .quit: break
     }
   }
@@ -832,6 +893,7 @@ import RexmdTerminal
       noteRelativeScroll()
       scroll.wheelTick(direction: mouse.kind == .wheelUp ? -1 : 1, at: t)
     case .press:
+      links.press = nil
       noteCodePointer(x: mouse.xPx, y: mouse.yPx)
       if pressPath(x: mouse.xPx, y: mouse.yPx) { return }
       if let target = chromeLayout?.mode(atX: mouse.xPx, y: mouse.yPx) {
@@ -860,18 +922,22 @@ import RexmdTerminal
         cancelMotion()
         scroll.jump(to: offset, animated: false)
         scrollbar.noteScroll(at: t)
-      } else if !selectionMove(x: mouse.xPx, y: mouse.yPx) {
+      } else if selectionMove(x: mouse.xPx, y: mouse.yPx) {
+        setHoveredLink(nil)
+      } else {
         scrollbar.pointerMoved(x: mouse.xPx, y: mouse.yPx, at: t)
         pointerMovedOverBar(x: mouse.xPx, y: mouse.yPx)
+        updateLinkHover(x: mouse.xPx, y: mouse.yPx)
       }
     case .release:
       drag.release()
+      finishLinkPress(x: mouse.xPx, y: mouse.yPx)
       endSelectionDrag()
     }
   }
 
   private func handleReply(id: UInt32, ok: Bool, message: String) {
-    let chromeIDs = Set([bar.imageID, progress.imageID, thumb.imageID].compactMap { $0 })
+    let chromeIDs = Set([bar.imageID, progress.imageID, thumb.imageID, backdrop.imageID].compactMap { $0 })
     switch routeReply(id: id, ok: ok, message: message, cache: &cache, chromeImageIDs: chromeIDs) {
     case .none: return
     case .error(let line): ViewerLog.write(line)
@@ -883,7 +949,9 @@ import RexmdTerminal
       lastFrame = nil
     case .chromeGone:
       let part: ChromePart? =
-        bar.forget(imageID: id) ? .bar : progress.forget(imageID: id) ? .progress : thumb.forget(imageID: id) ? .thumb : nil
+        bar.forget(imageID: id) ? .bar
+        : progress.forget(imageID: id) ? .progress
+        : thumb.forget(imageID: id) ? .thumb : backdrop.forget(imageID: id) ? .backdrop : nil
       if let part { chromeLost(part, at: monotonicSeconds(), reason: "keeps being lost (\(message))") }
       lastFrame = nil
     case .unknownGone: lastFrame = nil

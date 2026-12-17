@@ -56,6 +56,25 @@ public struct BarSpec: Equatable, Sendable {
   }
 }
 
+/// A chrome image of known pixel size.
+protocol ImageSized {
+  var widthPx: Int { get }
+  var heightPx: Int { get }
+}
+
+/// What the backdrop image shows: the page's background colour, `widthPx` by `heightPx`, shown where overscroll pulls
+/// the page's top down.
+public struct BackdropSpec: Equatable, Sendable, ImageSized {
+  public var widthPx, heightPx: Int
+  public var theme: Theme
+
+  public init(widthPx: Int, heightPx: Int, theme: Theme) {
+    self.widthPx = widthPx
+    self.heightPx = heightPx
+    self.theme = theme
+  }
+}
+
 /// What the progress strip image shows.
 public struct ProgressSpec: Equatable, Sendable {
   public var widthPx, heightPx: Int

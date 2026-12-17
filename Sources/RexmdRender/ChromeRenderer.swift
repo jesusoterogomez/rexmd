@@ -210,7 +210,8 @@ public enum ChromeRenderer {
 
   /// The path `text` shortened by `displayPath` until its line fits `maxWidth`.
   private static func fitted(_ text: String, font: CTFont, color: CGColor, maxWidth: CGFloat) -> CTLine {
-    let shown = displayPath(text, home: "", maxWidth: Double(maxWidth)) {
+    // The path of the file, or while a link is hovered where it leads (a URL, `#anchor`, a path).
+    let shown = displayDestination(text, maxWidth: Double(maxWidth)) {
       Double(width(of: line($0, font: font, color: color)))
     }
     return line(shown, font: font, color: color)

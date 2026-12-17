@@ -63,11 +63,9 @@ extension RexKeyBlock {
     }
   }
 
-  /// Whether `file` holds the block.
+  /// Whether `file` holds the current block, as setup writes it: an older one, from before a key was added, is not.
   static func isInstalled(in file: URL) -> Bool {
-    guard let text = try? String(contentsOf: file, encoding: .utf8), let start = text.range(of: begin) else {
-      return false
-    }
-    return text.range(of: end, range: start.upperBound..<text.endIndex) != nil
+    guard let text = try? String(contentsOf: file, encoding: .utf8) else { return false }
+    return text.contains(block)
   }
 }

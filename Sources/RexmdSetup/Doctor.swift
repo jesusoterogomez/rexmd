@@ -55,7 +55,7 @@ public struct Doctor {
   /// The key block is in init.lua, and `rex keymap` shows Cmd-A bound to rexmd's Select All.
   func rexKeysLine(_ file: URL) -> DoctorLine {
     guard RexKeyBlock.isInstalled(in: file) else {
-      return DoctorLine(.fail, "rexmd's key block (Cmd-A, Cmd-=/-/0) is not in \(file.path): run \"rexmd setup\"")
+      return DoctorLine(.fail, "rexmd's key block (Cmd-A, Cmd-=/-/0, Cmd-[/]) is missing or out of date in \(file.path): run \"rexmd setup\"")
     }
     guard let rexPath = (try? Config.load(from: paths.configFile))??.rexPath, let keymap = rex.keymap(rexPath: rexPath)
     else {
@@ -65,7 +65,7 @@ public struct Doctor {
       return DoctorLine(
         .fail, "rexmd's key block is in \(file.path), but Rex does not bind Cmd-A to it: run \"rex config reload\"")
     }
-    return DoctorLine(.ok, "Rex sends Cmd-A, Cmd-=/-/0 to rexmd panes (key block in \(file.path))")
+    return DoctorLine(.ok, "Rex sends Cmd-A, Cmd-=/-/0, Cmd-[/] to rexmd panes (key block in \(file.path))")
   }
 
   func handlerAppLine() -> DoctorLine {

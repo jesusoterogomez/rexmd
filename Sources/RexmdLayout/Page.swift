@@ -54,8 +54,11 @@ public final class Page {
   private(set) var spans: [BlockSpan] = []
   /// False when a block comes before one with lower line numbers, as footnote definitions can.
   private var spansAreInLineOrder = true
-  /// Every link's characters and destination, in page order. Links are not followed yet.
-  private(set) var links: [PageLink] = []
+  /// Every link's characters and destination, in page order (Page+Links.swift). Links in table cells are not recorded.
+  public private(set) var links: [PageLink] = []
+  /// The characters of the link the pointer is over, drawn underlined; `nil` for none. Redraw the rects
+  /// `linkChangeRects(from:to:)` returns after changing it.
+  public var hoveredLink: NSRange?
   /// Every attachment's character, in page order, and the summed heights of the attachments up to and including
   /// each. An image or table is one character however tall, so estimates count attachments by these heights and
   /// leave them out of the height per character.
@@ -389,6 +392,7 @@ public final class Page {
     layoutManager.drawBackground(forGlyphRange: glyphs, at: origin)
     drawSelection(in: context, glyphs: glyphs, origin: origin)
     drawText(glyphs, origin: origin, rect: rect, in: context)
+    drawHoveredLink(in: context, glyphs: glyphs, origin: origin)
   }
 
   // MARK: Highlighting

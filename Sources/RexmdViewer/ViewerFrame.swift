@@ -61,13 +61,25 @@ public struct FrameInput {
   /// Commands written first inside the update, such as transmissions of the tiles placed and deletes of the images
   /// they replace, so the terminal shows the change in one step.
   public var commands: String
+  /// The strip of the page's background colour shown where overscroll pulls the page's top down (`TileRasterizer
+  /// .fillBackground`), instead of the terminal's own background: its image, the terminal row and pixels down inside it
+  /// where the page area's top is, and how tall the strip shows. No image or a height of 0 or less shows none.
+  public var backdrop: UInt32?
+  public var backdropRow: Int
+  public var backdropOffsetY: Int
+  public var backdropHeightPx: Int
 
   public init(
     slices: [Slice], tileImage: @escaping (Int) -> UInt32, previouslyPlaced: Set<UInt32>, bar: UInt32, progress: UInt32,
     progressWidthPx: Int, paneWidthPx: Int, thumb: UInt32?, thumbRow: Int, thumbOffsetY: Int, thumbX: Int, lastRow: Int,
     cellWidthPx: Int = 0, cellHeightPx: Int = 0, barHeightPx: Int, progressHeightPx: Int = 0, thumbWidthPx: Int = 0,
-    thumbLengthPx: Int = 0, commands: String = ""
+    thumbLengthPx: Int = 0, commands: String = "", backdrop: UInt32? = nil, backdropRow: Int = 1,
+    backdropOffsetY: Int = 0, backdropHeightPx: Int = 0
   ) {
+    self.backdrop = backdrop
+    self.backdropRow = backdropRow
+    self.backdropOffsetY = backdropOffsetY
+    self.backdropHeightPx = backdropHeightPx
     self.commands = commands
     self.barHeightPx = barHeightPx
     self.slices = slices
@@ -93,7 +105,8 @@ public struct FrameInput {
 /// Pure: everything a frame writes to the terminal, as one string. Tested without a terminal.
 ///
 /// One synchronized update: `commands` first, then each slice of a tile at `z=0` with placement id 1, cropped to its rows and the pane's
-/// width; the bar at row 1, `barHeightPx` tall, `z=1`; the progress strip over the bar's bottom rows (from the row and
+/// width; the backdrop strip, when there is a gap above the page, from the page area's top at `z=0` (its placement is
+/// deleted when the gap is 0); the bar at row 1, `barHeightPx` tall, `z=1`; the progress strip over the bar's bottom rows (from the row and
 /// offset holding them, as a placement offset must stay inside its cell), cropped to `progressWidthPx`, `z=2`
 /// (its placement is deleted when that is 0 or less, since a zero width means the whole image to the terminal); the
 /// thumb, when there is one, `z=2`. Tile images placed before and not now lose their placement. Returns the output
@@ -107,6 +120,15 @@ public func encodeFrame(_ input: FrameInput) -> (output: String, placed: Set<UIn
     out += Kitty.place(
       id: id, placement: 1, row: slice.row, srcX: 0, srcY: slice.srcY, srcW: input.paneWidthPx, srcH: slice.height,
       offsetX: 0, offsetY: slice.offsetY, z: 0)
+  }
+  if let backdrop = input.backdrop {
+    if input.backdropHeightPx > 0 {
+      out += Kitty.place(
+        id: backdrop, placement: 1, row: input.backdropRow, srcX: 0, srcY: 0, srcW: input.paneWidthPx,
+        srcH: input.backdropHeightPx, offsetX: 0, offsetY: input.backdropOffsetY, z: 0)
+    } else {
+      out += Kitty.deletePlacement(id: backdrop, placement: 1)
+    }
   }
   out += Kitty.place(
     id: input.bar, placement: 1, row: 1, srcX: 0, srcY: 0, srcW: input.paneWidthPx, srcH: input.barHeightPx,

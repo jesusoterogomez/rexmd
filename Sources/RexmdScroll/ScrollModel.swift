@@ -183,7 +183,7 @@ public struct ScrollModel {
   /// Sizes are capped here (well past any page) so the spring's arithmetic stays finite.
   private static let maxSize = 1e15
   /// A stretch shown this close to the view height is treated as this, so the distance behind it stays finite.
-  private static let maxStretchFraction = 0.9
+  public static let maxStretchFraction = 0.9
 
   // MARK: state
 

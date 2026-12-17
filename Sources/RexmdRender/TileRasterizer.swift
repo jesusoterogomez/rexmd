@@ -1,4 +1,5 @@
 import CoreGraphics
+import Darwin
 import RexmdLayout
 
 /// Draws a page as tiles: bands `tileHeightPx` tall and the page's width, numbered from 0 at the top.
@@ -18,6 +19,21 @@ public enum TileRasterizer {
     let context = topDownContext(data: buffer, widthPx: widthPx, heightPx: tileHeightPx)
     let rect = CGRect(x: 0, y: index * tileHeightPx, width: widthPx, height: tileHeightPx)
     page.draw(rect: rect, in: context)
+  }
+
+  /// The four bytes of a pixel of the page's background in a tile: red, green, blue, and alpha 255.
+  public static func backgroundPixel(of theme: Theme) -> [UInt8] {
+    [theme.background.r, theme.background.g, theme.background.b, 255]
+  }
+
+  /// Fills `buffer`, which must hold `widthPx * heightPx * 4` bytes, with the page's background: the colour a tile has
+  /// where the page is empty, byte for byte. The viewer shows it where overscroll pulls the page's top down, so that
+  /// strip is the page's colour and not the terminal's, which can differ by a shade.
+  public static func fillBackground(of theme: Theme, widthPx: Int, heightPx: Int, into buffer: UnsafeMutableRawPointer) {
+    let pixel = backgroundPixel(of: theme)
+    let pattern = UInt32(pixel[0]) | UInt32(pixel[1]) << 8 | UInt32(pixel[2]) << 16 | UInt32(pixel[3]) << 24
+    var value = pattern.littleEndian
+    memset_pattern4(buffer, &value, widthPx * heightPx * 4)
   }
 
   /// The tiles a page `pageHeightPx` tall needs; at least one. `Page.heightPx` is an estimate until the page is laid

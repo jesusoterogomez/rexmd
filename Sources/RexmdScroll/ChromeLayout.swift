@@ -58,6 +58,28 @@ public func displayPath(_ path: String, home: String, maxWidth: Double, width: (
   return cut(low)
 }
 
+/// `text` as the bar shows a link's destination in `maxWidth`, as `width` measures text. A file path is shortened as
+/// `displayPath` does it. Anything else (a URL, `#anchor`) is cut in the middle, `https://exam…/page#top`, keeping about
+/// three fifths of the characters kept from its start and the rest from its end; empty when not even `…` fits.
+public func displayDestination(_ text: String, maxWidth: Double, width: (String) -> Double) -> String {
+  if text.hasPrefix("/") || text.hasPrefix("~") {
+    return displayPath(text, home: "", maxWidth: maxWidth, width: width)
+  }
+  if width(text) <= maxWidth { return text }
+  let characters = Array(text)
+  func cut(_ kept: Int) -> String {
+    let head = (kept * 3 + 4) / 5
+    return String(characters.prefix(head)) + "…" + String(characters.suffix(kept - head))
+  }
+  guard width(cut(0)) <= maxWidth else { return "" }
+  var low = 0, high = characters.count
+  while high - low > 1 {
+    let middle = (low + high) / 2
+    if width(cut(middle)) <= maxWidth { low = middle } else { high = middle }
+  }
+  return cut(low)
+}
+
 /// `displayPath(_:home:maxWidth:width:)` counting characters as a reader sees them; empty when `maxCharacters` is not
 /// positive.
 public func displayPath(_ path: String, home: String, maxCharacters: Int) -> String {

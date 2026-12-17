@@ -30,6 +30,28 @@ import Testing
     #expect(try !RexKeyBlock.uninstall(from: file))
   }
 
+  /// Back and forward come with no action of Rex's to fall back to: outside a rexmd pane those two keys do nothing.
+  @Test func cmdBracketsGoToRexmdPanesAndDoNothingElsewhere() {
+    let block = RexKeyBlock.block
+    #expect(block.contains("rex.bind(\"cmd+[\", \"rexmd_back\")") && block.contains("rex.bind(\"cmd+]\", \"rexmd_forward\")"))
+    // Cmd-[ and Cmd-] in the kitty keyboard protocol: key codes 91 and 93 with the super modifier (8, sent as 9).
+    #expect(block.contains("\"\\27[91;9u\", nil)") && block.contains("\"\\27[93;9u\", nil)"))
+    #expect(block.contains("if fallback ~= nil then rex.client.queue(fallback) end"))
+  }
+
+  /// A block from before a key was added is out of date: doctor says so, and setup writes the current one.
+  @Test func anOlderBlockIsNotTheInstalledOne() throws {
+    let file = try temporaryConfig("rex.bind(\"cmd+n\", \"new_session_here\")\n")
+    #expect(!RexKeyBlock.isInstalled(in: file))
+    try RexKeyBlock.install(in: file)
+    #expect(RexKeyBlock.isInstalled(in: file))
+    let old = try String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: "rexmd_back", with: "rexmd_old")
+    try old.write(to: file, atomically: true, encoding: .utf8)
+    #expect(!RexKeyBlock.isInstalled(in: file))
+    #expect(try RexKeyBlock.install(in: file))
+    #expect(RexKeyBlock.isInstalled(in: file))
+  }
+
   @Test func anEditedBlockIsReplacedInPlace() {
     let text = "a\n\(RexKeyBlock.begin)\nold edits\n\(RexKeyBlock.end)\nb\n"
     let installed = RexKeyBlock.installed(in: text)

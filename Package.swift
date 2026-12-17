@@ -33,7 +33,7 @@ let package = Package(
     .target(name: "RexmdRender", dependencies: ["RexmdLayout", "RexmdScroll"]),
     .target(
       name: "RexmdViewer",
-      dependencies: ["RexmdTerminal", "RexmdDocument", "RexmdLayout", "RexmdRender", "RexmdScroll", "CShm"]
+      dependencies: ["RexmdTerminal", "RexmdDocument", "RexmdLayout", "RexmdRender", "RexmdScroll", "RexmdSetup", "CShm"]
     ),
     .target(name: "RexmdSetup"),
     .executableTarget(name: "rexmd", dependencies: ["RexmdViewer", "RexmdSetup"]),

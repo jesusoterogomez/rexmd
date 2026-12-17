@@ -63,15 +63,18 @@ extension Viewer {
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       let document = readDocument(at: file)
       DispatchQueue.main.async {
-        MainActor.assumeIsolated { self?.reloaded(document, changedAt: changedAt) }
+        MainActor.assumeIsolated { self?.reloaded(document, from: file, changedAt: changedAt) }
       }
     }
   }
 
-  /// The file as read after a change that reached the viewer at `changedAt`; nil when it could not be read.
-  private func reloaded(_ newDocument: Document?, changedAt: Double) {
+  /// The file `readFile` as read after a change that reached the viewer at `changedAt`; nil when it could not be read.
+  /// A file the pane has moved on from (a link was followed meanwhile) is no longer the one shown: its text is left
+  /// out.
+  private func reloaded(_ newDocument: Document?, from readFile: URL, changedAt: Double) {
     isReloading = false
     if unreadChangeAt != nil { fileChanged() }
+    guard readFile == latest.file else { return }
     guard let newDocument else {
       // Missing is newer than any change on its way: none of them ends it.
       fileMissing = true
@@ -100,18 +103,46 @@ extension Viewer {
       dropPreparedPages()
       return
     }
-    submit(PageChange(document: newDocument, theme: latest.theme, endsMissing: true, changedAt: changedAt))
+    submit(PageChange(document: newDocument, theme: latest.theme, endsMissing: true, changedAt: changedAt, file: readFile))
+  }
+
+  /// Shows `url` as the file the pane follows: the bar's path, where images are found from, and the file watcher. A
+  /// change made since it was read is picked up by reading it once more.
+  func adoptFile(_ url: URL) {
+    guard url != file else { return }
+    file = url
+    shownPath = homeRelativePath(url.path, home: NSHomeDirectory())
+    images = FileImageProvider(baseDirectory: url.deletingLastPathComponent())
+    fileWatcher = FileWatcher(url: url) { [weak self] in self?.fileChanged() }
+    fileChanged()
   }
 
   // MARK: Replacing the pages
 
   /// What new pages show: the text and theme, whether the text was read after the file was last found missing (so the
-  /// swap ends `File not found`), and when the change reached the viewer.
+  /// swap ends `File not found`), when the change reached the viewer, and the file it is the text of. A link to another
+  /// file also says where the new pages show (`place`, instead of the reader's own) and in which mode.
   struct PageChange {
     var document: Document
     var theme: Theme
     var endsMissing: Bool
     var changedAt: Double
+    var file: URL
+    var place: SourceAnchor?
+    var mode: ViewMode?
+
+    init(
+      document: Document, theme: Theme, endsMissing: Bool, changedAt: Double, file: URL, place: SourceAnchor? = nil,
+      mode: ViewMode? = nil
+    ) {
+      self.document = document
+      self.theme = theme
+      self.endsMissing = endsMissing
+      self.changedAt = changedAt
+      self.file = file
+      self.place = place
+      self.mode = mode
+    }
   }
 
   /// Pages made for a change. They are laid out while the shown pages stay on screen, and replace them once laid out
@@ -128,15 +159,15 @@ extension Viewer {
   static let incomingLayoutSeconds = LayoutScheduler.urgentSeconds - 0.0015
 
   /// The latest content: the change held, the one being laid out, or what is shown.
-  private var latest: PageChange {
+  var latest: PageChange {
     changes.held ?? incoming?.change
-      ?? PageChange(document: document, theme: theme, endsMissing: false, changedAt: monotonicSeconds())
+      ?? PageChange(document: document, theme: theme, endsMissing: false, changedAt: monotonicSeconds(), file: file)
   }
 
   /// Starts new pages for `change` now, or holds it until the replacement being laid out is shown.
-  private func submit(_ change: PageChange) {
+  func submit(_ change: PageChange) {
     guard let start = changes.submit(change, whileReplacing: incoming != nil) else { return }
-    incoming = Incoming(change: start, place: placeToKeep())
+    incoming = Incoming(change: start, place: start.place ?? placeToKeep())
   }
 
   /// The place new pages keep: the place the reader wants, or else the view's. The view's is exact where the shown page
@@ -156,8 +187,13 @@ extension Viewer {
   /// them while the reader waits (two thirds of the time at most), and swaps it in once it reaches the reader's place.
   func stepIncoming(at t: Double, layoutSeconds: Double) {
     guard var next = incoming, let geometry else { return }
-    let page = next.pages[mode.pageIndex] ?? makePage(mode, document: next.change.document, theme: next.change.theme)
-    next.pages[mode.pageIndex] = page
+    let shownMode = next.change.mode ?? mode
+    let page =
+      next.pages[shownMode.pageIndex]
+      ?? makePage(
+        shownMode, document: next.change.document, theme: next.change.theme,
+        images: imageProvider(for: next.change.file))
+    next.pages[shownMode.pageIndex] = page
     func reachesPlace(isAnimating: Bool = false) -> Bool {
       canSwapIn(
         placeEndY: page.y(forSourceLine: next.place.line + 1), viewHeightPx: geometry.viewHeightPx,
@@ -174,8 +210,8 @@ extension Viewer {
     }
     incoming = next
     guard reachesPlace(isAnimating: scroll.isAnimating) else { return }
-    // The reader may have scrolled the shown page meanwhile.
-    next.place = placeToKeep()
+    // The reader may have scrolled the shown page meanwhile; a link or history says where the new page shows.
+    if next.change.place == nil { next.place = placeToKeep() }
     incoming = next
     guard reachesPlace(isAnimating: scroll.isAnimating) else { return }
     swapIn(next)
@@ -189,9 +225,14 @@ extension Viewer {
     deleteAllTiles()
     document = next.change.document
     theme = next.change.theme
-    keepCodeOffsets()
+    let isOtherFile = next.change.file != file
+    // Sideways positions of code blocks belong to the file they were set in.
+    if isOtherFile { codeScroll.carried = [:] } else { keepCodeOffsets() }
+    adoptFile(next.change.file)
+    if let target = next.change.mode { mode = target }
     pages = next.pages
     giveCodeOffsets(to: pages[ViewMode.preview.pageIndex])
+    forgetLinkHover()
     if next.change.endsMissing { fileMissing = false }
     lastSwapMs = ((monotonicSeconds() - next.change.changedAt) * 1000).rounded()
     if let page = activePage {

@@ -115,14 +115,17 @@ extension Viewer {
         anchor: NSRange(location: ends.anchor, length: 0), head: NSRange(location: index, length: 0)))
       return
     }
+    let clicks = selecting.clicks.press(x: x, y: y, at: t)
     let unit: SelectionUnit =
-      switch selecting.clicks.press(x: x, y: y, at: t) {
+      switch clicks {
       case 1: .character
       case 2: .word
       default: .paragraph
       }
     let pressed = page.range(of: unit, at: index)
     selecting.unit = unit
+    // A single click on a link, released without a drag, follows it; a drag from it selects text as anywhere else.
+    beginLinkPress(x: x, y: y, isSingleClick: clicks == 1)
     startDrag(on: page, x: x, y: y, drag: SelectionDrag(anchor: pressed, head: pressed))
   }
 
@@ -170,6 +173,7 @@ extension Viewer {
   func stepSelectionAutoscroll() {
     stepPendingCopy()
     checkBarPointerLeft()
+    stepLinkHover()
     guard selecting.drag != nil, let pointer = selecting.pointer, let area = pageArea, let geometry,
       let page = selecting.page, page === activePage
     else { return }

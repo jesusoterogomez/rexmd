@@ -1,9 +1,10 @@
 import Foundation
 
 /// The block `rexmd setup` keeps in Rex's init.lua so that Cmd-A, Cmd-=, Cmd-- and Cmd-0 reach the viewer in a rexmd
-/// pane. Rex keeps these keys for its own Select All and font size, and a program cannot ask for them; in any other
-/// pane the block runs Rex's own action, so a block left behind (a viewer that crashed, rexmd deleted) changes nothing
-/// there. The block sits between two marker lines and is replaced whole; `rexmd uninstall` removes it.
+/// pane, and Cmd-[ and Cmd-] (back and forward). Rex keeps the first four for its own Select All and font size, and a
+/// program cannot ask for them; in any other pane the block runs Rex's own action, so a block left behind (a viewer
+/// that crashed, rexmd deleted) changes nothing there. Back and forward have no Rex action of their own to fall back
+/// to, so outside a rexmd pane those two keys do nothing. The block sits between two marker lines and is replaced whole; `rexmd uninstall` removes it.
 public enum RexKeyBlock {
   static let begin = "-- >>> rexmd: Cmd-A and Cmd-=/-/0 in rexmd panes (managed by rexmd setup; edits are replaced) >>>"
   static let end = "-- <<< rexmd <<<"
@@ -28,7 +29,7 @@ public enum RexKeyBlock {
               "com.superlogical.terminal", "write", { block_id = ctx.block_id, data = sequence })
             if err == nil then return { target = "rexmd" } end
           end
-          rex.client.queue(fallback)
+          if fallback ~= nil then rex.client.queue(fallback) end
           return { target = "rex" }
         end,
       }
@@ -38,10 +39,14 @@ public enum RexKeyBlock {
     rexmd_key("rexmd_zoom_in", "Zoom In (rexmd aware)", "\27[61;9u", "client.font.increase")
     rexmd_key("rexmd_zoom_out", "Zoom Out (rexmd aware)", "\27[45;9u", "client.font.decrease")
     rexmd_key("rexmd_zoom_reset", "Actual Size (rexmd aware)", "\27[48;9u", "client.font.reset")
+    rexmd_key("rexmd_back", "Back (rexmd aware)", "\27[91;9u", nil)
+    rexmd_key("rexmd_forward", "Forward (rexmd aware)", "\27[93;9u", nil)
     rex.bind("cmd+a", "rexmd_select_all")
     rex.bind("cmd+=", "rexmd_zoom_in")
     rex.bind("cmd+-", "rexmd_zoom_out")
     rex.bind("cmd+0", "rexmd_zoom_reset")
+    rex.bind("cmd+[", "rexmd_back")
+    rex.bind("cmd+]", "rexmd_forward")
     """#
 
   /// The whole block, markers included, ending with a newline.
