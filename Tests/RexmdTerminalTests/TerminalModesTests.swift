@@ -33,8 +33,17 @@ import Testing
     var p = InputParser()
     #expect(p.feed(Array("\u{1b}[200~hello".utf8), at: 10) == [])
     #expect(p.feed(Array("q".utf8), at: 10.9) == [])                 // still inside the paste
-    #expect(p.feed(Array("q".utf8), at: 11.0) == [.key(.char("q"))])  // a second after it began
-    #expect(p.feed([0x03], at: 11.1) == [.key(.control("c"))])
+    #expect(p.feed(Array("q".utf8), at: 12) == [.key(.char("q"))])    // over a second after its last byte
+    #expect(p.feed([0x03], at: 12.1) == [.key(.control("c"))])
+  }
+
+  @Test func aLongPasteStillArrivingStaysAPaste() {
+    var p = InputParser()
+    #expect(p.feed(Array("\u{1b}[200~part one ".utf8), at: 10) == [])
+    // Each piece comes within a second of the one before, though long after the paste began.
+    #expect(p.feed(Array("q r G ".utf8), at: 10.8) == [])
+    #expect(p.feed(Array("more q ".utf8), at: 11.6) == [])
+    #expect(p.feed(Array("end\u{1b}[201~j".utf8), at: 12.4) == [.key(.char("j"))])
   }
 
   @Test func aPasteWithNoEndStopsSwallowingAfter1MB() {

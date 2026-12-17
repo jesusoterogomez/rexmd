@@ -171,7 +171,9 @@ import RexmdTerminal
     for signalNumber in [SIGINT, SIGTERM, SIGHUP] {
       signal(signalNumber, SIG_IGN)
       let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: queue)
-      source.setEventHandler { terminal.leaveAndExit() }
+      // `@Sendable`: written in a main-actor method, the closure would otherwise be main-actor code, which the runtime
+      // checks (and warns about, on the terminal) when the signal queue runs it.
+      source.setEventHandler { @Sendable in terminal.leaveAndExit() }
       source.resume()
       sources.append(source)
     }
@@ -223,7 +225,7 @@ import RexmdTerminal
       if t - lastScaleCheck >= 1, !isMeasuringScale {
         lastScaleCheck = t
         isMeasuringScale = true
-        DispatchQueue.global(qos: .utility).async { [weak self] in
+        DispatchQueue.global(qos: .utility).async { @Sendable [weak self] in
           let measured = DisplayScale.measure()
           DispatchQueue.main.async {
             MainActor.assumeIsolated {
@@ -338,17 +340,17 @@ import RexmdTerminal
     layOut(page, until: isLaidOut, forAtMost: Self.syncPlaceSeconds, clock: monotonicSeconds)
     syncScrollBounds()
     let exact = isLaidOut()
-    readerPlace.placed(place, pending: !exact)
     scroll.jump(to: exact ? place.y(in: page) : place.estimatedY(in: page), animated: false)
+    readerPlace.placed(place, pending: !exact, estimateOffset: scroll.clampedOffset)
   }
 
-  /// Sets the pending place exactly once the shown page is laid out through it.
+  /// Sets the pending place exactly once the shown page is laid out through it, adding any relative scrolling done
+  /// meanwhile. It waits for a spring moving the view (a key pressed meanwhile) to come to rest.
   private func settlePendingPlace() {
-    guard readerPlace.isPending, let place = readerPlace.wanted, let page = activePage, let geometry,
-      placeIsLaidOut(place, on: page, viewHeightPx: geometry.viewHeightPx)
+    guard readerPlace.isPending, !scroll.isAnimating, let place = readerPlace.wanted, let page = activePage,
+      let geometry, placeIsLaidOut(place, on: page, viewHeightPx: geometry.viewHeightPx)
     else { return }
-    readerPlace.settled()
-    let y = place.y(in: page)
+    let y = readerPlace.settle(placeY: place.y(in: page), viewOffset: scroll.clampedOffset)
     syncScrollBounds()
     scroll.jump(to: y, animated: false)
     // Keeping the place is not the reader scrolling: no scrollbar flash.
@@ -370,6 +372,14 @@ import RexmdTerminal
   private func cancelMotion() {
     scheduler.follower.cancel()
     readerPlace.forget()
+    inputSinceLastTick = true
+  }
+
+  /// A relative scroll (keys, wheel, a gesture that moved the page): it ends `G`'s follow like any scroll, but a place
+  /// still pending is kept, and the scroll is added to it once it is reached.
+  private func noteRelativeScroll() {
+    scheduler.follower.cancel()
+    readerPlace.scrolledRelatively()
     inputSinceLastTick = true
   }
 
@@ -478,6 +488,7 @@ import RexmdTerminal
 
   private struct FrameKey: Equatable {
     var geometry: ViewerGeometry
+    var pageIndex: Int
     var slices: [Slice]
     var tiles: [UInt32]
     var bar, progress: UInt32
@@ -498,13 +509,20 @@ import RexmdTerminal
     let pageIndex = mode.pageIndex
     // A missing file shows no page: `File not found` instead, under the bar.
     let notice = fileMissing ? fileNotFoundNotice(geometry: geometry, color: theme.muted) : nil
-    let planned = fileMissing ? [] : planFrame(
+    // While the reader's place is pending, the view is only at an estimate: no page is drawn there (see below).
+    let planned = fileMissing || readerPlace.isPending ? [] : planFrame(
       offsetPx: offset, viewHeightPx: geometry.viewHeightPx, pageHeightPx: page.heightPx,
       tileHeightPx: TileRasterizer.tileHeightPx, cellHeightPx: geometry.cellHeightPx, firstRow: geometry.firstPageRow)
     let visible = Set(planned.map { TileKey(page: pageIndex, index: $0.tileIndex) })
     // A slice shows when its tile can be had: made now, or kept from before (stale pixels beat none).
     var slices: [Slice] = [], tileIDs: [UInt32] = []
     needsCatchUp = false
+    if readerPlace.isPending, !fileMissing, let last = lastFrame, last.pageIndex == pageIndex {
+      // The last frame's tiles of this page stay where they were until the place is reached; after a mode switch
+      // (other page) or a new width (tiles deleted) the page area stays background instead.
+      slices = last.slices
+      tileIDs = last.tiles
+    }
     for slice in planned {
       let key = TileKey(page: pageIndex, index: slice.tileIndex)
       if needsTile(key) {
@@ -543,7 +561,7 @@ import RexmdTerminal
     let progressWidth = progress.imageID == nil ? 0 : Int((fraction * Double(paneWidth)).rounded())
 
     let key = FrameKey(
-      geometry: geometry, slices: slices, tiles: tileIDs, bar: barID, progress: progress.imageID ?? 0,
+      geometry: geometry, pageIndex: pageIndex, slices: slices, tiles: tileIDs, bar: barID, progress: progress.imageID ?? 0,
       progressWidthPx: progressWidth, thumb: thumb.imageID, thumbTopPx: thumbTop, notice: notice)
     let work = tickWork(frameChanged: key != lastFrame, hasPending: !pending.isEmpty, isAnimating: scroll.isAnimating)
     lastTickWasIdle = work == .spareTime
@@ -659,7 +677,7 @@ import RexmdTerminal
     guard isShowingPage else { return }
     switch action {
     case .scroll(let px):
-      cancelMotion()
+      noteRelativeScroll()
       scroll.scroll(byPx: px)
     case .jumpToTop:
       cancelMotion()
@@ -678,7 +696,7 @@ import RexmdTerminal
     let t = monotonicSeconds()
     switch mouse.kind {
     case .wheelUp, .wheelDown:
-      cancelMotion()
+      noteRelativeScroll()
       scroll.wheelTick(direction: mouse.kind == .wheelUp ? -1 : 1, at: t)
     case .press:
       if let target = chromeLayout?.mode(atX: mouse.xPx, y: mouse.yPx) {
@@ -736,7 +754,7 @@ import RexmdTerminal
     let before = scroll.offset
     scroll.nativeScroll(deltaPx: event.deltaPx, phase: event.phase, momentum: event.momentum, at: monotonicSeconds())
     // A gesture that moved this page is scroll input.
-    if scroll.offset != before { cancelMotion() }
+    if scroll.offset != before { noteRelativeScroll() }
   }
 
   // MARK: Debug state

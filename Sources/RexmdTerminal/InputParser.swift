@@ -49,7 +49,7 @@ public enum InputEvent: Equatable, Sendable {
 /// protocol keys (mode 1), SGR mouse reports with pixel coordinates, kitty
 /// graphics replies, OSC 4/10/11 colour replies and colour scheme reports.
 /// Text pasted with bracketed paste (mode 2004) is dropped, markers included, up to 1 MB or (when `feed` is given
-/// times) 1 s from the paste's start, after which input is read as usual again.
+/// times) until 1 s passes with no pasted bytes, after which input is read as usual again.
 /// An incomplete sequence is kept for the next `feed`; a complete sequence it
 /// does not understand is dropped. A sequence that grows past its length limit
 /// without ending (4 KiB, or 64 KiB for a graphics reply) is dropped, and
@@ -73,11 +73,12 @@ public struct InputParser {
     feed(bytes, at: nil)
   }
 
-  /// `feed(_:)` for bytes read at `time` (seconds, any clock that only moves forward). A paste whose end marker has not
-  /// come within `pasteTimeout` of its start ends here, and what it swallowed is dropped, so a lost end marker cannot
-  /// hold every key back. Without a time only the size limit applies.
+  /// `feed(_:)` for bytes read at `time` (seconds, any clock that only moves forward). A paste that has had no bytes for
+  /// `pasteTimeout`, with its end marker not come, ends here, and what it swallowed is dropped, so a lost end marker
+  /// cannot hold every key back while a long paste still arriving stays a paste. Without a time only the size limit
+  /// applies.
   public mutating func feed(_ bytes: [UInt8], at time: Double?) -> [InputEvent] {
-    if isPasting, let time, let started = pasteStartedAt, time - started >= Self.pasteTimeout {
+    if isPasting, let time, let last = lastPastedAt, time - last >= Self.pasteTimeout {
       endPaste()
       pending.removeAll()
     }
@@ -86,6 +87,7 @@ public struct InputParser {
     var i = 0
     while i < pending.count {
       if isPasting {
+        if let time { lastPastedAt = time }
         if let end = Self.find(Self.pasteEnd, in: pending, from: i) {
           endPaste()
           i = end + Self.pasteEnd.count
@@ -105,7 +107,7 @@ public struct InputParser {
       }
       if pending.count - i >= Self.pasteStart.count, pending[i..<(i + Self.pasteStart.count)].elementsEqual(Self.pasteStart) {
         isPasting = true
-        pasteStartedAt = time
+        lastPastedAt = time
         i += Self.pasteStart.count
         continue
       }
@@ -120,16 +122,17 @@ public struct InputParser {
   /// Bracketed paste (mode 2004) wraps pasted text in these markers. The text between them is dropped, so a paste
   /// is never taken for keys.
   private static let pasteStart = Array("\u{1b}[200~".utf8), pasteEnd = Array("\u{1b}[201~".utf8)
-  /// A paste ends at its end marker, after this many bytes, or (with times given) this many seconds after it began.
+  /// A paste ends at its end marker, after this many bytes, or (with times given) this many seconds after its last byte.
   static let pasteLimit = 1 << 20
   static let pasteTimeout = 1.0
   private var isPasting = false
-  private var pasteStartedAt: Double?
+  /// When the open paste last had bytes (its start marker counts).
+  private var lastPastedAt: Double?
   private var pastedBytes = 0
 
   private mutating func endPaste() {
     isPasting = false
-    pasteStartedAt = nil
+    lastPastedAt = nil
     pastedBytes = 0
   }
 

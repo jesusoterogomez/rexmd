@@ -71,20 +71,47 @@ final class TerminalSession: Sendable {
     return (state.withLock { $0.sharedMemory.takeAll() }, hasLock)
   }
 
-  /// `TerminalModes.leave` (which also deletes every image), the input mode from before `enter`, then unlinks the
-  /// shared memory the terminal may not have read, and exits with status 0. The leave sequence is written only with
-  /// the lock held, so never inside a frame; a write hung for `leaveWaitSeconds` means exiting without it. A second
-  /// caller waits for the first to exit.
+  /// Unlinks the shared memory the terminal may not have read, writes `TerminalModes.leave` (which also deletes every
+  /// image), restores the input mode from before `enter`, and exits with status 0. The shared memory goes first, so a
+  /// terminal that never takes the leave sequence cannot keep it alive. The leave sequence is written only with the
+  /// lock held, so never inside a frame: a write hung for `leaveWaitSeconds` means exiting without it, and the leave
+  /// write itself gives up after `leaveWaitSeconds`. A second caller waits for the first to exit.
   func leaveAndExit() -> Never {
     guard let leaving = beginLeaving(wait: Self.leaveWaitSeconds) else {
       while true { pause() }
     }
-    if leaving.hasLock { Self.writeAll(TerminalModes.leave) }
+    for name in leaving.names { unlinkSharedTile(name) }
+    if leaving.hasLock { Self.writeAll(TerminalModes.leave, within: Self.leaveWaitSeconds) }
     if var original = state.withLock({ $0.original }) {
       tcsetattr(STDIN_FILENO, TCSANOW, &original)
     }
-    for name in leaving.names { unlinkSharedTile(name) }
     exit(0)
+  }
+
+  /// Writes `text` to standard output for at most `seconds`, without blocking past that on a terminal that stopped
+  /// reading: standard output is non-blocking meanwhile, and its flags are restored after, since the shell shares them.
+  private static func writeAll(_ text: String, within seconds: Double) {
+    let flags = fcntl(STDOUT_FILENO, F_GETFL)
+    guard flags >= 0, fcntl(STDOUT_FILENO, F_SETFL, flags | O_NONBLOCK) == 0 else { return }
+    defer { _ = fcntl(STDOUT_FILENO, F_SETFL, flags) }
+    let deadline = monotonicSeconds() + seconds
+    var bytes = Array(text.utf8)
+    var offset = 0
+    bytes.withUnsafeMutableBytes { buffer in
+      guard let base = buffer.baseAddress else { return }
+      while offset < buffer.count {
+        let written = Darwin.write(STDOUT_FILENO, base + offset, buffer.count - offset)
+        if written > 0 {
+          offset += written
+          continue
+        }
+        guard written < 0, errno == EINTR || errno == EAGAIN else { return }
+        let left = deadline - monotonicSeconds()
+        guard left > 0 else { return }
+        var ready = pollfd(fd: STDOUT_FILENO, events: Int16(POLLOUT), revents: 0)
+        _ = poll(&ready, 1, Int32(min(left, 0.1) * 1000) + 1)
+      }
+    }
   }
 
   /// Writes all of `text` to standard output, retrying after interruptions and waiting (up to 100 ms at a time) while

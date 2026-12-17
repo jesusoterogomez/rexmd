@@ -154,6 +154,9 @@ public struct ReaderPlace: Equatable, Sendable {
   public private(set) var wanted: SourceAnchor?
   /// Whether the view is at `wanted` only by estimate, waiting for layout to reach it on the shown page.
   public private(set) var isPending = false
+  /// While pending, the view's offset when it was put at the estimate. Relative scrolling meanwhile (keys, wheel,
+  /// gestures) moves the view from there and is added to the place once it is reached; absolute moves forget the place.
+  public private(set) var estimateOffset: Double?
 
   public init() {}
 
@@ -162,21 +165,39 @@ public struct ReaderPlace: Equatable, Sendable {
     wanted ?? readingView()
   }
 
-  /// The view was moved to `place` for the reader: exactly, or for now by estimate (`pending`).
-  public mutating func placed(_ place: SourceAnchor, pending: Bool) {
+  /// The view was moved to `place` for the reader: exactly, or for now by estimate (`pending`), at `estimateOffset`.
+  public mutating func placed(_ place: SourceAnchor, pending: Bool, estimateOffset: Double? = nil) {
     wanted = place
     isPending = pending
+    self.estimateOffset = pending ? estimateOffset : nil
   }
 
   /// Layout reached the pending place and the view is exactly at it.
   public mutating func settled() {
     isPending = false
+    estimateOffset = nil
+  }
+
+  /// Layout reached the pending place, at `placeY` on the page, with the view at `viewOffset`. Returns where the view
+  /// goes: the place, moved by however far the reader scrolled from the estimate meanwhile. A reader who scrolled reads
+  /// from the view from then on, so the place is forgotten; otherwise it stays wanted.
+  public mutating func settle(placeY: Double, viewOffset: Double) -> Double {
+    let scrolled = estimateOffset.map { viewOffset - $0 } ?? 0
+    settled()
+    if scrolled != 0 { wanted = nil }
+    return placeY + scrolled
   }
 
   /// The reader scrolled, or `G` took over: the view is the place now.
   public mutating func forget() {
     wanted = nil
     isPending = false
+    estimateOffset = nil
+  }
+
+  /// A relative scroll: it keeps a pending place, to be added to it; otherwise the view becomes the place.
+  public mutating func scrolledRelatively() {
+    if !isPending { forget() }
   }
 }
 
