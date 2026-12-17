@@ -275,7 +275,7 @@ import Testing
     #expect(seen.last == start(11))
     #expect(seen.count > 3)
     #expect(seen.dropLast().allSatisfy { $0 >= start(12) && $0 < start(13) })
-    // Up and down through empty lines, which have only their break: a common case, as raw Markdown is full of them.
+    // Up and down through empty lines, which have only their break: a case met in real use, as raw Markdown is full of them.
     let gaps = raw("one\n\n\nfour")
     let one = gaps.storage.mutableString.range(of: "one").location
     let four = gaps.storage.mutableString.range(of: "four").location
