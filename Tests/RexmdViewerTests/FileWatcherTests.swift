@@ -22,6 +22,18 @@ private func temporaryDirectory() throws -> URL {
   return dir
 }
 
+/// Waits until `condition` holds, checking every 10 ms, for at most `seconds`. Returns whether it held.
+@discardableResult private func eventually(within seconds: Double = 3, _ condition: () -> Bool) async -> Bool {
+  let deadline = Date().addingTimeInterval(seconds)
+  while !condition() {
+    guard Date() < deadline else { return false }
+    try? await Task.sleep(for: .milliseconds(10))
+  }
+  return true
+}
+
+private func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
+
 private func append(_ text: String, to file: URL) throws {
   let handle = try FileHandle(forWritingTo: file)
   try handle.seekToEnd()
@@ -38,17 +50,38 @@ private func append(_ text: String, to file: URL) throws {
     let counter = Counter()
     let watcher = FileWatcher(url: file) { counter.increment() }
     try "two".write(to: file, atomically: true, encoding: .utf8)      // write-new-and-rename
-    try await Task.sleep(for: .milliseconds(200))
-    #expect(counter.value >= 1)
+    #expect(await eventually { counter.value >= 1 })
     let afterFirst = counter.value
     try "three".write(to: file, atomically: true, encoding: .utf8)    // must still be followed
-    try await Task.sleep(for: .milliseconds(200))
-    #expect(counter.value > afterFirst)
+    #expect(await eventually { counter.value > afterFirst })
+    let afterSecond = counter.value
     try FileManager.default.removeItem(at: file)
-    try await Task.sleep(for: .milliseconds(100))
+    #expect(await eventually { counter.value > afterSecond })         // the deletion is a change too
+    let afterDelete = counter.value
     try "back".write(to: file, atomically: false, encoding: .utf8)    // recreated
-    try await Task.sleep(for: .milliseconds(200))
-    #expect(counter.value > afterFirst + 1)
+    #expect(await eventually { counter.value > afterDelete })
+    watcher.stop()
+  }
+
+  /// The file's directory removed and made again (`git checkout` of a branch without it, `rm -rf docs` and
+  /// regenerate): the file is followed once it is back.
+  @Test func followsAFileWhoseDirectoryIsRemovedAndMadeAgain() async throws {
+    let root = try temporaryDirectory()
+    let docs = root.appendingPathComponent("docs"), file = docs.appendingPathComponent("a.md")
+    try FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true)
+    try "one".write(to: file, atomically: false, encoding: .utf8)
+    let counter = Counter()
+    let watcher = FileWatcher(url: file) { counter.increment() }
+    try FileManager.default.removeItem(at: docs)
+    #expect(await eventually { counter.value >= 1 })
+    let afterRemoval = counter.value
+    try FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true)
+    try "two".write(to: file, atomically: false, encoding: .utf8)
+    #expect(await eventually { counter.value > afterRemoval }, "made again")
+    let afterReturn = counter.value
+    // Followed from then on, writes included.
+    try append(" more", to: file)
+    #expect(await eventually { counter.value > afterReturn }, "appended to once back")
     watcher.stop()
   }
 
@@ -65,8 +98,10 @@ private func append(_ text: String, to file: URL) throws {
     let watcher = FileWatcher(url: link) { counter.increment() }
     var reports = 0
     func expectReport(_ step: Comment) async throws {
-      try await Task.sleep(for: .milliseconds(250))
-      #expect(counter.value > reports, step)
+      let before = reports
+      #expect(await eventually { counter.value > before }, step)
+      // Let the burst end, so its last report is not taken for the next step's.
+      try await Task.sleep(for: .milliseconds(150))
       reports = counter.value
     }
     try FileManager.default.moveItem(at: target, to: targets.appendingPathComponent("target.md~"))
@@ -85,18 +120,28 @@ private func append(_ text: String, to file: URL) throws {
     watcher.stop()
   }
 
-  /// A burst of writes is reported once it has been quiet for 80 ms.
+  /// A burst of writes is reported once it has been quiet for 80 ms: as many reports as quiet gaps in it, plus one.
   @Test func aBurstOfWritesIsReportedOnce() async throws {
     let file = try temporaryDirectory().appendingPathComponent("a.md")
     try "start\n".write(to: file, atomically: false, encoding: .utf8)
     let counter = Counter()
     let watcher = FileWatcher(url: file) { counter.increment() }
+    var writtenAt: [Double] = []
     for i in 0..<10 {
       try append("line \(i)\n", to: file)
+      writtenAt.append(now())
       try await Task.sleep(for: .milliseconds(20))
     }
-    try await Task.sleep(for: .milliseconds(300))
-    #expect(counter.value == 1)
+    // Quiet once no report has come for 300 ms.
+    var seen = -1, quietSince = now()
+    while now() - quietSince < 0.3 {
+      if counter.value != seen { (seen, quietSince) = (counter.value, now()) }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    // A busy machine can sleep far past 20 ms; such a pause ends a burst. Gaps near 80 ms may go either way.
+    let gaps = zip(writtenAt, writtenAt.dropFirst()).map { $1 - $0 }
+    let surelyQuiet = gaps.filter { $0 > 0.09 }.count, maybeQuiet = gaps.filter { $0 > 0.07 }.count
+    #expect((1 + surelyQuiet...1 + maybeQuiet).contains(counter.value), "reports \(counter.value), gaps \(gaps)")
     watcher.stop()
   }
 
@@ -114,7 +159,8 @@ private func append(_ text: String, to file: URL) throws {
     let times = counter.reportTimes
     #expect(times.count >= 3)
     let gaps = zip([start] + times, times).map { $1 - $0 }
-    #expect(gaps.allSatisfy { $0 < 0.6 }, "gaps \(gaps)")
+    // 500 ms by design; 527 ms has been measured on a busy machine.
+    #expect(gaps.allSatisfy { $0 < 0.8 }, "gaps \(gaps)")
     watcher.stop()
   }
 
@@ -128,7 +174,8 @@ private func append(_ text: String, to file: URL) throws {
     try await Task.sleep(for: .milliseconds(200))
     #expect(counter.value == 0)
     #expect(truncate(file.path, 0) == 0)
-    try await Task.sleep(for: .milliseconds(200))
+    #expect(await eventually { counter.value >= 1 })
+    try await Task.sleep(for: .milliseconds(150))
     #expect(counter.value == 1)
     watcher.stop()
   }

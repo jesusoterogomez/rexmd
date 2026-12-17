@@ -9,15 +9,24 @@ import RexmdDocument
 /// one) or deleted and made again is opened again and followed. For a path through a symbolic link that is both the
 /// link's directory (the link can be pointed elsewhere) and the directory of the file it leads to, found again after
 /// every change. All of its state lives on a private serial queue.
+///
+/// Watched directories are lost when they are removed (`git checkout` of a branch without the folder, `rm -rf docs`
+/// and regenerate) and links can be re-pointed anywhere along a chain, neither of which a watched directory reports.
+/// So the path is also checked once a second (`recheckSeconds`), as if a watched directory had changed: a stat, and
+/// the directories watched again once they exist.
 public final class FileWatcher: @unchecked Sendable {
+  public static let recheckSeconds = 1.0
   private let path: String
   private let onChange: @MainActor () -> Void
   private let queue = DispatchQueue(label: "rexmd.file-watcher")
 
   // Used on `queue` only.
+  private var recheck: (any DispatchSourceTimer)?
   private var fileSource: (any DispatchSourceFileSystemObject)?
   /// Directory sources by resolved path: the path's own directory, and the directory its links lead to.
   private var directorySources: [String: any DispatchSourceFileSystemObject] = [:]
+  /// The device and inode of each watched directory, to tell a directory removed and made again from the one watched.
+  private var directoryIdentities: [String: FileIdentity] = [:]
   /// The device and inode of the file being watched; nil while there is none.
   private var watched: FileIdentity?
   private var debounce = ChangeDebounce()
@@ -32,6 +41,12 @@ public final class FileWatcher: @unchecked Sendable {
     queue.sync {
       watchDirectories()
       watchFile()
+      let timer = DispatchSource.makeTimerSource(queue: queue)
+      timer.schedule(
+        deadline: .now() + Self.recheckSeconds, repeating: Self.recheckSeconds, leeway: .milliseconds(100))
+      timer.setEventHandler { [weak self] in self?.directoryChanged() }
+      timer.resume()
+      recheck = timer
     }
   }
 
@@ -39,14 +54,18 @@ public final class FileWatcher: @unchecked Sendable {
   public func stop() {
     queue.sync {
       isStopped = true
+      recheck?.cancel()
+      recheck = nil
       fileSource?.cancel()
       fileSource = nil
       for source in directorySources.values { source.cancel() }
       directorySources = [:]
+      directoryIdentities = [:]
     }
   }
 
   deinit {
+    recheck?.cancel()
     fileSource?.cancel()
     for source in directorySources.values { source.cancel() }
   }
@@ -83,24 +102,36 @@ public final class FileWatcher: @unchecked Sendable {
   /// Watches the path's directory and the directory its symbolic links lead to now; stops watching any other.
   private func watchDirectories() {
     let wanted = Set([Self.resolved((path as NSString).deletingLastPathComponent), Self.targetDirectory(of: path)])
-    for (directory, source) in directorySources where !wanted.contains(directory) {
+    for (directory, source) in directorySources {
+      // No longer wanted, or no longer the directory at that path (removed, or removed and made again).
+      var info = stat()
+      let current = stat(directory, &info) == 0 ? FileIdentity(info) : nil
+      guard !wanted.contains(directory) || current != directoryIdentities[directory] else { continue }
       source.cancel()
       directorySources[directory] = nil
+      directoryIdentities[directory] = nil
     }
     for directory in wanted where directorySources[directory] == nil {
       let fd = open(directory, O_EVTONLY)
       guard fd >= 0 else { continue }
+      var info = stat()
+      guard fstat(fd, &info) == 0 else {
+        close(fd)
+        continue
+      }
       let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: queue)
       source.setEventHandler { [weak self] in self?.directoryChanged() }
       source.setCancelHandler { close(fd) }
       source.resume()
       directorySources[directory] = source
+      directoryIdentities[directory] = FileIdentity(info)
     }
   }
 
-  /// An entry changed in a watched directory: the link may lead elsewhere now, and a different file (or none) at the
-  /// path is a replaced, recreated or deleted file.
+  /// An entry changed in a watched directory, or the once-a-second check is due: the link may lead elsewhere now, and
+  /// a different file (or none) at the path is a replaced, recreated or deleted file.
   private func directoryChanged() {
+    guard !isStopped else { return }
     watchDirectories()
     var info = stat()
     let current = stat(path, &info) == 0 ? FileIdentity(info) : nil

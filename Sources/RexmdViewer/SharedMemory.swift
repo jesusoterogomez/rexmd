@@ -8,9 +8,10 @@ private let sharedTileCounter = OSAllocatedUnfairLock(initialState: UInt64(0))
 /// Makes a POSIX shared memory object of `widthPx * heightPx * 4` bytes, has `fill` write its pixels, and returns its
 /// name, for `Kitty.transmitShared`. The terminal unlinks the object once it has read it.
 ///
-/// Names are `/rexmd-<pid>-<n>`, well under macOS's 31-character limit. A failure is logged to `ViewerLog` and the
-/// name is returned all the same: the terminal then answers the transmission with an error, which the viewer logs.
-public func makeSharedTile(widthPx: Int, heightPx: Int, fill: (UnsafeMutableRawPointer) -> Void) -> String {
+/// Names are `/rexmd-<pid>-<n>`, well under macOS's 31-character limit. Each name is noted for the crash handler
+/// (`rexmd_crash_note_shm`) as soon as the object exists, so a crash while `fill` runs still unlinks it. A failure is
+/// logged to `ViewerLog` and returns nil, with nothing left behind.
+public func makeSharedTile(widthPx: Int, heightPx: Int, fill: (UnsafeMutableRawPointer) -> Void) -> String? {
   let number = sharedTileCounter.withLock { counter -> UInt64 in
     counter += 1
     return counter
@@ -25,27 +26,30 @@ public func makeSharedTile(widthPx: Int, heightPx: Int, fill: (UnsafeMutableRawP
   }
   guard fd >= 0 else {
     ViewerLog.write("shm_open \(name) failed: \(String(cString: strerror(errno)))")
-    return name
+    return nil
   }
+  rexmd_crash_note_shm(name)
   defer { close(fd) }
   guard ftruncate(fd, off_t(bytes)) == 0 else {
     ViewerLog.write("ftruncate \(name) failed: \(String(cString: strerror(errno)))")
-    _ = rexmd_shm_unlink(name)
-    return name
+    unlinkSharedTile(name)
+    return nil
   }
   guard let memory = mmap(nil, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0), memory != MAP_FAILED else {
     ViewerLog.write("mmap \(name) failed: \(String(cString: strerror(errno)))")
-    _ = rexmd_shm_unlink(name)
-    return name
+    unlinkSharedTile(name)
+    return nil
   }
   fill(memory)
   munmap(memory, bytes)
   return name
 }
 
-/// Removes a shared memory object's name; a name already removed (the terminal read it) is not an error.
+/// Removes a shared memory object's name and forgets it for the crash handler; a name already removed (the terminal
+/// read it) is not an error.
 public func unlinkSharedTile(_ name: String) {
   _ = rexmd_shm_unlink(name)
+  rexmd_crash_forget_shm(name)
 }
 
 /// The shared memory objects handed to the terminal that it may not have read yet.

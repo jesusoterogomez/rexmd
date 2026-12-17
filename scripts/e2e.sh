@@ -98,6 +98,42 @@ open_viewer() {
     || fail "$2" "a first paint within 5 s (keep the Rex window visible while this runs)" "firstPaintMs null"
 }
 
+# Opens a pane that waits until Rex gives it its real size and keeps it for 0.3 s, then starts the viewer on file $1
+# for check $2 as a new process, and waits for its first paint. The viewer's firstPaintMs then counts from its own
+# start in a pane that already has its size, as the 150 ms budget is meant.
+open_viewer_in_sized_pane() {
+  opened=$((opened + 1))
+  state="$tmp/state-$opened.json"
+  local out anchor_args=() waiter="$tmp/wait-for-size.sh"
+  [ -n "${REX_BLOCK:-}" ] && anchor_args=(-b "$REX_BLOCK")
+  printf '%s\n' \
+    'last=""; steady=0' \
+    'while [ "$steady" -lt 6 ]; do' \
+    '  size=$(stty size)' \
+    '  if [ "$size" != "24 80" ] && [ "$size" = "$last" ]; then steady=$((steady + 1)); else steady=0; fi' \
+    '  last=$size; sleep 0.05' \
+    'done' \
+    '"$@"' >"$waiter"
+  out=$(rex run --split right ${anchor_args[@]+"${anchor_args[@]}"} --focus=false --label rexmd-e2e --json -c "$root" \
+    --shell none -- /bin/sh "$waiter" "$bin" view "$1" --debug-state "$state") \
+    || fail "$2" "rex run to open a pane" "an error"
+  opened_at=$(now)
+  block=$(printf '%s' "$out" | jq -r '.block_ids[0]')
+  anchor=$(printf '%s' "$out" | jq -r '.anchor_id')
+  local until
+  until=$(deadline 5)
+  pid=""
+  while [ -z "$pid" ]; do
+    # The viewer's own process, not the waiting shell whose arguments name the same state file.
+    pid=$(pgrep -f -- "^$bin view .*$state" | head -n 1)
+    [ -n "$pid" ] && break
+    past "$until" && fail "$2" "a viewer started once the pane had its size, within 5 s" "none"
+    sleep 0.05
+  done
+  wait_until '.firstPaintMs != null' 5 \
+    || fail "$2" "a first paint within 5 s (keep the Rex window visible while this runs)" "firstPaintMs null"
+}
+
 # Closes the viewer pane, waits for its process to end, and stops the process if it outlives its pane.
 close_viewer() {
   [ -n "$block" ] || return 0
@@ -182,6 +218,14 @@ expect "$check" '.firstPaintAfterSizeMs != null and .firstPaintAfterSizeMs < 150
   'firstPaintAfterSizeMs < 150' '.firstPaintAfterSizeMs'
 ok "$check: $(st '.firstPaintAfterSizeMs | round') ms after the real size (budget 150 ms);" \
   "$(st '.firstPaintMs | round') ms after the process started, including the new pane's wait for its size"
+close_viewer
+
+# Goal 3 as written: 150 ms from the process starting, in a pane that already has its size, so reading and parsing
+# the file count too.
+check="first paint from start"
+open_viewer_in_sized_pane "$two_thousand" "$check"
+expect "$check" '.firstPaintMs != null and .firstPaintMs < 150' 'firstPaintMs < 150' '.firstPaintMs'
+ok "$check: $(st '.firstPaintMs | round') ms from the process starting in a pane that had its size (budget 150 ms)"
 close_viewer
 
 check="large file"
@@ -354,6 +398,16 @@ rss_mb=$(ps -o rss= -p "$pid" | awk '{ printf "%.0f", $1 / 1024 }')
 [ "$rss_mb" -lt 400 ] || fail "$check" "RSS under 400 MB after scrolling end to end" "$rss_mb MB"
 echo "ok   RSS after scrolling end to end (offset $offset of page $end_height): $rss_mb MB (limit 400 MB)"
 held=$((held + 1))
+
+# Goal 4, over the frames of that paging that moved the view on the laid-out page (frames that ran a layout step are
+# left out): frame-path work, from a frame's start to the end of its write, including any tile it made.
+check="frame work"
+expect "$check" '.frameWork.frames >= 100' 'at least 100 measured frames' '.frameWork'
+expect "$check" '.frameWork.medianMs < 2' 'median frame work under 2 ms' '.frameWork'
+expect "$check" '.frameWork.p99Ms < 4' 'p99 frame work under 4 ms' '.frameWork'
+echo "ok   frame work over $(st '.frameWork.frames') frames that moved the view: median $(st '.frameWork.medianMs') ms" \
+  "(limit 2 ms), p99 $(st '.frameWork.p99Ms') ms (limit 4 ms), longest $(st '.frameWork.maxMs') ms (not limited)"
+held=$((held + 2))
 close_viewer
 
 echo "performance: $held limits held"

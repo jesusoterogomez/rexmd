@@ -1,4 +1,5 @@
 import AppKit
+import os
 
 /// An image in the page, at a size fixed when its text is built and decoded only once it is first drawn.
 ///
@@ -33,6 +34,9 @@ final class ImageAttachmentCell: NSTextAttachmentCell {
   private let alt: NSAttributedString
   /// Decodes the image; dropped once the decode starts, so whatever it holds is released with it.
   private var decode: (@Sendable () -> CGImage?)?
+  /// Set when the cell is freed, so a decode still queued for it (its page was replaced, as on every frame of a
+  /// resize drag) is skipped instead of holding up the decodes of the page now shown.
+  private let freed = OSAllocatedUnfairLock(initialState: false)
 
   /// The size an image of `natural` pixels is shown at, in device pixels: its natural size, one image pixel per
   /// point, scaled down, keeping its aspect ratio, to at most `maximumWidth` wide and `maximumHeight` tall, in
@@ -64,15 +68,18 @@ final class ImageAttachmentCell: NSTextAttachmentCell {
     fatalError("ImageAttachmentCell is not archived")
   }
 
+  deinit {
+    freed.withLock { $0 = true }
+  }
+
   /// Returns once every decode started before the call has finished and its result has reached its cell, for tests.
   ///
   /// The queue decodes one image at a time, in order, and each decode queues its hand-back on the main queue before
   /// the next starts. A block queued behind them on the decode queue that queues a hop to the main queue therefore
-  /// runs after all of those hand-backs, however long the main thread is busy meanwhile; no clock is involved.
+  /// runs after all of those hand-backs, however long the main thread is busy meanwhile; no clock is involved. A
+  /// cancelled task (a test's `.timeLimit` running out) returns at once instead of hanging the run.
   static func waitForStartedDecodes() async {
-    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-      queue.async { DispatchQueue.main.async { done.resume() } }
-    }
+    await OnceWaiter.wait { resume in queue.async { DispatchQueue.main.async { resume() } } }
   }
 
   /// Whether the decode has started and not finished.
@@ -127,7 +134,9 @@ final class ImageAttachmentCell: NSTextAttachmentCell {
     let width = Int(size.width), height = Int(size.height)
     // Weak, so a cell freed before its decode finishes is simply not told.
     let finish: @MainActor (CGImage?) -> Void = { [weak self] bitmap in self?.finish(bitmap) }
+    let freed = freed
     Self.queue.async {
+      guard !freed.withLock({ $0 }) else { return }
       let bitmap = decode().flatMap { Self.resample($0, width: width, height: height) }
       DispatchQueue.main.async { finish(bitmap) }
     }
@@ -149,5 +158,44 @@ final class ImageAttachmentCell: NSTextAttachmentCell {
     context.interpolationQuality = .high
     context.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
     return context.makeImage()
+  }
+}
+
+/// A wait that ends when something calls back or when the waiting task is cancelled, whichever comes first, so a
+/// `.timeLimit` on a test can end a wait for a callback that never comes.
+final class OnceWaiter: Sendable {
+  private struct State {
+    var waiter: CheckedContinuation<Void, Never>?
+    var isOver = false
+  }
+  private let state = OSAllocatedUnfairLock(initialState: State())
+
+  /// Calls `start` with a function that ends the wait, callable from any thread and more than once, and returns once
+  /// it is called or the task is cancelled. Returns whether it was called rather than cancelled.
+  @discardableResult static func wait(
+    isolation: isolated (any Actor)? = #isolation, _ start: (@escaping @Sendable () -> Void) -> Void
+  ) async -> Bool {
+    let once = OnceWaiter()
+    await withTaskCancellationHandler {
+      await withCheckedContinuation { waiter in
+        let isOver = once.state.withLock { state -> Bool in
+          if !state.isOver { state.waiter = waiter }
+          return state.isOver
+        }
+        if isOver { waiter.resume() } else { start { once.end() } }
+      }
+    } onCancel: {
+      once.end()
+    }
+    return !Task.isCancelled
+  }
+
+  private func end() {
+    let waiter = state.withLock { state -> CheckedContinuation<Void, Never>? in
+      state.isOver = true
+      defer { state.waiter = nil }
+      return state.waiter
+    }
+    waiter?.resume()
   }
 }

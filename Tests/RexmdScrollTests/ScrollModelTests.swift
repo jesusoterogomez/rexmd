@@ -443,6 +443,17 @@ func claim(_ m: inout ScrollModel, delta: Double, at t: Double) {
     #expect(g.offset == 4000)
   }
 
+  /// Layout finding more page during a pull past the bottom moves the bottom down: the page stays under the fingers.
+  @Test func growingMaxOffsetDuringAPullKeepsThePage() {
+    var m = model(); m.jump(to: 10_000, animated: false)
+    claim(&m, delta: 10, at: 0)
+    for i in 1...10 { m.nativeScroll(deltaPx: 30, phase: .changed, momentum: .none, at: 0.02 + Double(i) * 0.008) }
+    let pulled = m.offset
+    #expect(pulled > 10_000)
+    m.maxOffset = 10_000 + (pulled - 10_000) / 2
+    #expect(m.offset == pulled)
+  }
+
   @Test func shrinkingMaxOffsetWithFingersDownLeavesNoBigGap() {
     var m = model(); m.jump(to: 9000, animated: false)
     claim(&m, delta: 10, at: 0)

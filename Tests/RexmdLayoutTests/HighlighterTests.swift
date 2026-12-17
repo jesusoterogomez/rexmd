@@ -111,14 +111,16 @@ import Testing
 
   /// A highlight that runs past the watchdog limit is abandoned with no tokens; later requests are served by a
   /// fresh highlighter.
-  @Test func watchdogAbandonsASlowHighlight() async {
+  @Test(.timeLimit(.minutes(1))) func watchdogAbandonsASlowHighlight() async {
     let gate = DispatchSemaphore(value: 0)
     let store = HighlightStore(
       watchdogLimit: .milliseconds(200), beforeHighlight: { _, code in if code == "// slow" { gate.wait() } })
-    // The gate opens only when the test ends, so without the watchdog the second request would never be served.
+    // The gate opens only when the test ends, so without the watchdog the second request would never be served; the
+    // time limit then fails the test instead of hanging the run.
     defer { gate.signal() }
     store.request(language: "swift", code: "// slow") {}
-    await withCheckedContinuation { done in store.request(language: "swift", code: "let a = 1") { done.resume() } }
+    let served = await OnceWaiter.wait { end in store.request(language: "swift", code: "let a = 1") { end() } }
+    #expect(served, "the request behind the slow one was never served")
     #expect(store.tokens(language: "swift", code: "// slow") == [])
     #expect(store.tokens(language: "swift", code: "let a = 1")?.isEmpty == false)
   }
@@ -215,7 +217,7 @@ import Testing
 
   /// Applying many tokens is spread over calls of about 1.5 ms; the page calls `onHighlightsReady` again while some
   /// are left.
-  @MainActor @Test func applyingALargeBlockIsSpreadOverCalls() async {
+  @MainActor @Test(.timeLimit(.minutes(1))) func applyingALargeBlockIsSpreadOverCalls() async {
     let code = (0..<3_900).map { "\($0 % 10)+1;" }.joined(separator: "\n")
     #expect((code as NSString).length < HighlightStore.maximumCodeLength)
     let store = HighlightStore()
@@ -223,13 +225,18 @@ import Testing
       preview: parseMarkdown(Data("```swift\n\(code)\n```\n".utf8)), theme: .fallbackDark,
       metrics: LayoutMetrics(widthPx: 1200, scale: 2, zoom: 1), images: NoImages(), highlights: store)
     p.ensureLayout(throughY: .infinity)
-    await withCheckedContinuation { done in store.request(language: "swift", code: code) { done.resume() } }
+    await OnceWaiter.wait { end in store.request(language: "swift", code: code) { end() } }
+    // The first call stops part-way and asks to be called again; waited for, not slept on.
+    var callAgain: (@Sendable () -> Void)?
     var recalls = 0
-    p.onHighlightsReady = { recalls += 1 }
+    p.onHighlightsReady = {
+      recalls += 1
+      callAgain?()
+    }
     var calls = 0
     while !p.applyPendingHighlights().isEmpty { calls += 1 }
     #expect(calls >= 2)
-    try? await Task.sleep(for: .milliseconds(50))
+    if recalls == 0 { await OnceWaiter.wait { end in callAgain = end } }
     #expect(recalls >= 1)
     // The last lines are coloured too.
     let ctx = bitmap(width: 1200, height: 200)

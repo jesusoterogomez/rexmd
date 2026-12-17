@@ -49,6 +49,32 @@ import os
     }
   }
 
+  @Test func animatedGifShowsItsFirstFrame() throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    // Two frames: red, then blue.
+    let url = directory.appendingPathComponent("two-frames.gif")
+    let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.gif.identifier as CFString, 2, nil))
+    for (r, b) in [(255, 0), (0, 255)] {
+      let context = try #require(
+        CGContext(
+          data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+      context.setFillColor(CGColor(srgbRed: CGFloat(r) / 255, green: 0, blue: CGFloat(b) / 255, alpha: 1))
+      context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+      CGImageDestinationAddImage(destination, try #require(context.makeImage()), nil)
+    }
+    try #require(CGImageDestinationFinalize(destination))
+    let image = try #require(FileImageProvider(baseDirectory: directory).image(source: "two-frames.gif"))
+    var pixel = [UInt8](repeating: 0, count: 4)
+    let reader = try #require(
+      CGContext(
+        data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    reader.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+    #expect(pixel[0] > 200 && pixel[2] < 50, "the first (red) frame, got \(pixel)")
+  }
+
   @Test func imageSourcesResolveLikeLinks() throws {
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -174,6 +200,29 @@ import os
     #expect(freedCell == nil)
     // The decode finishes and reports to a cell that no longer exists.
     try await Task.sleep(for: .milliseconds(300))
+  }
+
+  /// A page replaced before its queued decodes ran (every frame of a resize drag) costs no decoding.
+  @MainActor @Test(.timeLimit(.minutes(1))) func queuedDecodeOfAFreedPageIsSkipped() async throws {
+    let gate = DispatchSemaphore(value: 0)
+    // Page A's decode holds the decode queue until the gate opens.
+    let held = Page(
+      preview: parseMarkdown(Data("![t](pixel.png)\n".utf8)), theme: .fallbackDark,
+      metrics: LayoutMetrics(widthPx: 1200, scale: 2, zoom: 1), images: GatedImages(directory: fixturesDirectory, gate: gate),
+      highlights: HighlightStore())
+    held.draw(rect: CGRect(x: 0, y: 0, width: 1200, height: 512), in: bitmap(width: 1200, height: 512))
+    let images = CountingImages(directory: fixturesDirectory)
+    autoreleasepool {
+      let freed = Page(
+        preview: parseMarkdown(Data("![t](pixel.png)\n".utf8)), theme: .fallbackDark,
+        metrics: LayoutMetrics(widthPx: 1200, scale: 2, zoom: 1), images: images, highlights: HighlightStore())
+      freed.draw(rect: CGRect(x: 0, y: 0, width: 1200, height: 512), in: bitmap(width: 1200, height: 512))
+      #expect(freed.isDecodingImages)
+    }
+    gate.signal()
+    await ImageAttachmentCell.waitForStartedDecodes()
+    #expect(images.decodedSizes.isEmpty)
+    #expect(held.takeReadyImageRects().count == 1)
   }
 
   @MainActor @Test func imageThatFailsToDecodeShowsAltText() async {
@@ -392,6 +441,27 @@ private final class CountingImages: SizingImageProviding {
   private func record(_ image: CGImage?) -> CGImage? {
     decoded.withLock { $0.append(image.map { CGSize(width: $0.width, height: $0.height) } ?? .zero) }
     return image
+  }
+}
+
+/// Images from a directory whose decodes wait for `gate` to open.
+private final class GatedImages: SizingImageProviding {
+  private let files: FileImageProvider
+  private let gate: DispatchSemaphore
+
+  init(directory: URL, gate: DispatchSemaphore) {
+    files = FileImageProvider(baseDirectory: directory)
+    self.gate = gate
+  }
+
+  func image(source: String) -> CGImage? { files.image(source: source) }
+
+  func naturalSize(source: String) -> CGSize? { files.naturalSize(source: source) }
+
+  func image(source: String, pixelSize: CGSize) -> CGImage? {
+    gate.wait()
+    gate.signal()
+    return files.image(source: source, pixelSize: pixelSize)
   }
 }
 

@@ -74,8 +74,8 @@ public enum ChromeRenderer {
   }
 
   /// The bytes of `image` to transmit to the terminal: RGBA, top row first, four bytes per pixel, with straight (not
-  /// premultiplied) alpha, as kitty's `f=32` expects. Each colour channel is divided by the pixel's alpha with
-  /// rounding; a fully transparent pixel is all zeros.
+  /// premultiplied) alpha, as kitty's `f=32` expects. Each colour channel of a partly transparent pixel is divided by
+  /// its alpha, with rounding; a fully transparent pixel is left as drawn, which is all zeros in premultiplied form.
   public static func straightRGBA(_ image: CGImage) -> [UInt8] {
     let context = topDownContext(data: nil, widthPx: image.width, heightPx: image.height)
     // Undo the flip, so the image's top row lands first in memory.

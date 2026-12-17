@@ -235,7 +235,9 @@ public final class Page {
   /// from earlier ones to take about 70 % of the budget and a build step stops there, and another step starts only
   /// while twice the last step's time is left, so a call usually makes one step and stays within the budget unless a
   /// step costs more than expected. The first step always runs, and a single top-level block is never split, so one
-  /// very large block can still overrun. Returns true when the page is complete.
+  /// very large block can still overrun. An append step is not sized to the budget: it adds all `appendLines` source
+  /// lines at once, measured at 1.9 to 6.2 ms on large.md, so a call that appends overruns a 1.5 ms budget. Returns
+  /// true when the page is complete.
   @discardableResult public func continueLayout(budget: Duration) -> Bool {
     let clock = ContinuousClock()
     let deadline = clock.now.advanced(by: budget)
@@ -298,7 +300,8 @@ public final class Page {
 
   /// The source line shown at page position `y`; a block's top shows that block.
   ///
-  /// Exact for `y` above `laidOutHeightPx`; otherwise an estimate that changes as layout proceeds.
+  /// Exact for `y` in a block laid out whole, above `laidOutHeightPx`. Inside a block that crosses `laidOutHeightPx`,
+  /// or below it, an estimate that changes as layout proceeds.
   public func sourceLine(atY y: Double) -> Int {
     guard !spans.isEmpty else { return 1 }
     // A hair below `y`, so a position from `y(forSourceLine:)` maps back despite rounding.

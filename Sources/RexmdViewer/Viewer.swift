@@ -38,8 +38,8 @@ import RexmdTerminal
   private var scale = DisplayScale.fallback
   private var lastScaleCheck = -Double.infinity
   private var isMeasuringScale = false
-  /// A scale measured off the main thread, applied by the next frame.
-  private var measuredScale: Double?
+  /// A scale check finished off the main thread, for the next frame: `.some(nil)` when it found no Rex window.
+  private var finishedScaleCheck: Double??
   private var tooSmall = false
 
   // Pages, by `ViewMode.pageIndex`; built when first shown, for `pagesBuiltFor`.
@@ -60,6 +60,7 @@ import RexmdTerminal
   /// Cached tiles on screen whose pixels changed (highlighting, images): made again under a new id when next placed.
   private var staleTiles: Set<TileKey> = []
   private var tileRetry = TileRetry()
+  private var chromeRetry = LossRetry<ChromePart>()
   private var bar = ChromeSlot<BarSpec>()
   private var progress = ChromeSlot<ProgressSpec>()
   private var thumb = ChromeSlot<ThumbSpec>()
@@ -115,7 +116,13 @@ import RexmdTerminal
   private var realSizeSeenAt: Double?
   private var firstPaintAfterSizeMs: Double?
   private var longestFrameGap = 0.0
+  /// Frame-path work of frames that moved the view; whether this frame counts, and whether it wrote a moved view.
+  private var frameWork = FrameWorkStats()
+  private var frameIsMeasured = false
+  private var frameMovedView = false
   private var loggedHighlightError = false
+  /// `REXMD_DEBUG_CRASH`, for testing the crash handler: the viewer crashes this way right after its first paint.
+  private let debugCrash = ProcessInfo.processInfo.environment["REXMD_DEBUG_CRASH"]
 
   static let tileBudgetBytes = 64_000_000
 
@@ -127,18 +134,20 @@ import RexmdTerminal
   }
 
   /// Runs until Ctrl-C, SIGINT, SIGTERM, SIGHUP or the end of input, then restores the terminal and exits. A file
-  /// that cannot be read exits with status 1 before touching the terminal.
+  /// that cannot be read at start (deleted, or no permission) shows `File not found` until it can be, as one that
+  /// goes away later does.
   public func run() -> Never {
     startTime = processStartTime()
-    let data: Data
+    // Watched from before the read, so no change after it is missed; one just before it only reads the file again.
+    fileWatcher = FileWatcher(url: file) { [weak self] in self?.fileChanged() }
+    let data: Data?
     do {
       data = try Data(contentsOf: file)
     } catch {
-      FileHandle.standardError.write(Data("rexmd: cannot read \(file.path): \(error.localizedDescription)\n".utf8))
-      exit(1)
+      ViewerLog.write("cannot read \(file.path): \(error.localizedDescription)")
+      data = nil
+      fileMissing = true
     }
-    // Watched from right after the read, so no change after it is missed.
-    fileWatcher = FileWatcher(url: file) { [weak self] in self?.fileChanged() }
     launchScale.start()
     terminal.enter()
     // Asked before parsing, so the colours are usually in before the gate opens.
@@ -147,7 +156,7 @@ import RexmdTerminal
     startSignalSources()
     // The gate's wait starts now: the file is parsed, and the page built, while it waits for a stable size.
     _ = gate.observe(PaneSize.read(fd: STDOUT_FILENO), at: monotonicSeconds())
-    document = parseMarkdown(data)
+    if let data { document = parseMarkdown(data) }
 
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
@@ -234,16 +243,17 @@ import RexmdTerminal
           DispatchQueue.main.async {
             MainActor.assumeIsolated {
               self?.isMeasuringScale = false
-              self?.measuredScale = measured
+              self?.finishedScaleCheck = .some(measured)
             }
           }
         }
       }
       var scaleChanged = false
-      if let measuredScale {
-        self.measuredScale = nil
-        scaleChanged = measuredScale != scale
-        scale = measuredScale
+      if let check = finishedScaleCheck {
+        finishedScaleCheck = nil
+        let next = DisplayScale.afterCheck(current: scale, measured: check)
+        scaleChanged = next != scale
+        scale = next
       }
       // A changed scale is handled exactly like a changed pane size.
       if let size = PaneSize.read(fd: STDOUT_FILENO), scaleChanged || size != geometry?.pane {
@@ -256,19 +266,25 @@ import RexmdTerminal
       if scheduler.follower.isFollowing { readerPlace.forget() }
       // No idle layout of pages about to be replaced, nor in the frame that first shows input.
       let layoutStart = monotonicSeconds()
-      scheduler.frame(
+      let ranLayout = scheduler.frame(
         page: page, other: pages[1 - mode.pageIndex], scroll: &scroll, viewHeightPx: geometry.viewHeightPx,
         needsCatchUp: needsCatchUp || readerPlace.isPending,
         isIdle: lastTickWasIdle && !scroll.isAnimating && incoming == nil && !inputSinceLastTick, at: t)
       settlePendingPlace()
       // Layout of incoming pages shares the frame's layout time with the shown page's, which comes first.
       stepIncoming(at: t, layoutSeconds: Self.incomingLayoutSeconds - (monotonicSeconds() - layoutStart))
+      // Frames that lay out pages are left out of the frame-work figures, as urgent layout has its own allowance.
+      frameIsMeasured = !ranLayout && incoming == nil
       draw(at: t)
+    } else {
+      frameIsMeasured = false
     }
     inputSinceLastTick = false
     terminal.write(pending)
     pending = ""
+    if frameIsMeasured, frameMovedView { frameWork.record(seconds: monotonicSeconds() - t) }
     writeDebugState(at: t)
+    if let debugCrash, firstPaintMs != nil { crashForTesting(debugCrash) }
   }
 
   /// Builds the page for `size` before the gate opens. Nothing is drawn.
@@ -503,11 +519,13 @@ import RexmdTerminal
   }
 
   private func draw(at t: Double) {
+    frameMovedView = false
     guard let geometry, let layout = chromeLayout, let page = activePage else { return }
     _ = scroll.step(to: t)
     // The page at `clampedOffset`, shifted by `overscroll`.
     let offset = Int((scroll.clampedOffset + scroll.overscroll).rounded())
-    if let lastDrawnOffset, lastDrawnOffset != offset { scrollbar.noteScroll(at: t) }
+    let movesView = lastDrawnOffset.map { $0 != offset } ?? false
+    if movesView { scrollbar.noteScroll(at: t) }
     lastDrawnOffset = offset
 
     let pageIndex = mode.pageIndex
@@ -545,19 +563,19 @@ import RexmdTerminal
 
     // Chrome.
     let paneWidth = geometry.pane.widthPx
-    show(&bar, BarSpec(widthPx: paneWidth, heightPx: layout.barHeightPx, path: shownPath, mode: mode, theme: theme, scale: scale)) {
+    show(&bar, .bar, BarSpec(widthPx: paneWidth, heightPx: layout.barHeightPx, path: shownPath, mode: mode, theme: theme, scale: scale), at: t) {
       ChromeRenderer.bar(layout: layout, widthPx: $0.widthPx, path: $0.path, mode: $0.mode, theme: $0.theme, scale: $0.scale)
     }
     let progressSpec = layout.progressHeightPx > 0
       ? ProgressSpec(widthPx: paneWidth, heightPx: layout.progressHeightPx, theme: theme) : nil
-    show(&progress, progressSpec) {
+    show(&progress, .progress, progressSpec, at: t) {
       ChromeRenderer.progressStrip(widthPx: $0.widthPx, heightPx: $0.heightPx, theme: $0.theme)
     }
     let thumbLength = thumbLengthPx(of: page)
     let thumbTop = scrollbar.thumbTopPx(offset: scroll.clampedOffset, maxOffset: scroll.maxOffset, thumbLength: thumbLength)
     let thumbSpec = fileMissing
       ? nil : ThumbSpec(lengthPx: thumbLength, opacityStep: scrollbar.opacityStep(at: t), theme: theme, scale: scale)
-    show(&thumb, thumbSpec) {
+    show(&thumb, .thumb, thumbSpec, at: t) {
       ChromeRenderer.thumb(lengthPx: $0.lengthPx, scale: $0.scale, theme: $0.theme, opacityStep: $0.opacityStep)
     }
     guard let barID = bar.imageID else { return }
@@ -588,6 +606,7 @@ import RexmdTerminal
       pending = output
       placedTiles = placed
       lastFrame = key
+      frameMovedView = movesView
       if firstPaintMs == nil, !slices.isEmpty, let startTime {
         firstPaintMs = (Date().timeIntervalSince1970 - startTime) * 1000
         firstPaintAfterSizeMs = realSizeSeenAt.map { (monotonicSeconds() - $0) * 1000 }
@@ -622,12 +641,18 @@ import RexmdTerminal
   /// Draws tile `key` into shared memory and queues its transmission under a new image id.
   private func makeTile(_ key: TileKey, protecting protected: Set<TileKey>, at t: Double) {
     guard let page = pages[key.page], let widthPx = pagesBuiltFor?.widthPx else { return }
-    // Nil once the viewer is leaving: nothing more is made.
+    // Nil once the viewer is leaving, when nothing more is made, or when the shared memory could not be made, which
+    // counts as a loss so a failing system is not asked every frame.
     guard
       let name = terminal.share(widthPx: widthPx, heightPx: TileRasterizer.tileHeightPx, at: t, fill: { buffer in
         TileRasterizer.draw(page: page, index: key.index, widthPx: widthPx, into: buffer)
       })
-    else { return }
+    else {
+      if tileRetry.failed(key, at: t) {
+        ViewerLog.write("tile \(key.index) of page \(key.page) cannot be made; retrying it every 2 s")
+      }
+      return
+    }
     let id = newImageID()
     pending += Kitty.transmitShared(id: id, width: widthPx, height: TileRasterizer.tileHeightPx, shmName: name)
     staleTiles.remove(key)
@@ -637,19 +662,34 @@ import RexmdTerminal
     }
   }
 
-  /// Uploads `spec`'s image into `slot` when it changed, deleting the image it replaces.
-  private func show<Spec: Equatable>(_ slot: inout ChromeSlot<Spec>, _ spec: Spec?, render: (Spec) -> CGImage) {
+  /// Uploads `spec`'s image into `slot` when it changed, deleting the image it replaces. While `part` is paused
+  /// (`chromeRetry`) the slot keeps what it holds.
+  private func show<Spec: Equatable>(
+    _ slot: inout ChromeSlot<Spec>, _ part: ChromePart, _ spec: Spec?, at t: Double, render: (Spec) -> CGImage
+  ) {
+    guard spec == nil || chromeRetry.mayMake(part, at: t) else { return }
     let (upload, delete) = slot.show(spec) { newImageID() }
     if let delete { pending += Kitty.deleteImage(id: delete) }
     guard let upload, let spec else { return }
     let image = render(spec)
     let bytes = ChromeRenderer.straightRGBA(image)
     guard
-      let name = terminal.share(widthPx: image.width, heightPx: image.height, at: monotonicSeconds(), fill: { buffer in
+      let name = terminal.share(widthPx: image.width, heightPx: image.height, at: t, fill: { buffer in
         bytes.withUnsafeBytes { buffer.copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
       })
-    else { return }
+    else {
+      _ = slot.forget(imageID: upload)
+      chromeLost(part, at: t, reason: "cannot be made")
+      return
+    }
     pending += Kitty.transmitShared(id: upload, width: image.width, height: image.height, shmName: name)
+  }
+
+  /// Chrome image `part` was lost or could not be made: re-uploads pause after repeated losses, logged once.
+  private func chromeLost(_ part: ChromePart, at t: Double, reason: String) {
+    if chromeRetry.failed(part, at: t) {
+      ViewerLog.write("the \(part) image \(reason); retrying it every 2 s")
+    }
   }
 
   private func newImageID() -> UInt32 {
@@ -748,7 +788,9 @@ import RexmdTerminal
       }
       lastFrame = nil
     case .chromeGone:
-      _ = bar.forget(imageID: id) || progress.forget(imageID: id) || thumb.forget(imageID: id)
+      let part: ChromePart? =
+        bar.forget(imageID: id) ? .bar : progress.forget(imageID: id) ? .progress : thumb.forget(imageID: id) ? .thumb : nil
+      if let part { chromeLost(part, at: monotonicSeconds(), reason: "keeps being lost (\(message))") }
       lastFrame = nil
     case .unknownGone: lastFrame = nil
     }
@@ -773,8 +815,23 @@ import RexmdTerminal
       followingEnd: scheduler.follower.isFollowing, longestFrameGapMs: (longestFrameGap * 1000).rounded(),
       lastEndFollowMs: scheduler.follower.lastDuration.map { ($0 * 1000).rounded() }, fileMissing: fileMissing,
       background: String(format: "#%02x%02x%02x", theme.background.r, theme.background.g, theme.background.b),
-      replacing: incoming != nil, lastSwapMs: lastSwapMs, firstPaintAfterSizeMs: firstPaintAfterSizeMs)
+      replacing: incoming != nil, lastSwapMs: lastSwapMs, firstPaintAfterSizeMs: firstPaintAfterSizeMs,
+      frameWork: frameWork.summary)
     debugWriter?.update(state, at: t)
+  }
+}
+
+/// Crashes the process `kind` way: `abort` (SIGABRT), `segv` (a bad memory access), or else a Swift trap. Only for
+/// testing the crash handler through `REXMD_DEBUG_CRASH`.
+private func crashForTesting(_ kind: String) -> Never {
+  switch kind {
+  case "abort":
+    abort()
+  case "segv":
+    UnsafeMutablePointer<Int>(bitPattern: 8)!.pointee = 1
+    fatalError("unreachable")
+  default:
+    fatalError("REXMD_DEBUG_CRASH")
   }
 }
 

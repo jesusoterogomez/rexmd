@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import RexmdDocument
-// Testable only for `ImageAttachmentCell.waitForStartedDecodes()`, an internal test hook.
+// Testable only for `ImageAttachmentCell.waitForStartedDecodes()` and `OnceWaiter`, internal test hooks.
 @testable import RexmdLayout
 import RexmdRender
 import RexmdTerminal
@@ -47,19 +47,21 @@ let fixturesDirectory = URL(fileURLWithPath: #filePath)
 /// Whether a page's highlight tokens have arrived, and a task waiting for them.
 @MainActor final class HighlightArrival {
   private var arrived = false
-  private var waiter: CheckedContinuation<Void, Never>?
+  private var endWait: (@Sendable () -> Void)?
 
   /// Called from `onHighlightsReady`, which may be called more than once.
   func arrive() {
     arrived = true
-    waiter?.resume()
-    waiter = nil
+    endWait?()
+    endWait = nil
   }
 
-  /// Returns once `arrive()` has been called, at once if it already has.
+  /// Returns once `arrive()` has been called, at once if it already has. A cancelled task (the test's `.timeLimit`
+  /// running out) returns too, recording an issue.
   func wait() async {
     guard !arrived else { return }
-    await withCheckedContinuation { waiter = $0 }
+    let arrivedInTime = await OnceWaiter.wait { end in endWait = end }
+    if !arrivedInTime { Issue.record("the page's highlight tokens never arrived") }
   }
 }
 

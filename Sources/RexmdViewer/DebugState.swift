@@ -34,13 +34,17 @@ public struct DebugState: Codable, Equatable {
   public var replacing: Bool
   /// Milliseconds from the latest theme or file change to its pages replacing the shown ones; nil before one.
   public var lastSwapMs: Double?
+  /// Frame-path work (Goal 4) over the frames that moved the view and ran no layout step: from the frame's start to
+  /// the end of its write, in milliseconds.
+  public var frameWork: FrameWorkSummary
 
   public init(
     mode: String, offset: Double, pageHeightPx: Int, widthPx: Int, tiles: Int, nativeEvents: Int, tooSmall: Bool,
     firstPaintMs: Double?, layoutComplete: Bool = false, followingEnd: Bool = false, longestFrameGapMs: Double = 0,
     lastEndFollowMs: Double? = nil, fileMissing: Bool = false, background: String = "", replacing: Bool = false,
-    lastSwapMs: Double? = nil, firstPaintAfterSizeMs: Double? = nil
+    lastSwapMs: Double? = nil, firstPaintAfterSizeMs: Double? = nil, frameWork: FrameWorkSummary = FrameWorkSummary()
   ) {
+    self.frameWork = frameWork
     self.firstPaintAfterSizeMs = firstPaintAfterSizeMs
     self.fileMissing = fileMissing
     self.background = background
@@ -58,6 +62,57 @@ public struct DebugState: Codable, Equatable {
     self.nativeEvents = nativeEvents
     self.tooSmall = tooSmall
     self.firstPaintMs = firstPaintMs
+  }
+}
+
+/// The frame-work figures `--debug-state` reports, in milliseconds.
+public struct FrameWorkSummary: Codable, Equatable, Sendable {
+  public var frames = 0
+  public var medianMs = 0.0
+  public var p99Ms = 0.0
+  public var maxMs = 0.0
+
+  public init(frames: Int = 0, medianMs: Double = 0, p99Ms: Double = 0, maxMs: Double = 0) {
+    self.frames = frames
+    self.medianMs = medianMs
+    self.p99Ms = p99Ms
+    self.maxMs = maxMs
+  }
+}
+
+/// Collects frame-work durations in 0.01 ms buckets up to 20 ms (longer ones in the last bucket), so recording one and
+/// summarising them both take constant time on the frame path. The median and p99 are the upper edge of the bucket
+/// holding them; the maximum is exact.
+public struct FrameWorkStats: Sendable {
+  static let bucketMs = 0.01
+  static let bucketCount = 2_000
+  private var buckets = [Int](repeating: 0, count: FrameWorkStats.bucketCount)
+  private var count = 0
+  private var maxMs = 0.0
+
+  public init() {}
+
+  public mutating func record(seconds: Double) {
+    let ms = max(0, seconds * 1000)
+    buckets[min(Self.bucketCount - 1, Int(ms / Self.bucketMs))] += 1
+    count += 1
+    maxMs = max(maxMs, ms)
+  }
+
+  public var summary: FrameWorkSummary {
+    guard count > 0 else { return FrameWorkSummary() }
+    func percentile(_ fraction: Double) -> Double {
+      let rank = max(1, Int((fraction * Double(count)).rounded(.up)))
+      var seen = 0
+      for (index, n) in buckets.enumerated() {
+        seen += n
+        if seen >= rank { return min(maxMs, Double(index + 1) * Self.bucketMs) }
+      }
+      return maxMs
+    }
+    func rounded(_ ms: Double) -> Double { (ms * 100).rounded() / 100 }
+    return FrameWorkSummary(
+      frames: count, medianMs: rounded(percentile(0.5)), p99Ms: rounded(percentile(0.99)), maxMs: rounded(maxMs))
   }
 }
 

@@ -16,7 +16,8 @@ final class LaunchScale: Sendable {
     }
   }
 
-  /// The measured scale, waiting up to 100 ms for it; `DisplayScale.fallback` if it is not there by then.
+  /// The measured scale, waiting up to 100 ms for it; `DisplayScale.fallback` if it is not there by then or no Rex
+  /// window was found.
   func value() -> Double {
     if done.wait(timeout: .now() + 0.1) == .success { done.signal() }
     return measured.withLock { $0 } ?? DisplayScale.fallback
@@ -26,23 +27,38 @@ final class LaunchScale: Sendable {
 /// Device pixels per point of the display showing the pane.
 ///
 /// Rex gives no pane position, so this takes the display holding the centre of Rex.app's frontmost window, found with
-/// `CGWindowListCopyWindowInfo`, which needs no permission for window bounds and owners. 2 when no Rex.app window is
-/// on screen or its display is not found.
+/// `CGWindowListCopyWindowInfo`, which needs no permission for window bounds and owners. Unknown (nil) when no Rex.app
+/// window is on screen (Rex hidden, minimised, on another Space or behind a full-screen app) or its display is not
+/// found: the launch then uses `fallback`, and a later check keeps the scale in use (`afterCheck`).
 public enum DisplayScale {
   static let rexBundleIdentifier = "com.superlogical.rex"
   public static let fallback = 2.0
 
-  @MainActor public static func current() -> Double { measure() }
+  /// Callable from any thread. It can take tens of milliseconds (the window list), so the viewer calls it off the main
+  /// thread.
+  public static func measure() -> Double? {
+    measure(windowBounds: frontmostRexWindowBounds, scaleAt: scale(at:))
+  }
 
-  /// `current()`, callable from any thread. It can take tens of milliseconds (the window list), so the viewer calls it
-  /// off the main thread once the first paint is done.
-  public static func measure() -> Double {
-    guard let bounds = frontmostRexWindowBounds() else { return fallback }
+  /// The scale `scaleAt` gives at the centre of the window `windowBounds` gives; nil when either gives none.
+  public static func measure(windowBounds: () -> CGRect?, scaleAt: (CGPoint) -> Double?) -> Double? {
+    guard let bounds = windowBounds() else { return nil }
+    return scaleAt(CGPoint(x: bounds.midX, y: bounds.midY))
+  }
+
+  /// The scale to use after a periodic check that measured `measured`: the measured one, or `current` when the check
+  /// found none, so a Rex window briefly off screen never rescales the page.
+  public static func afterCheck(current: Double, measured: Double?) -> Double {
+    measured ?? current
+  }
+
+  /// The backing scale of the display holding `point`, in global display coordinates; nil when there is none.
+  private static func scale(at point: CGPoint) -> Double? {
     var display: CGDirectDisplayID = 0
     var count: UInt32 = 0
-    guard CGGetDisplaysWithPoint(CGPoint(x: bounds.midX, y: bounds.midY), 1, &display, &count) == .success, count > 0,
+    guard CGGetDisplaysWithPoint(point, 1, &display, &count) == .success, count > 0,
       let mode = CGDisplayCopyDisplayMode(display), mode.width > 0
-    else { return fallback }
+    else { return nil }
     // The backing scale: device pixels across the mode over points across it.
     return (Double(mode.pixelWidth) / Double(mode.width)).rounded()
   }

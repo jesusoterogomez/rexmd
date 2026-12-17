@@ -1,3 +1,4 @@
+import CShm
 import Darwin
 import Foundation
 import RexmdTerminal
@@ -25,11 +26,20 @@ final class TerminalSession: Sendable {
   private var isLeaving: Bool { state.withLock { $0.isLeaving } }
 
   /// Raw input (no echo, no line buffering, Ctrl-C as a byte rather than a signal), then `TerminalModes.enter`.
+  ///
+  /// First installs the crash handler (`rexmd_crash_install`, CShm), for the calling thread's alternate signal stack
+  /// call it on the main thread: a trap or a crash then unlinks the shared memory, writes `TerminalModes.leave` and
+  /// restores the input mode before the process ends as a crash.
   func enter() {
+    let leave = Array(TerminalModes.leave.utf8)
+    leave.withUnsafeBufferPointer { bytes in
+      bytes.withMemoryRebound(to: CChar.self) { _ = rexmd_crash_install($0.baseAddress, $0.count) }
+    }
     var attributes = termios()
     if tcgetattr(STDIN_FILENO, &attributes) == 0 {
       let original = attributes
       state.withLock { $0.original = original }
+      rexmd_crash_set_termios(&attributes)
       cfmakeraw(&attributes)
       tcsetattr(STDIN_FILENO, TCSANOW, &attributes)
     }
@@ -46,14 +56,13 @@ final class TerminalSession: Sendable {
   }
 
   /// Makes a shared memory object with `makeSharedTile` and records it for unlinking on exit, as one step that leaving
-  /// cannot cut in two; unlinks recorded objects too old to have been read. Once leaving has begun it makes nothing and
-  /// returns nil.
+  /// cannot cut in two; unlinks recorded objects too old to have been read. Returns nil, making nothing, once leaving
+  /// has begun, and nil when the object could not be made (logged by `makeSharedTile`).
   func share(widthPx: Int, heightPx: Int, at t: Double, fill: (UnsafeMutableRawPointer) -> Void) -> String? {
     guard !isLeaving else { return nil }
     terminalLock.lock()
     defer { terminalLock.unlock() }
-    guard !isLeaving else { return nil }
-    let name = makeSharedTile(widthPx: widthPx, heightPx: heightPx, fill: fill)
+    guard !isLeaving, let name = makeSharedTile(widthPx: widthPx, heightPx: heightPx, fill: fill) else { return nil }
     for expired in state.withLock({ $0.sharedMemory.record(name, at: t) }) { unlinkSharedTile(expired) }
     return name
   }
@@ -76,16 +85,21 @@ final class TerminalSession: Sendable {
   /// terminal that never takes the leave sequence cannot keep it alive. The leave sequence is written only with the
   /// lock held, so never inside a frame: a write hung for `leaveWaitSeconds` means exiting without it, and the leave
   /// write itself gives up after `leaveWaitSeconds`. A second caller waits for the first to exit.
+  ///
+  /// It ends with `_exit`, not `exit`: it may run on the signal queue while the main thread is in AppKit or TextKit
+  /// code, which atexit handlers and static destructors running beside it could crash. Nothing needs flushing, as
+  /// every write goes through `write(2)`.
   func leaveAndExit() -> Never {
     guard let leaving = beginLeaving(wait: Self.leaveWaitSeconds) else {
       while true { pause() }
     }
     for name in leaving.names { unlinkSharedTile(name) }
+    rexmd_crash_forget_all_shm()
     if leaving.hasLock { Self.writeAll(TerminalModes.leave, within: Self.leaveWaitSeconds) }
     if var original = state.withLock({ $0.original }) {
       tcsetattr(STDIN_FILENO, TCSANOW, &original)
     }
-    exit(0)
+    _exit(0)
   }
 
   /// Writes `text` to standard output for at most `seconds`, without blocking past that on a terminal that stopped

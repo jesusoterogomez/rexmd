@@ -30,9 +30,10 @@ import Testing
   }
 
   @Test func sharedTileHoldsWhatFillWrote() throws {
-    let name = makeSharedTile(widthPx: 2, heightPx: 3) { buffer in
-      for i in 0..<24 { buffer.storeBytes(of: UInt8(i), toByteOffset: i, as: UInt8.self) }
-    }
+    let name = try #require(
+      makeSharedTile(widthPx: 2, heightPx: 3) { buffer in
+        for i in 0..<24 { buffer.storeBytes(of: UInt8(i), toByteOffset: i, as: UInt8.self) }
+      })
     defer { unlinkSharedTile(name) }
     #expect(name.hasPrefix("/rexmd-\(getpid())-") && name.count <= 31)
     // Open it as the terminal would.
@@ -45,7 +46,35 @@ import Testing
     defer { munmap(memory, 24) }
     let bytes = Array(UnsafeRawBufferPointer(start: memory, count: 24))
     #expect(bytes == (0..<24).map { UInt8($0) })
-    #expect(makeSharedTile(widthPx: 1, heightPx: 1) { _ in } != name)
+    let next = try #require(makeSharedTile(widthPx: 1, heightPx: 1) { _ in })
+    unlinkSharedTile(next)
+    #expect(next != name)
+  }
+
+  @Test func frameWorkSummaryGivesMedianP99AndMax() {
+    var stats = FrameWorkStats()
+    #expect(stats.summary == FrameWorkSummary())
+    // 98 frames of 1 ms, one of 3 ms and one of 25 ms (past the last bucket).
+    for _ in 0..<98 { stats.record(seconds: 0.001) }
+    stats.record(seconds: 0.003)
+    stats.record(seconds: 0.025)
+    let summary = stats.summary
+    #expect(summary.frames == 100)
+    #expect(abs(summary.medianMs - 1.01) < 0.011)
+    #expect(abs(summary.p99Ms - 3.01) < 0.011)
+    #expect(summary.maxMs == 25)
+  }
+
+  @Test func displayScaleUnknownWithoutARexWindowKeepsTheScaleInUse() {
+    #expect(DisplayScale.measure(windowBounds: { nil }, scaleAt: { _ in 2 }) == nil)
+    #expect(DisplayScale.measure(windowBounds: { CGRect(x: 0, y: 0, width: 100, height: 100) }, scaleAt: { _ in nil }) == nil)
+    let window = CGRect(x: 2000, y: 100, width: 800, height: 600)
+    var askedAt: CGPoint?
+    #expect(DisplayScale.measure(windowBounds: { window }, scaleAt: { askedAt = $0; return 1 }) == 1)
+    #expect(askedAt == CGPoint(x: 2400, y: 400))
+    // A periodic check that finds no Rex window keeps a 1x scale instead of falling back to 2.
+    #expect(DisplayScale.afterCheck(current: 1, measured: nil) == 1)
+    #expect(DisplayScale.afterCheck(current: 1, measured: 2) == 2)
   }
 
   @Test func ledgerHandsBackNamesTheTerminalNeverRead() {

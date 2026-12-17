@@ -96,20 +96,26 @@ public func invalidateTiles(
   return (stale, deleted)
 }
 
-/// Stops remaking a tile the terminal keeps losing. Three `ENOENT`s for one tile, each within 2 s of the one before,
-/// pause it for 2 s; the first pause of each tile is reported for logging.
-public struct TileRetry: Sendable {
-  public static let failuresBeforePause = 3
-  public static let pauseSeconds = 2.0
+/// Stops remaking a tile the terminal keeps losing.
+public typealias TileRetry = LossRetry<TileKey>
 
-  private var failures: [TileKey: (count: Int, last: Double)] = [:]
-  private var pausedUntil: [TileKey: Double] = [:]
-  private var logged: Set<TileKey> = []
+/// The chrome images, for pausing the re-upload of one the terminal keeps losing (`LossRetry`).
+public enum ChromePart: Hashable, Sendable { case bar, progress, thumb }
+
+/// Stops remaking an image the terminal keeps losing, or that cannot be made (no shared memory). Three losses of one
+/// image, each within 2 s of the one before, pause it for 2 s; the first pause of each image is reported for logging.
+public struct LossRetry<Key: Hashable & Sendable>: Sendable {
+  public static var failuresBeforePause: Int { 3 }
+  public static var pauseSeconds: Double { 2.0 }
+
+  private var failures: [Key: (count: Int, last: Double)] = [:]
+  private var pausedUntil: [Key: Double] = [:]
+  private var logged: Set<Key> = []
 
   public init() {}
 
-  /// Records a loss of `key` at `t`. Returns true when it starts the tile's first pause, which should be logged.
-  public mutating func failed(_ key: TileKey, at t: Double) -> Bool {
+  /// Records a loss of `key` at `t`. Returns true when it starts the image's first pause, which should be logged.
+  public mutating func failed(_ key: Key, at t: Double) -> Bool {
     var record = failures[key] ?? (0, -Double.infinity)
     record.count = t - record.last <= Self.pauseSeconds ? record.count + 1 : 1
     record.last = t
@@ -122,11 +128,11 @@ public struct TileRetry: Sendable {
     return logged.insert(key).inserted
   }
 
-  public func mayMake(_ key: TileKey, at t: Double) -> Bool {
+  public func mayMake(_ key: Key, at t: Double) -> Bool {
     pausedUntil[key].map { t >= $0 } ?? true
   }
 
-  /// Forgets every tile, as when the pages are rebuilt.
+  /// Forgets every image's losses and pauses, as when the pages are rebuilt.
   public mutating func removeAll() {
     failures.removeAll()
     pausedUntil.removeAll()

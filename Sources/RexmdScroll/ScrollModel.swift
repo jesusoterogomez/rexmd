@@ -333,13 +333,16 @@ public struct ScrollModel {
 
   private mutating func setMaxOffset(_ newValue: Double) {
     guard let newMax = Self.sanitizedSize(newValue), newMax != maxOffsetStorage else { return }
+    let grew = newMax > maxOffsetStorage
     maxOffsetStorage = newMax
     target = clamped(target)
     if motion == .springBack, !isOutOfBounds { stopMotion() }
-    // Past the new bottom with nothing animating: move to it at once. With the fingers down this re-bases the gesture
-    // on the new bottom, so its stretch starts again from what the fingers move next. A stretch above the top is
-    // left alone: the top edge has not moved.
-    guard offset > newMax, motion == .idle else { return }
+    // Past a bottom that moved up, with nothing animating: move to it at once. With the fingers down this re-bases
+    // the gesture on the new bottom, so its stretch starts again from what the fingers move next. A bottom that moved
+    // down (layout found more page during a pull) leaves the page where the fingers hold it, its stretch now measured
+    // from the new bottom, instead of snapping the stretch away. A stretch above the top is left alone: the top edge
+    // has not moved.
+    guard !grew, offset > newMax, motion == .idle else { return }
     offset = newMax
     target = clampedOffset
   }
