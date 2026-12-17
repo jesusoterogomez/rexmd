@@ -1,0 +1,23 @@
+#!/bin/sh
+# Builds rexmd-handler.app beside the release rexmd binary (.build/release/rexmd-handler.app), where "rexmd setup"
+# looks for it. Only the repository's build directory is written: the app is not opened, registered or installed.
+# The bundle is signed ad hoc so LaunchServices accepts it when setup registers the installed copy.
+set -eu
+cd "$(dirname "$0")/.."
+
+swift build -c release --product RexmdHandler
+bin=$(swift build -c release --show-bin-path)
+app="$bin/rexmd-handler.app"
+staging="$bin/rexmd-handler.app.partial"
+
+rm -rf "$staging"
+mkdir -p "$staging/Contents/MacOS" "$staging/Contents/Resources"
+cp Support/Info.plist "$staging/Contents/Info.plist"
+cp "$bin/RexmdHandler" "$staging/Contents/MacOS/RexmdHandler"
+cp THIRD_PARTY_NOTICES.md "$staging/Contents/Resources/THIRD_PARTY_NOTICES.md"
+plutil -lint -s "$staging/Contents/Info.plist"
+codesign --force --sign - --timestamp=none "$staging"
+
+rm -rf "$app"
+mv "$staging" "$app"
+echo "Built $app"

@@ -1,0 +1,112 @@
+import Foundation
+
+/// A failure to report to the user as is, one line without the `rexmd:` prefix.
+public struct SetupError: Error, CustomStringConvertible, Equatable {
+  public let description: String
+
+  public init(_ description: String) {
+    self.description = description
+  }
+}
+
+/// `rexmd setup` and `rexmd uninstall`: make rexmd-handler.app the Markdown handler, and give the role back.
+public struct Installer {
+  public static let mdViewerMessage = "md-viewer was the Markdown handler. Run \"md-viewer uninstall\" to remove it."
+
+  let paths: SupportPaths
+  let launchServices: any LaunchServicesClient
+  let rexmdExecutable: URL
+  let searchPath: String?
+
+  /// `rexmdExecutable` is the running `rexmd`; the handler app is taken from beside it. `searchPath` is the shell's
+  /// `PATH`, where `rex` is looked up.
+  public init(
+    paths: SupportPaths, launchServices: any LaunchServicesClient, rexmdExecutable: URL, searchPath: String?
+  ) {
+    self.paths = paths
+    self.launchServices = launchServices
+    self.rexmdExecutable = rexmdExecutable
+    self.searchPath = searchPath
+  }
+
+  /// Copies the handler app into the support directory, registers it, records the previous handler and the paths,
+  /// and makes the handler app the default for Markdown. Everything is checked before anything changes. Running it
+  /// again refreshes the app and the paths and keeps the recorded handler. Returns the lines to print.
+  public func setup() throws -> [String] {
+    let manager = FileManager.default
+    let builtApp = rexmdExecutable.deletingLastPathComponent().appendingPathComponent(SupportPaths.handlerAppName)
+    guard manager.fileExists(atPath: builtApp.appendingPathComponent("Contents/Info.plist").path) else {
+      throw SetupError(
+        "\(SupportPaths.handlerAppName) not found beside rexmd in \(builtApp.deletingLastPathComponent().path): "
+          + "build it with scripts/build-app.sh (scripts/install.sh does both) and run setup again")
+    }
+    guard let rexPath = findExecutable(named: "rex", searchPath: searchPath) else {
+      throw SetupError("rex not found on PATH: run \"rexmd setup\" from a Rex pane")
+    }
+
+    let markdown = HandlerIdentity.markdownContentType
+    let current = launchServices.defaultHandler(forContentType: markdown)
+    let mdViewerWasHandler = current == HandlerIdentity.mdViewerBundleID
+    let existing = try? Config.load(from: paths.configFile)
+    let mdViewerRecorded = mdViewerWasHandler ? paths.mdViewerRecordedHandler() : nil
+    let previous =
+      previousHandlerToRecord(current: current, mdViewerRecorded: mdViewerRecorded) ?? existing?.previousHandler
+
+    try manager.createDirectory(at: paths.directory, withIntermediateDirectories: true)
+    if manager.fileExists(atPath: paths.handlerApp.path) { try manager.removeItem(at: paths.handlerApp) }
+    try manager.copyItem(at: builtApp, to: paths.handlerApp)
+    try launchServices.register(appAt: paths.handlerApp)
+    // Recorded before the takeover, so the previous handler is never lost.
+    try Config(previousHandler: previous, rexPath: rexPath, rexmdPath: rexmdExecutable.path).save(to: paths.configFile)
+    try launchServices.setDefaultHandler(appAt: paths.handlerApp, forContentType: markdown)
+
+    var messages = ["Installed \(paths.handlerApp.path) as the Markdown handler."]
+    if let previous {
+      messages.append("Markdown paths cmd+clicked in Rex open in rexmd; other opens go to \(previous).")
+    } else {
+      messages.append("Markdown paths cmd+clicked in Rex open in rexmd; other opens go to TextEdit.")
+    }
+    if mdViewerWasHandler { messages.append(Self.mdViewerMessage) }
+    return messages
+  }
+
+  /// Gives the Markdown role back to the recorded handler (TextEdit when it is gone) if rexmd still holds it, and
+  /// removes the support directory with the handler app, the config and the log. Returns the lines to print.
+  public func uninstall() throws -> [String] {
+    let manager = FileManager.default
+    let markdown = HandlerIdentity.markdownContentType
+    let config = try? Config.load(from: paths.configFile)
+    var messages: [String] = []
+
+    let current = launchServices.defaultHandler(forContentType: markdown)
+    if current == HandlerIdentity.bundleID {
+      let recorded = config?.previousHandler.flatMap { id -> (String, URL)? in
+        guard id != HandlerIdentity.bundleID, let url = launchServices.appURL(forBundleID: id) else { return nil }
+        return (id, url)
+      }
+      let textEdit = launchServices.appURL(forBundleID: HandlerIdentity.textEditBundleID).map {
+        (HandlerIdentity.textEditBundleID, $0)
+      }
+      if let (id, url) = recorded ?? textEdit {
+        try launchServices.setDefaultHandler(appAt: url, forContentType: markdown)
+        messages.append("Markdown files open with \(id) again.")
+      } else {
+        messages.append("No app to give Markdown files back to; macOS will ask which app to use.")
+      }
+    } else if let current {
+      messages.append("Markdown files open with \(current); left as it is.")
+    }
+
+    if manager.fileExists(atPath: paths.directory.path) {
+      try manager.removeItem(at: paths.directory)
+      messages.append("Removed \(paths.directory.path).")
+    } else {
+      messages.append("Nothing installed at \(paths.directory.path).")
+    }
+    let installDirectory = rexmdExecutable.deletingLastPathComponent().path
+    messages.append(
+      "rexmd and \(SupportPaths.handlerAppName) are still in \(installDirectory); "
+        + "delete them to remove rexmd completely.")
+    return messages
+  }
+}

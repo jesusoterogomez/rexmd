@@ -1,0 +1,95 @@
+import Foundation
+
+/// One line of `rexmd doctor`.
+public struct DoctorLine: Equatable, Sendable {
+  public enum Status: Equatable, Sendable {
+    case ok, fail, skipped
+  }
+
+  public var status: Status
+  /// What was found, with the reason and the fix when it failed.
+  public var message: String
+
+  public init(_ status: Status, _ message: String) {
+    self.status = status
+    self.message = message
+  }
+
+  /// The printed line: `ok`, `FAIL` or `skip`, then the message.
+  public var text: String {
+    switch status {
+    case .ok: "ok   \(message)"
+    case .fail: "FAIL \(message)"
+    case .skipped: "skip \(message)"
+    }
+  }
+}
+
+/// `rexmd doctor`: checks the installation and reports one line per check.
+public struct Doctor {
+  /// How long the native-scroll check listens.
+  public static let scrollListenSeconds: TimeInterval = 3
+
+  let paths: SupportPaths
+  let launchServices: any LaunchServicesClient
+
+  public init(paths: SupportPaths, launchServices: any LaunchServicesClient) {
+    self.paths = paths
+    self.launchServices = launchServices
+  }
+
+  /// The checks that need nothing from the user: the handler app is installed, it opens Markdown files, and `rex` is
+  /// where setup recorded it.
+  public func checks() -> [DoctorLine] {
+    [handlerAppLine(), defaultHandlerLine(), rexLine()]
+  }
+
+  func handlerAppLine() -> DoctorLine {
+    let plist = paths.handlerApp.appendingPathComponent("Contents/Info.plist")
+    guard FileManager.default.fileExists(atPath: plist.path) else {
+      return DoctorLine(.fail, "handler app missing at \(paths.handlerApp.path): run \"rexmd setup\"")
+    }
+    return DoctorLine(.ok, "handler app at \(paths.handlerApp.path)")
+  }
+
+  func defaultHandlerLine() -> DoctorLine {
+    switch launchServices.defaultHandler(forContentType: HandlerIdentity.markdownContentType) {
+    case HandlerIdentity.bundleID:
+      return DoctorLine(.ok, "the handler app opens Markdown files")
+    case let other?:
+      return DoctorLine(.fail, "Markdown files open with \(other), not the handler app: run \"rexmd setup\"")
+    case nil:
+      return DoctorLine(.fail, "no app opens Markdown files: run \"rexmd setup\"")
+    }
+  }
+
+  func rexLine() -> DoctorLine {
+    let config: Config?
+    do {
+      config = try Config.load(from: paths.configFile)
+    } catch {
+      return DoctorLine(.fail, "cannot read \(paths.configFile.path): run \"rexmd setup\" again")
+    }
+    guard let config else {
+      return DoctorLine(.fail, "no config at \(paths.configFile.path), so no rex path: run \"rexmd setup\"")
+    }
+    guard FileManager.default.isExecutableFile(atPath: config.rexPath) else {
+      return DoctorLine(.fail, "rex not found at \(config.rexPath): run \"rexmd setup\" again from a Rex pane")
+    }
+    return DoctorLine(.ok, "rex at \(config.rexPath)")
+  }
+
+  /// The native-scroll check. `listen` waits for trackpad scroll events and says whether any arrived; it is only
+  /// called when someone is at the terminal to scroll, so a script or pipe does not wait for nothing.
+  public static func nativeScroll(interactive: Bool, listen: () -> Bool) -> DoctorLine {
+    guard interactive else {
+      return DoctorLine(.skipped, "native scroll events: not checked, standard input is not a terminal")
+    }
+    guard listen() else {
+      return DoctorLine(
+        .fail,
+        "no native scroll events in \(Int(scrollListenSeconds)) s: the viewer will scroll by whole wheel ticks")
+    }
+    return DoctorLine(.ok, "native scroll events received")
+  }
+}
