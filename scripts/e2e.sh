@@ -73,6 +73,47 @@ expect_within() {
   wait_until "$2" "$3" || fail "$1" "$4 within $3 s" "$(st "$5")"
 }
 
+# Waits up to 5 s for the viewer's first paint; otherwise fails check $1 with everything that explains why: the
+# viewer's whole state file (or that it never wrote one), the pane's size as Rex has it, and the processes naming the
+# state file. A pane too small to draw in is reported as that, not as a missing paint.
+wait_for_first_paint() {
+  wait_until '.firstPaintMs != null' 5 && return 0
+  local size session processes
+  session=$(rex block inspect "$block" --json | jq -r '.session_id')
+  size=$(rex api call com.superlogical.terminal.size \
+    "$(jq -nc --arg s "$session" --arg b "$block" '{session_id: $s, block_id: $b, args: {}}')" 2>&1 \
+    | jq -c '{columns, rows, cell_width_px, cell_height_px, owner}' 2>/dev/null)
+  processes=$(pgrep -fl -- "$state" | sed "s|$tmp/||g")
+  echo "     state: $(cat "$state" 2>/dev/null || echo "none written")"
+  echo "     pane size from Rex: ${size:-unknown}"
+  echo "     processes naming the state file: ${processes:-none}"
+  if jq -e '.tooSmall' "$state" >/dev/null 2>&1; then
+    fail "$1" "a pane large enough to draw in (close some panes in this window)" "tooSmall true"
+  fi
+  # Rex sizes a block only once Rex.app lays it out; until then it is 80x24 with no owner, and the viewer rightly waits.
+  if printf '%s' "$size" | jq -e '.owner == null and .columns == 80 and .rows == 24' >/dev/null 2>&1; then
+    fail "$1" "Rex.app to show the new pane (keep the window of session $(session_label "$session") on screen)" \
+      "the pane still at Rex's 80x24 default with no owner"
+  fi
+  fail "$1" "a first paint within 5 s" "firstPaintMs null"
+}
+
+# The label of session $1.
+session_label() { rex ls --json | jq -r --arg s "$1" '.sessions[] | select(.session_id == $s) | .label'; }
+
+# Rex.app sizes new blocks only in the windows it shows. Warns when the session it last focused (its own preference,
+# read only) is not the session the viewer panes open in, since their panes would then never get a size.
+warn_if_session_hidden() {
+  local anchor_session shown
+  anchor_session=$(rex block inspect ${REX_BLOCK:+"$REX_BLOCK"} --json 2>/dev/null | jq -r '.session_id')
+  shown=$(defaults export com.superlogical.rex - 2>/dev/null \
+    | plutil -extract 'Workspace\.lastFocusedSession' raw -o - - 2>/dev/null | base64 -D 2>/dev/null \
+    | jq -r '.sessionID' 2>/dev/null)
+  [ -n "$shown" ] && [ -n "$anchor_session" ] && [ "$shown" != "$anchor_session" ] || return 0
+  echo "warning: Rex.app is showing session $(session_label "$shown"), but viewer panes open in session" \
+    "$(session_label "$anchor_session"); Rex will not size them until that session's window is on screen."
+}
+
 # Opens a viewer pane on file $1 for check $2 and waits for its first paint.
 open_viewer() {
   opened=$((opened + 1))
@@ -94,8 +135,7 @@ open_viewer() {
     past "$until" && fail "$2" "a running viewer process" "none"
     sleep 0.05
   done
-  wait_until '.firstPaintMs != null' 5 \
-    || fail "$2" "a first paint within 5 s (keep the Rex window visible while this runs)" "firstPaintMs null"
+  wait_for_first_paint "$2"
 }
 
 # Opens a pane that waits until Rex gives it its real size and keeps it for 0.3 s, then starts the viewer on file $1
@@ -130,8 +170,7 @@ open_viewer_in_sized_pane() {
     past "$until" && fail "$2" "a viewer started once the pane had its size, within 5 s" "none"
     sleep 0.05
   done
-  wait_until '.firstPaintMs != null' 5 \
-    || fail "$2" "a first paint within 5 s (keep the Rex window visible while this runs)" "firstPaintMs null"
+  wait_for_first_paint "$2"
 }
 
 # Closes the viewer pane, waits for its process to end, and stops the process if it outlives its pane.
@@ -168,6 +207,8 @@ count_graphics_text() {
 cpu_seconds() { ps -o time= -p "$1" | awk -F: '{ s = 0; for (i = 1; i <= NF; i++) s = s * 60 + $i; print s }'; }
 
 # --- Setup ----------------------------------------------------------------------------------------------------------
+
+warn_if_session_hidden
 
 echo "Building a release..."
 swift build -c release >"$tmp/build.log" 2>&1 || { cat "$tmp/build.log"; exit 1; }

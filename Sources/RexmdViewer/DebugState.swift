@@ -37,14 +37,21 @@ public struct DebugState: Codable, Equatable {
   /// Frame-path work (Goal 4) over the frames that moved the view and ran no layout step: from the frame's start to
   /// the end of its write, in milliseconds.
   public var frameWork: FrameWorkSummary
+  /// The pane size last read, `<columns>x<rows> <width>x<height>px`; empty before one.
+  public var pane: String
+  /// Until the first paint, what it waits for; nil once painted.
+  public var waitingFor: String?
 
   public init(
     mode: String, offset: Double, pageHeightPx: Int, widthPx: Int, tiles: Int, nativeEvents: Int, tooSmall: Bool,
     firstPaintMs: Double?, layoutComplete: Bool = false, followingEnd: Bool = false, longestFrameGapMs: Double = 0,
     lastEndFollowMs: Double? = nil, fileMissing: Bool = false, background: String = "", replacing: Bool = false,
-    lastSwapMs: Double? = nil, firstPaintAfterSizeMs: Double? = nil, frameWork: FrameWorkSummary = FrameWorkSummary()
+    lastSwapMs: Double? = nil, firstPaintAfterSizeMs: Double? = nil, frameWork: FrameWorkSummary = FrameWorkSummary(),
+    pane: String = "", waitingFor: String? = nil
   ) {
     self.frameWork = frameWork
+    self.pane = pane
+    self.waitingFor = waitingFor
     self.firstPaintAfterSizeMs = firstPaintAfterSizeMs
     self.fileMissing = fileMissing
     self.background = background

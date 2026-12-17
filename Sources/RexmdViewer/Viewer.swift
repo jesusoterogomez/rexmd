@@ -120,6 +120,9 @@ import RexmdTerminal
   private var frameWork = FrameWorkStats()
   private var frameIsMeasured = false
   private var frameMovedView = false
+  /// For `--debug-state`: the pane size last read, and what the first paint waits for until it is done.
+  private var lastPaneRead: PaneSize?
+  private var waitingFor: String? = "a pane size"
   private var loggedHighlightError = false
   /// `REXMD_DEBUG_CRASH`, for testing the crash handler: the viewer crashes this way right after its first paint.
   private let debugCrash = ProcessInfo.processInfo.environment["REXMD_DEBUG_CRASH"]
@@ -219,9 +222,13 @@ import RexmdTerminal
     followTheme(at: t)
     if geometry == nil {
       let size = PaneSize.read(fd: STDOUT_FILENO)
+      lastPaneRead = size
       let opened = gate.observe(size, at: t)
       // The first paint waits a little for the terminal's colours, so that it is not painted in others.
       let waitingForTheme = waitsForTheme(isComplete: themeWatcher.isComplete, queriedAt: themeFirstQueriedAt, at: t)
+      waitingFor =
+        size == nil ? "a pane size" : size!.isRexDefault ? "a size other than Rex's 80x24 default"
+        : opened == nil ? "the size to hold still" : waitingForTheme ? "the theme" : waitingFor
       guard let opened, !waitingForTheme else {
         // A real size that has not settled yet: build the page for it now, so it is ready if the gate opens on it.
         if !waitingForTheme, let size, !size.isRexDefault, !ViewerGeometry(pane: size, scale: scale).isTooSmall {
@@ -256,9 +263,14 @@ import RexmdTerminal
         scale = next
       }
       // A changed scale is handled exactly like a changed pane size.
-      if let size = PaneSize.read(fd: STDOUT_FILENO), scaleChanged || size != geometry?.pane {
+      let size = PaneSize.read(fd: STDOUT_FILENO)
+      lastPaneRead = size ?? lastPaneRead
+      if let size, scaleChanged || size != geometry?.pane {
         apply(size)
       }
+    }
+    if firstPaintMs == nil, geometry != nil {
+      waitingFor = tooSmall ? "a pane large enough to draw in" : activePage == nil ? "a page" : "a frame with a tile"
     }
     if !tooSmall, let geometry, let page = activePage {
       syncScrollBounds()
@@ -562,6 +574,16 @@ import RexmdTerminal
       tileIDs.append(id)
     }
 
+    if firstPaintMs == nil, slices.isEmpty {
+      waitingFor =
+        fileMissing ? "the file (File not found)"
+        : readerPlace.isPending ? "layout to reach the reader's place"
+        : needsCatchUp ? "layout to reach a visible tile"
+        : planned.isEmpty
+          ? "a visible part of the page (page \(page.heightPx) px, view \(geometry.viewHeightPx) px, offset \(offset))"
+        : "visible tiles to be made"
+    }
+
     // Chrome.
     let paneWidth = geometry.pane.widthPx
     show(&bar, .bar, BarSpec(widthPx: paneWidth, heightPx: layout.barHeightPx, path: shownPath, mode: mode, theme: theme, scale: scale), at: t) {
@@ -579,7 +601,10 @@ import RexmdTerminal
     show(&thumb, .thumb, thumbSpec, at: t) {
       ChromeRenderer.thumb(lengthPx: $0.lengthPx, scale: $0.scale, theme: $0.theme, opacityStep: $0.opacityStep)
     }
-    guard let barID = bar.imageID else { return }
+    guard let barID = bar.imageID else {
+      if firstPaintMs == nil { waitingFor = "the bar image" }
+      return
+    }
     let fraction = scroll.maxOffset > 0 ? min(max(scroll.clampedOffset / scroll.maxOffset, 0), 1) : 1
     let progressWidth = progress.imageID == nil ? 0 : Int((fraction * Double(paneWidth)).rounded())
 
@@ -612,6 +637,7 @@ import RexmdTerminal
       if firstPaintMs == nil, !slices.isEmpty, let startTime {
         firstPaintMs = (Date().timeIntervalSince1970 - startTime) * 1000
         firstPaintAfterSizeMs = realSizeSeenAt.map { (monotonicSeconds() - $0) * 1000 }
+        waitingFor = nil
       }
     case .flushOnly: break
     case .spareTime: prepareNeighbours(page: page, planned: planned, visible: visible, at: t)
@@ -818,7 +844,9 @@ import RexmdTerminal
       lastEndFollowMs: scheduler.follower.lastDuration.map { ($0 * 1000).rounded() }, fileMissing: fileMissing,
       background: String(format: "#%02x%02x%02x", theme.background.r, theme.background.g, theme.background.b),
       replacing: incoming != nil, lastSwapMs: lastSwapMs, firstPaintAfterSizeMs: firstPaintAfterSizeMs,
-      frameWork: frameWork.summary)
+      frameWork: frameWork.summary,
+      pane: lastPaneRead.map { "\($0.columns)x\($0.rows) \($0.widthPx)x\($0.heightPx)px" } ?? "",
+      waitingFor: waitingFor)
     debugWriter?.update(state, at: t)
   }
 }
