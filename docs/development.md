@@ -37,7 +37,7 @@ Environment variables for finding out what the viewer receives. None of them is 
 - **`REXMD_KEY_FLAGS=<n>`:** asks Rex for kitty keyboard flags `n` (1 to 31) in place of 1, for example 9 or 13
   ("report all keys as escape codes"). For diagnosis only: it shows whether Rex hands a key it keeps for itself to the
   viewer, and other flags change how keys arrive.
-- **`REXMD_POINTER=direct`:** an experiment. The viewer sets the system pointer to the text I-beam itself during a
+- **`REXMD_POINTER=direct`:** the viewer sets the system pointer to the text I-beam itself during a
   selection drag, through private macOS calls, since Rex does not apply the pointer shape the viewer asks for.
 
 ## End-to-end checks

@@ -1,52 +1,43 @@
 # rexmd
 
-A Markdown viewer that runs inside a Rex terminal pane, drawn in pixels, with trackpad scrolling.
+A Markdown viewer for Rex terminal panes. It draws each page as pixels, so headings, code, tables and images look
+like a rendered document, and the page scrolls smoothly with the trackpad.
 
-<!-- Screenshot still to be captured; then uncomment: ![rexmd beside a Rex session](docs/images/screenshot.png) -->
+![rexmd beside a Rex session](docs/screenshot.png)
+
+- **Preview and raw:** the rendered page, or the source with line numbers; `r` switches and keeps your place.
+- **Trackpad scrolling:** system momentum and rubber band; wide code blocks scroll sideways on their own.
+- **Select and copy:** drag, double-click, triple-click or Shift + arrows, then Cmd-C.
+- **Find:** Cmd-F highlights every match, in preview and in raw.
+- **Links and history:** headings, Markdown files and URLs open on a click; `[` and `]` go back and forward.
+- **Zoom, live reload, themes:** Cmd-= and Cmd-- zoom, the page reloads when the file changes and follows Rex's colours.
+- **Cmd+click:** a Markdown path in Rex opens in a split beside the pane.
 
 ## Install
 
-Requires macOS 14 or later, Rex, and a Swift 6 toolchain (the one in Xcode) to build.
+Requires macOS 14 or later, Rex, and a Swift 6 toolchain (the one in Xcode).
 
 ```sh
-scripts/install.sh   # builds and copies rexmd into ~/.local/bin
-rexmd setup          # run in a Rex pane: cmd+click on a Markdown path opens rexmd in a split
+scripts/install.sh
+rexmd setup
 ```
 
-Try it: `rexmd view docs/sample/README.md`. [Usage](docs/usage.md#install-and-setup) lists what setup changes.
+`scripts/install.sh` builds rexmd into `~/.local/bin`. `rexmd setup`, run in a Rex pane, turns on Cmd+click and adds the
+Rex keys. Try it with `rexmd view docs/sample/README.md`.
 
 ## Keys
 
 | Key | Action |
 | --- | --- |
-| `j` / `k`, arrows | Scroll down or up three rows |
-| Space / `b` | Scroll down or up most of a screen |
-| `g` / `G` | Jump to the top or the end |
-| `r` | Switch between the rendered preview and the raw source |
-| `[` / `]`, Cmd-[ / Cmd-] | Go back or forward through the links followed |
-| Cmd-F, `/` | Find: type to search, Enter or Shift-Enter for the next or previous match, Tab to keep the matches and close the field |
-| `n` / `N` | Next or previous match, while matches are kept |
-| Shift + arrows | Extend the selection; with Option by word or paragraph, with Cmd to the line or document end |
-| Cmd-C | Copy the selected text |
-| Cmd-A | Select the whole document |
-| Cmd-= or Cmd-+ / Cmd-- / Cmd-0 | Zoom the page in, out, or back to 100 % |
-| Escape | Close find and clear its matches; else clear the selection |
-| Ctrl-C | Quit the viewer |
-
-- **Key block:** Cmd-A, Cmd-F, the zoom keys and Cmd-[ / Cmd-] need the Rex key block that `rexmd setup` adds; setup
-  and uninstall reload Rex so the change takes effect at once. After updating rexmd, run `rexmd setup` again to get
-  Cmd-F; `/` works without it.
-- **Find:** the bar's centre shows the query and `3 of 17`; every match is highlighted, in preview and in raw. The
-  search ignores case until the query has a capital letter. [Usage](docs/usage.md#find) has the rest.
-- **Mouse:** drag, double-click or triple-click to select; Shift-click extends. A click or Cmd-click on the path in
-  the bar reveals the file in Finder.
-- **Links:** a click follows a link: a heading on the page, another Markdown file in the pane (`[` goes back), or a URL
-  or other file through `rex open`. The pointer over a link underlines it and shows where it leads in the bar.
-- **Wide code blocks:** swipe sideways, or Shift with the wheel, over a block to scroll it on its own.
-
-## Uninstall
-
-`rexmd uninstall && rm -rf ~/.local/bin/rexmd ~/.local/bin/rexmd-handler.app`
+| `j` / `k`, arrows | Scroll down or up |
+| Space / `b` | Page down or up |
+| `g` / `G` | Top or end |
+| `r` | Preview or raw |
+| `[` / `]` | Back or forward through links |
+| Cmd-F, `/` | Find |
+| Cmd-C | Copy the selection |
+| Cmd-= / Cmd-- / Cmd-0 | Zoom in, out, reset |
+| Ctrl-C | Quit |
 
 ## Docs
 

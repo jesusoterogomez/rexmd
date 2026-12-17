@@ -53,7 +53,7 @@ not fetched.
 | Escape | Close find and clear its matches; else clear the selection |
 | Ctrl-C | Quit; a pane opened by rexmd closes with it |
 
-`q` does nothing, so a stray `q` never closes the viewer. Closing the pane in Rex also quits it.
+`q` does nothing. Closing the pane in Rex also quits it.
 
 Cmd-A, Cmd-F, the three zoom keys and Cmd-[ and Cmd-] reach the viewer only through the [Rex key block](#rex-key-block)
 that `rexmd setup` adds. After updating rexmd, run `rexmd setup` again to get Cmd-F. `/`, `[` and `]` need no setup.
@@ -144,7 +144,7 @@ underlined and the bar shows where it leads in place of the file path.
 | `[` or Cmd-[ | Back: the previous page, at the place and in the mode the reader left it |
 | `]` or Cmd-] | Forward again |
 
-Following a new link after going back forgets what was forward, as a browser does. Back keeps each page's place by its
+Following a new link after going back forgets what was forward. Back keeps each page's place by its
 position in the Markdown text, so it holds after a resize, a zoom or a reload.
 
 ## Preview and raw
@@ -155,8 +155,7 @@ source line in the other mode.
 
 ## Zoom
 
-Cmd-=, Cmd-- and Cmd-0 step the page through 50, 67, 80, 90, 100, 110, 125, 150, 175, 200, 250 and 300 %, as a browser
-does. The bar shows the new level for a moment. Zoom changes the page only; Rex's own font size stays as it is.
+Cmd-=, Cmd-- and Cmd-0 step the page through 50, 67, 80, 90, 100, 110, 125, 150, 175, 200, 250 and 300 %. The bar shows the new level for a moment. Zoom changes the page only; Rex's own font size stays as it is.
 
 ## Install and setup
 
@@ -168,13 +167,13 @@ copies: the `rexmd` command and `rexmd-handler.app`. It does not edit your `PATH
 
 - copies the handler app to `~/Library/Application Support/rexmd/rexmd-handler.app` and registers it with macOS;
 - records the app that opened Markdown files until now in `~/Library/Application Support/rexmd/config.json`, with the
-  paths of `rex` and `rexmd` (when md-viewer was that app, setup records the app md-viewer itself had recorded);
+  paths of `rex` and `rexmd` (when that app had recorded an earlier handler of its own, setup records that one);
 - makes the handler app the default app for Markdown files;
 - adds the [Rex key block](#rex-key-block) to Rex's `init.lua`.
 
 The handler app sends Markdown files opened from Rex to rexmd, and sends every other open, for example from Finder, to
-the recorded app. If md-viewer was the Markdown handler, setup says so and suggests running `md-viewer uninstall`; it
-does not touch md-viewer or its files. Running setup again refreshes the handler app and the paths and keeps the
+the recorded app. When the previous handler is an app with its own uninstall command, setup prints that command; it
+does not touch that app or its files. Running setup again refreshes the handler app and the paths and keeps the
 recorded app.
 
 ## Rex key block
@@ -188,11 +187,10 @@ size, Focus Previous Pane and Focus Next Pane). A block left behind, for example
 nothing outside rexmd panes. Setup replaces the block whole, so edits inside the markers are lost; `rexmd uninstall`
 removes it.
 
-- **Cmd-F and md-viewer:** md-viewer's own block also binds Cmd-F, to an action named `md_viewer_find`. rexmd's block
-  comes after it, so its Cmd-F binding wins; outside rexmd panes it runs `md_viewer_find` when that action exists, which
-  keeps md-viewer's panes working and opens Rex's Find everywhere else, and Rex's Find directly when it does not. The
-  block never edits md-viewer's. If md-viewer's setup runs after rexmd's, its binding wins again and Cmd-F stops
-  reaching rexmd; run `rexmd setup` again.
+- **Cmd-F in other panes:** the block is written after any block already in the file, so its Cmd-F binding wins.
+  Outside rexmd panes it runs the find action an earlier block bound to Cmd-F when one exists, and Rex's Find when
+  none does. The block never edits another block. When a block that binds Cmd-F is added after rexmd's, its binding
+  wins and Cmd-F stops reaching rexmd; run `rexmd setup` again.
 - **Reload:** setup and uninstall run `rex config reload` after changing the block, so the running Rex takes the
   change at once. When that fails they print the command to run by hand.
 - **Check:** `rexmd doctor` reports whether the current block is in `init.lua` (a block from an earlier rexmd counts as
@@ -227,8 +225,7 @@ rm -rf ~/.local/bin/rexmd ~/.local/bin/rexmd-handler.app
 is gone), but only while the rexmd handler app is still the default; when another app has become the default, it leaves
 that app in place. It removes `~/Library/Application Support/rexmd/`, which holds the handler app, `config.json` and
 the logs, and takes the Rex key block out of `init.lua`. It leaves the two files in `~/.local/bin`, which the `rm`
-line removes. To go back to md-viewer, run md-viewer's own setup after uninstalling.
-
+line removes.
 ## Troubleshooting
 
 - **Nothing is drawn.** The viewer waits for the pane's real size before it paints, and a pane that the Rex window is
