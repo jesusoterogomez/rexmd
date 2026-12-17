@@ -35,11 +35,14 @@ public struct HighlightToken: Equatable, Sendable {
 @MainActor
 public final class Page {
   public let kind: PageKind
-  private let theme: Theme
-  private let typography: Typography
-  private let storage = NSTextStorage()
-  private let layoutManager = PageLayoutManager()
-  private let container: NSTextContainer
+  let theme: Theme
+  let typography: Typography
+  let storage = NSTextStorage()
+  let layoutManager = PageLayoutManager()
+  let container: NSTextContainer
+  /// The selected characters, drawn highlighted behind the text (Page+Selection.swift); `nil` for none. Redraw the
+  /// rects `selectionChangeRects(from:to:)` returns after changing it.
+  public var selection: NSRange?
   /// Builds the text: top-level blocks for the preview, source lines for the raw page.
   private var builder: any PageTextBuilder
   private let lineCount: Int
@@ -48,7 +51,7 @@ public final class Page {
   /// The last source line of units `continueLayout` built that are not in the text yet; `nil` when there are none.
   private var pendingThroughLine: Int?
   /// Every block's characters and source lines, in page order.
-  private var spans: [BlockSpan] = []
+  private(set) var spans: [BlockSpan] = []
   /// False when a block comes before one with lower line numbers, as footnote definitions can.
   private var spansAreInLineOrder = true
   /// Every link's characters and destination, in page order. Links are not followed yet.
@@ -59,12 +62,12 @@ public final class Page {
   private var attachmentCharacters: [Int] = []
   private var attachmentHeightsThrough: [CGFloat] = []
   /// Characters before this one are laid out.
-  private var laidCharacters = 0
+  private(set) var laidCharacters = 0
   /// The bottom of the laid-out text, from the top of the text container.
   private var laidHeight: CGFloat = 0
   /// The page position of the text container's top: the top margin, plus room for a decoration that
   /// reaches above the first line, such as the front-matter table's border.
-  private var textTop: CGFloat = 0
+  private(set) var textTop: CGFloat = 0
   /// Characters in one `continueLayout` layout step, adjusted after every step so a step takes about
   /// `stepShare` of the budget. A step's cost is a fixed part, which grows further down the page, plus a part
   /// per character, so the size is found by measuring rather than computed from one rate.
@@ -359,6 +362,7 @@ public final class Page {
     defer { NSGraphicsContext.restoreGraphicsState() }
     NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
     layoutManager.drawBackground(forGlyphRange: glyphs, at: origin)
+    drawSelection(in: context, glyphs: glyphs, origin: origin)
     layoutManager.drawGlyphs(forGlyphRange: glyphs, at: origin)
   }
 
@@ -482,7 +486,7 @@ public final class Page {
   var images: [ImageAttachmentCell] { imageCells }
 
   /// The page rect of the laid-out lines of `characters`, across the content column, or `nil` when none is laid out.
-  private func laidOutRect(of characters: NSRange) -> CGRect? {
+  func laidOutRect(of characters: NSRange) -> CGRect? {
     let last = min(characters.upperBound, laidCharacters) - 1
     guard characters.length > 0, last >= characters.location else { return nil }
     let top = lineFragment(ofCharacter: characters.location).minY, bottom = lineFragment(ofCharacter: last).maxY
@@ -575,7 +579,7 @@ public final class Page {
     laidHeight = laidCharacters > 0 ? lineFragment(ofCharacter: laidCharacters - 1).maxY : 0
   }
 
-  private func lineFragment(ofCharacter character: Int) -> CGRect {
+  func lineFragment(ofCharacter character: Int) -> CGRect {
     let glyph = layoutManager.glyphIndexForCharacter(at: character)
     return layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil, withoutAdditionalLayout: true)
   }

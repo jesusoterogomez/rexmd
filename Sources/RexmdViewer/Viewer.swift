@@ -52,6 +52,8 @@ import RexmdTerminal
   private var scrollbarScale = DisplayScale.fallback
   private var chromeLayout: ChromeLayout?
   private var drag = ScrollbarDrag()
+  /// Selecting text and copying it (Viewer+Selection.swift).
+  var selecting = SelectionTracker()
 
   // What the terminal holds.
   private var cache = TileCache(budgetBytes: Viewer.tileBudgetBytes, tileBytes: 1)
@@ -287,6 +289,7 @@ import RexmdTerminal
       stepIncoming(at: t, layoutSeconds: Self.incomingLayoutSeconds - (monotonicSeconds() - layoutStart))
       // Frames that lay out pages are left out of the frame-work figures, as urgent layout has its own allowance.
       frameIsMeasured = !ranLayout && incoming == nil
+      stepSelectionAutoscroll()
       draw(at: t)
     } else {
       frameIsMeasured = false
@@ -295,6 +298,7 @@ import RexmdTerminal
     terminal.write(pending)
     pending = ""
     if frameIsMeasured, frameMovedView { frameWork.record(seconds: monotonicSeconds() - t) }
+    noteSelectionFrame(startedAt: t)
     writeDebugState(at: t)
     if let debugCrash, firstPaintMs != nil { crashForTesting(debugCrash) }
   }
@@ -473,6 +477,7 @@ import RexmdTerminal
 
   private func switchMode(to target: ViewMode) {
     guard target != mode, activePage != nil else { return }
+    clearSelection()
     let place = placeToKeep()
     cancelMotion()
     mode = target
@@ -508,7 +513,7 @@ import RexmdTerminal
     incoming?.pages.contains { $0 === page } ?? false
   }
 
-  private func invalidate(_ rects: [CGRect], pageIndex: Int) {
+  func invalidate(_ rects: [CGRect], pageIndex: Int) {
     let (stale, deleted) = invalidateTiles(covering: rects, pageIndex: pageIndex, cache: &cache, placed: placedTiles)
     staleTiles.formUnion(stale)
     for id in deleted { pending += Kitty.deleteImage(id: id) }
@@ -744,6 +749,7 @@ import RexmdTerminal
   }
 
   private func handle(_ key: Key) {
+    if isShowingPage, handleSelectionKey(key) { return }
     let rowHeight = Double(geometry?.cellHeightPx ?? 0), viewHeight = Double(geometry?.viewHeightPx ?? 0)
     guard let action = keyAction(key, rowHeightPx: rowHeight, viewHeightPx: viewHeight) else { return }
     if action == .quit { terminal.leaveAndExit() }
@@ -788,7 +794,7 @@ import RexmdTerminal
       case .grabbedThumb:
         cancelMotion()
         scrollbar.noteScroll(at: t)
-      case .missed: break
+      case .missed: selectionPress(x: mouse.xPx, y: mouse.yPx, at: t)
       }
     case .move:
       if let offset = drag.offset(
@@ -797,10 +803,12 @@ import RexmdTerminal
         cancelMotion()
         scroll.jump(to: offset, animated: false)
         scrollbar.noteScroll(at: t)
-      } else {
+      } else if !selectionMove(x: mouse.xPx, y: mouse.yPx) {
         scrollbar.pointerMoved(x: mouse.xPx, y: mouse.yPx, at: t)
       }
-    case .release: drag.release()
+    case .release:
+      drag.release()
+      endSelectionDrag()
     }
   }
 
@@ -836,7 +844,7 @@ import RexmdTerminal
 
   private func writeDebugState(at t: Double) {
     guard debugWriter != nil else { return }
-    let state = DebugState(
+    var state = DebugState(
       mode: mode == .preview ? "preview" : "raw", offset: scroll.offset, pageHeightPx: activePage?.heightPx ?? 0,
       widthPx: geometry?.pane.widthPx ?? 0, tiles: cache.count, nativeEvents: nativeEventCount, tooSmall: tooSmall,
       firstPaintMs: firstPaintMs, layoutComplete: activePage?.isLayoutComplete ?? false,
@@ -847,6 +855,7 @@ import RexmdTerminal
       frameWork: frameWork.summary,
       pane: lastPaneRead.map { "\($0.columns)x\($0.rows) \($0.widthPx)x\($0.heightPx)px" } ?? "",
       waitingFor: waitingFor)
+    state.addSelection(self)
     debugWriter?.update(state, at: t)
   }
 }

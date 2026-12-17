@@ -41,6 +41,12 @@ public struct DebugState: Codable, Equatable {
   public var pane: String
   /// Until the first paint, what it waits for; nil once painted.
   public var waitingFor: String?
+  /// The shown page's selection as its first character and length; nil for none.
+  public var selection: [Int]? = nil
+  /// The text of the last copy (`y`, `Y`, Cmd-C); nil before one.
+  public var copiedText: String? = nil
+  /// The longest frame while a selection drag was in progress, in milliseconds.
+  public var longestDragFrameMs: Double = 0
 
   public init(
     mode: String, offset: Double, pageHeightPx: Int, widthPx: Int, tiles: Int, nativeEvents: Int, tooSmall: Bool,
