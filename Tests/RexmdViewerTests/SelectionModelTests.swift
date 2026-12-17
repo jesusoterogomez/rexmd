@@ -63,13 +63,13 @@ import Testing
   }
 
   @Test func theBarSaysCopiedForASecondAndAHalf() {
-    #expect(copyStatus(isCopying: false, copiedAt: nil, now: 5) == nil)
-    #expect(copyStatus(isCopying: true, copiedAt: nil, now: 5) == "Copying…")
-    #expect(copyStatus(isCopying: false, copiedAt: 5, now: 5) == "Copied")
-    #expect(copyStatus(isCopying: false, copiedAt: 5, now: 6.49) == "Copied")
-    #expect(copyStatus(isCopying: false, copiedAt: 5, now: 6.5) == nil)
-    // A second copy restarts it.
-    #expect(copyStatus(isCopying: false, copiedAt: 6.4, now: 7.5) == "Copied")
+    #expect(barNote(isCopying: false, note: nil, notedAt: nil, now: 5) == nil)
+    #expect(barNote(isCopying: true, note: nil, notedAt: nil, now: 5) == "Copying…")
+    #expect(barNote(isCopying: false, note: "Copied", notedAt: 5, now: 5) == "Copied")
+    #expect(barNote(isCopying: false, note: "Copied", notedAt: 5, now: 6.49) == "Copied")
+    #expect(barNote(isCopying: false, note: "Copied", notedAt: 5, now: 6.5) == nil)
+    // A second copy, or a zoom, restarts it.
+    #expect(barNote(isCopying: false, note: "125 %", notedAt: 6.4, now: 7.5) == "125 %")
   }
 
   @Test func autoscrollStartsWithinALineOfTheEdgeAndSpeedsUpFurtherOut() {

@@ -56,6 +56,8 @@ import RexmdTerminal
   var selecting = SelectionTracker()
   /// Makes tiles, redrawing only their changed rows when it can (TilePainter.swift).
   let tilePainter = TilePainter()
+  /// The reader's zoom of the page content, for the pane's lifetime (Viewer+Replacement.swift `changeZoom`).
+  var zoom = 1.0
   /// Input logged for diagnosis when `REXMD_INPUT_TRACE=1` (InputTrace.swift).
   private let inputTrace = InputTrace.fromEnvironment()
 
@@ -455,7 +457,7 @@ import RexmdTerminal
   /// A page of `document` in `theme` for the pages' width and the current scale.
   func makePage(_ mode: ViewMode, document: Document, theme: Theme) -> Page {
     let widthPx = pagesBuiltFor?.widthPx ?? geometry?.pane.widthPx ?? 1
-    let metrics = LayoutMetrics(widthPx: widthPx, scale: scale, zoom: 1)
+    let metrics = LayoutMetrics(widthPx: widthPx, scale: scale, zoom: zoom)
     let page: Page
     switch mode {
     case .preview:
@@ -600,7 +602,7 @@ import RexmdTerminal
 
     // Chrome.
     let paneWidth = geometry.pane.widthPx
-    show(&bar, .bar, BarSpec(widthPx: paneWidth, heightPx: layout.barHeightPx, path: shownPath, mode: mode, theme: theme, scale: scale, status: copyStatus(at: t)), at: t) {
+    show(&bar, .bar, BarSpec(widthPx: paneWidth, heightPx: layout.barHeightPx, path: shownPath, mode: mode, theme: theme, scale: scale, status: barStatus(at: t)), at: t) {
       ChromeRenderer.bar(layout: layout, widthPx: $0.widthPx, path: $0.path, mode: $0.mode, theme: $0.theme, scale: $0.scale, status: $0.status)
     }
     let progressSpec = layout.progressHeightPx > 0
@@ -765,6 +767,7 @@ import RexmdTerminal
       case .done: return
       case .then(let next): key = next
       }
+      if let command = zoomCommand(key) { return changeZoom(command) }
     }
     let rowHeight = Double(geometry?.cellHeightPx ?? 0), viewHeight = Double(geometry?.viewHeightPx ?? 0)
     guard let action = keyAction(key, rowHeightPx: rowHeight, viewHeightPx: viewHeight) else { return }

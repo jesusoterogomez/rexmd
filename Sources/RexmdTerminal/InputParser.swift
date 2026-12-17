@@ -393,6 +393,8 @@ public struct InputParser {
     case (13, 0): return .enter
     case (97...122, 4): return .control(Character(Unicode.Scalar(UInt8(code))))
     case (_, 8): return printable(code).map { .command($0) }
+    // Cmd-Shift: the shifted key when flag 4 reports it (Cmd-+ is Cmd-Shift-= on a US keyboard), else the key itself.
+    case (_, 9): return printable(shiftedCode ?? code).map { .command($0) }
     case (_, 0): return printable(code).map { .char($0) }
     case (_, 1):
       if let shiftedCode { return printable(shiftedCode).map { .char($0) } }

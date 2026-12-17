@@ -59,6 +59,8 @@ public struct DebugState: Codable, Equatable {
   public var lastCopyMs: Double? = nil
   /// Whether the viewer has asked for the text I-beam pointer.
   public var pointerIsText: Bool = false
+  /// The page content's zoom; 1 is the normal size.
+  public var zoom: Double = 1
 
   public init(
     mode: String, offset: Double, pageHeightPx: Int, widthPx: Int, tiles: Int, nativeEvents: Int, tooSmall: Bool,

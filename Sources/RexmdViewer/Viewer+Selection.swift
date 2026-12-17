@@ -30,8 +30,9 @@ struct SelectionTracker {
   var pendingCopy: NSRange?
   /// Copies whose plain text is being made off the main thread.
   var copiesInFlight = 0
-  /// When text last went on the pasteboard, for the bar's `Copied`.
-  var copiedAt: Double?
+  /// The bar's latest note (`Copied` after a copy, the zoom level after a zoom) and when it was given.
+  var note: String?
+  var notedAt: Double?
   /// The text of the last copy, for the debug state.
   var lastCopy: String?
   /// How long the last copy took from the key to the pasteboard, in seconds, for the debug state.
@@ -64,7 +65,8 @@ extension DebugState {
     copiedText = viewer.selecting.lastCopy
     longestDragFrameMs = (viewer.selecting.longestDragFrame * 1000 * 100).rounded() / 100
     dragFrames = [viewer.selecting.dragFrames, viewer.selecting.slowDragFrames]
-    barStatus = viewer.copyStatus(at: t)
+    barStatus = viewer.barStatus(at: t)
+    zoom = viewer.zoom
     tilesPartialWhole = [viewer.tilePainter.partialCount, viewer.tilePainter.wholeCount]
     keptTileBytes = viewer.tilePainter.keptBytes
     lastCopyMs = viewer.selecting.lastCopySeconds.map { ($0 * 1000).rounded() }
@@ -278,10 +280,17 @@ extension Viewer {
 
   // MARK: Copying
 
-  /// What the bar shows about copying at time `t`.
-  func copyStatus(at t: Double) -> String? {
-    RexmdViewer.copyStatus(
-      isCopying: selecting.pendingCopy != nil || selecting.copiesInFlight > 0, copiedAt: selecting.copiedAt, now: t)
+  /// What the bar's note says at time `t`: copying in progress, `Copied`, or a zoom level.
+  func barStatus(at t: Double) -> String? {
+    barNote(
+      isCopying: selecting.pendingCopy != nil || selecting.copiesInFlight > 0, note: selecting.note,
+      notedAt: selecting.notedAt, now: t)
+  }
+
+  /// Shows `text` in the bar's note for a moment.
+  func showNote(_ text: String) {
+    selecting.note = text
+    selecting.notedAt = monotonicSeconds()
   }
 
   /// Puts the selection on the pasteboard as plain text. A selection reaching past the built text waits for the rest
@@ -338,8 +347,8 @@ extension Viewer {
     guard !text.isEmpty else { return }
     selecting.pasteboard.clearContents()
     selecting.pasteboard.setString(text, forType: .string)
+    showNote("Copied")
     let now = monotonicSeconds()
-    selecting.copiedAt = now
     selecting.lastCopy = text.count > 2000 ? "\(text.prefix(200))… (\(text.count) characters)" : text
     selecting.lastCopySeconds = selecting.copyRequestedAt.map { now - $0 }
   }

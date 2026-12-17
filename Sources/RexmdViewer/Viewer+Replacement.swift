@@ -35,6 +35,21 @@ extension Viewer {
     submit(change)
   }
 
+  // MARK: Zoom
+
+  /// Zooms the page content (not the bar or the scrollbar) by `command` and shows the new level in the bar. New pages
+  /// at the new zoom are laid out while the current ones stay on screen and replace them at the reader's place, as for
+  /// a theme change; the selection, which belongs to the old pages, goes with them.
+  func changeZoom(_ command: ZoomCommand) {
+    let target = RexmdViewer.zoom(after: command, from: zoom)
+    showNote(zoomLabel(target))
+    guard target != zoom else { return }
+    zoom = target
+    var change = latest
+    change.changedAt = monotonicSeconds()
+    submit(change)
+  }
+
   // MARK: File changes
 
   /// Reads and parses the file off the main thread. A change while that runs reads the file again afterwards.

@@ -63,6 +63,7 @@ Keys:
 | `g`, Home | Jump to the top |
 | `G`, End | Jump to the end |
 | `r` | Switch between preview and raw source |
+| Cmd-= (or Cmd-+), Cmd--, Cmd-0 | Zoom the page in, out, back to 100 % (the bar shows the level) |
 | Ctrl-C | Quit (a pane opened by rexmd closes) |
 
 `q` does nothing, so a stray `q` never closes the viewer. Closing the pane in Rex also quits it.

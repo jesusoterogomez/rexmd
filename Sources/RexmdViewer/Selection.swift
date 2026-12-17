@@ -122,10 +122,3 @@ public func autoscrollStep(
   return depth < 0 ? -magnitude : magnitude
 }
 
-/// What the bar says about copying: `Copying…` while a copy waits for the rest of the document to be built, `Copied`
-/// for `shownSeconds` after the last copy that put text on the pasteboard, else nothing.
-public func copyStatus(isCopying: Bool, copiedAt: Double?, now: Double, shownSeconds: Double = 1.5) -> String? {
-  if isCopying { return "Copying…" }
-  if let copiedAt, now >= copiedAt, now - copiedAt < shownSeconds { return "Copied" }
-  return nil
-}
