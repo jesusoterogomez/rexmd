@@ -10,14 +10,14 @@ public enum ChromeRenderer {
   /// The top bar, `widthPx` wide and one cell tall, on the theme's background, with its bottom `progressHeightPx` rows
   /// in `border`: an edge under the bar, and the track the viewer places the accent progress strip over.
   ///
-  /// `path` is drawn in 12 pt medium system font in `muted`, so it recedes behind the page's text. It is shown as given
+  /// `path` is drawn in 13 pt medium system font in `muted`, so it recedes behind the page's text. It is shown as given
   /// (pass it through `homeRelativePath` for the `~`) and, when wider than the layout's `pathMaxWidthPx`, shortened by
   /// `displayPath`: middle directories collapsed into `…` first, the file name cut only as the last resort. It is
   /// clipped only at its sides.
   ///
-  /// The `[raw | preview]` toggle has a 1 px `border` outline with 4 pt corners around both segments. The segment for
+  /// The `[raw | preview]` toggle has a 1 px `border` outline with 6 pt corners around both segments. The segment for
   /// `mode` is filled with `chipBackground` and labelled in `foreground`, the other is unfilled and labelled in
-  /// `muted`. Labels are 10 pt medium, centred across their segment; a segment too narrow for its label and a corner
+  /// `muted`. Labels are 13 pt, medium for `mode` and regular for the other, centred across their segment; a segment too narrow for its label and a corner
   /// radius on each side shows no label rather than a cut one.
   ///
   /// Text is placed by `baseline(of:in:)`: its line box centred in the rows above the edge (the path) or in its
@@ -44,7 +44,7 @@ public enum ChromeRenderer {
     let pathWidth = statusLeft.map { min(layout.pathMaxWidthPx, Int($0) - Int((8 * scale).rounded()) - layout.pathLeftPx) }
       ?? layout.pathMaxWidthPx
     if pathWidth > 0 {
-      let font = systemFont(points: 12, scale: scale)
+      let font = systemFont(points: 13, scale: scale)
       let color = srgb(theme.muted.r, theme.muted.g, theme.muted.b)
       let shown = fitted(path, font: font, color: color, maxWidth: CGFloat(pathWidth))
       let box = CGRect(x: layout.pathLeftPx, y: 0, width: pathWidth, height: rowsAbove)
@@ -54,11 +54,11 @@ public enum ChromeRenderer {
 
     let control = layout.rawSegment.union(layout.previewSegment)
     guard control.width > 0, control.height > 0 else { return image(of: context) }
-    let radius = min(4 * scale, layout.rawSegment.width / 2, control.height / 2)
-    let font = systemFont(points: 10, scale: scale)
+    let radius = min(6 * scale, layout.rawSegment.width / 2, control.height / 2)
     let segments = [(ViewMode.raw, layout.rawSegment, "raw"), (.preview, layout.previewSegment, "preview")]
     for (segmentMode, segment, label) in segments {
       let isActive = segmentMode == mode
+      let font = systemFont(points: 13, scale: scale, weight: isActive ? .medium : .regular)
       if isActive {
         context.addPath(CGPath(roundedRect: segment, cornerWidth: radius, cornerHeight: radius, transform: nil))
         context.setFillColor(srgb(theme.chipBackground.r, theme.chipBackground.g, theme.chipBackground.b))
@@ -81,12 +81,12 @@ public enum ChromeRenderer {
     return image(of: context)
   }
 
-  /// A bar's status note (`Copied`): 11 pt medium in `accent`, ending 8 pt left of the toggle and centred in the rows
+  /// A bar's status note (`Copied`): 13 pt medium in `accent`, ending 8 pt left of the toggle and centred in the rows
   /// above the edge as the path is. Returns its left edge, or nil when there is no room for it.
   private static func drawStatus(
     _ status: String, layout: ChromeLayout, theme: Theme, scale: Double, rowsAbove: Int, context: CGContext
   ) -> CGFloat? {
-    let font = systemFont(points: 11, scale: scale)
+    let font = systemFont(points: 13, scale: scale)
     let label = line(status, font: font, color: srgb(theme.accent.r, theme.accent.g, theme.accent.b))
     let right = layout.rawSegment.minX - (8 * scale).rounded()
     let labelWidth = width(of: label)
@@ -189,8 +189,8 @@ public enum ChromeRenderer {
     CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
   }
 
-  private static func systemFont(points: Double, scale: Double) -> CTFont {
-    NSFont.systemFont(ofSize: points * scale, weight: .medium) as CTFont
+  private static func systemFont(points: Double, scale: Double, weight: NSFont.Weight = .medium) -> CTFont {
+    NSFont.systemFont(ofSize: points * scale, weight: weight) as CTFont
   }
 
   private static func srgb(_ r: UInt8, _ g: UInt8, _ b: UInt8, alpha: Double = 1) -> CGColor {

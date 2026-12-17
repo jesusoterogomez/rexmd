@@ -81,30 +81,32 @@ import Testing
     #expect(tooSmallScreen(columns: 80).contains("rexmd: pane too small"))
   }
 
-  /// The bar is 27 pt: 54 px at scale 2 over 30 px cells, so the page starts 24 px down row 2, and cell text in the
-  /// page area starts on row 3, the first row wholly below the bar.
+  /// The bar is 38 pt: 76 px at scale 2 over 30 px cells, so the page starts 16 px down row 3, and cell text in the
+  /// page area starts on row 4, the first row wholly below the bar.
   @Test func paneGeometry() {
     let g = ViewerGeometry(pane: PaneSize(columns: 75, rows: 59, widthPx: 1200, heightPx: 1770), scale: 2)
     #expect(g.cellHeightPx == 30 && g.cellWidthPx == 16)
-    #expect(g.barHeightPx == 54 && g.viewTopPx == 54)
-    #expect(g.pageTop.row == 2 && g.pageTop.offsetPx == 24)
-    #expect(g.viewHeightPx == 59 * 30 - 54)
-    #expect(g.firstPageRow == 3)
+    #expect(g.barHeightPx == 76 && g.viewTopPx == 76)
+    #expect(g.pageTop.row == 3 && g.pageTop.offsetPx == 16)
+    #expect(g.viewHeightPx == 59 * 30 - 76)
+    #expect(g.firstPageRow == 4)
     #expect(!g.isTooSmall)
-    // At scale 1 with 15 px cells: 27 px, 12 px down row 2.
+    // At scale 1 with 15 px cells: 38 px, 8 px down row 3.
     let small = ViewerGeometry(pane: PaneSize(columns: 75, rows: 59, widthPx: 600, heightPx: 885), scale: 1)
-    #expect(small.barHeightPx == 27 && small.pageTop.row == 2 && small.pageTop.offsetPx == 12)
-    // Cells taller than the bar: the bar is one cell, and the page starts on row 2 as before.
-    let tall = ViewerGeometry(pane: PaneSize(columns: 75, rows: 30, widthPx: 1200, heightPx: 1800), scale: 2)
-    #expect(tall.barHeightPx == 60 && tall.pageTop.row == 2 && tall.pageTop.offsetPx == 0 && tall.firstPageRow == 2)
+    #expect(small.barHeightPx == 38 && small.pageTop.row == 3 && small.pageTop.offsetPx == 8)
+    // Cells taller than the bar: the bar is one cell, and the page starts on row 2.
+    let tall = ViewerGeometry(pane: PaneSize(columns: 75, rows: 20, widthPx: 1200, heightPx: 1800), scale: 2)
+    #expect(tall.barHeightPx == 90 && tall.pageTop.row == 2 && tall.pageTop.offsetPx == 0 && tall.firstPageRow == 2)
   }
 
-  /// A 3-row pane is too small; a 4-row one keeps two rows of page under the bar.
+  /// A pane needs two rows of page under the bar: at scale 2 with 30 px rows, 4 rows are too few under the 76 px bar
+  /// and 5 are enough.
   @Test func tooSmallPanes() {
     #expect(ViewerGeometry(pane: PaneSize(columns: 75, rows: 3, widthPx: 1200, heightPx: 90), scale: 2).isTooSmall)
-    let fourRows = ViewerGeometry(pane: PaneSize(columns: 75, rows: 4, widthPx: 1200, heightPx: 120), scale: 2)
-    #expect(!fourRows.isTooSmall && fourRows.viewHeightPx == 66)
-    #expect(!ViewerGeometry(pane: PaneSize(columns: 75, rows: 4, widthPx: 600, heightPx: 60), scale: 1).isTooSmall)
+    #expect(ViewerGeometry(pane: PaneSize(columns: 75, rows: 4, widthPx: 1200, heightPx: 120), scale: 2).isTooSmall)
+    let fiveRows = ViewerGeometry(pane: PaneSize(columns: 75, rows: 5, widthPx: 1200, heightPx: 150), scale: 2)
+    #expect(!fiveRows.isTooSmall && fiveRows.viewHeightPx == 74)
+    #expect(!ViewerGeometry(pane: PaneSize(columns: 75, rows: 5, widthPx: 600, heightPx: 75), scale: 1).isTooSmall)
     #expect(ViewerGeometry(pane: PaneSize(columns: 7, rows: 59, widthPx: 119, heightPx: 1770), scale: 2).isTooSmall)
     #expect(!ViewerGeometry(pane: PaneSize(columns: 7, rows: 59, widthPx: 120, heightPx: 1770), scale: 2).isTooSmall)
   }

@@ -67,18 +67,21 @@ public func displayPath(_ path: String, home: String, maxCharacters: Int) -> Str
 
 /// Where the top bar's parts go, in pane pixels with y growing downward from the pane's top-left corner.
 ///
-/// The bar is `barHeightPoints` (27 pt) tall, or one cell when cells are taller; the page starts right under it,
+/// The bar is `barHeightPoints` (38 pt) tall, or one cell when cells are taller; the page starts right under it,
 /// wherever that falls in the cell grid (`barHeightPx(cellHeightPx:scale:)`, the one place the height is decided). The
-/// path starts 12 pt from the left and may run to 12 pt before the `[raw | preview]` toggle, whose two 64 pt segments
-/// end 10 pt from the right. The progress strip takes the bottom 2 pt of the bar; the segments are 13 pt tall and
-/// centred in the rows above it, 6 pt from their top and bottom (less only in a bar too short for that). In a pane too
+/// path starts 12 pt from the left and may run to 12 pt before the `[raw | preview]` toggle, sized like a macOS toolbar
+/// segmented control: two `segmentWidthPoints` (84 pt) segments, room for a 13 pt label with 16 pt either side,
+/// ending 10 pt from the right. The progress strip takes the bottom 2 pt of the bar; the segments are 26 pt tall and
+/// centred in the rows above it, 5 pt from their top and bottom (less only in a bar too short for that). In a pane too
 /// narrow for the toggle and its margins, the path gets no width and the segments shrink, equally, to fit between a
 /// 10 pt left margin and the 10 pt right one; no width is ever negative.
 public struct ChromeLayout: Equatable, Sendable {
   /// The bar's height in points.
-  public static let barHeightPoints = 27.0
-  /// The toggle's height in points: room for its 10 pt labels, with the bar's padding around it.
-  static let segmentHeightPoints = 13.0
+  public static let barHeightPoints = 38.0
+  /// The toggle's height in points: room for its 13 pt labels with padding above and below.
+  static let segmentHeightPoints = 26.0
+  /// Each segment's width in points.
+  static let segmentWidthPoints = 84.0
 
   /// The bar's height in device pixels for cells `cellHeightPx` tall at `scale`: `barHeightPoints`, or one cell when
   /// that is taller. Everything placed below the bar (the page, the scrollbar's track) starts here.
@@ -101,7 +104,7 @@ public struct ChromeLayout: Equatable, Sendable {
     progressHeightPx = min(barHeightPx, px(2))
     pathLeftPx = px(12)
     let right = max(0, paneWidthPx - px(10))
-    let segmentWidth = min(px(64), max(0, right - px(10)) / 2)
+    let segmentWidth = min(px(Self.segmentWidthPoints), max(0, right - px(10)) / 2)
     let rowsAbove = barHeightPx - progressHeightPx
     let segmentHeight = min(px(Self.segmentHeightPoints), rowsAbove)
     let inset = (rowsAbove - segmentHeight) / 2

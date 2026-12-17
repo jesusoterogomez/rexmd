@@ -48,7 +48,7 @@ import Testing
     #expect(l.mode(atX: Int(l.rawSegment.midX), y: 10) == .raw)
     #expect(l.mode(atX: Int(l.previewSegment.midX), y: 10) == .preview)
     #expect(l.mode(atX: 100, y: 10) == nil)
-    #expect(l.mode(atX: Int(l.rawSegment.midX), y: 60) == nil)
+    #expect(l.mode(atX: Int(l.rawSegment.midX), y: 80) == nil)
     // The brief's `== 1200 - 20` fails although maxX is 1180: `#expect` captures `1200 - 20` on its own, as an Int,
     // and compares a CGFloat with an Int as unequal.
     #expect(l.previewSegment.maxX == CGFloat(1200 - 20))
@@ -82,35 +82,37 @@ import Testing
 
   // MARK: geometry
 
-  /// The path runs from 12 pt to 12 pt before the toggle; the bar is 27 pt tall with the progress strip in its bottom
-  /// 2 pt, and the segments, 64 pt by 13 pt each and side by side, are centred above the strip with 6 pt above and
+  /// The path runs from 12 pt to 12 pt before the toggle; the bar is 38 pt tall with the progress strip in its bottom
+  /// 2 pt, and the segments, 84 pt by 26 pt each and side by side, are centred above the strip with 5 pt above and
   /// below them, at scales 1 and 2.
   @Test func barGeometry() {
     for (scale, cellHeightPx) in [(2.0, 30), (1.0, 15)] {
       func px(_ points: Double) -> Int { Int(points * scale) }
       let l = ChromeLayout(paneWidthPx: px(600), cellHeightPx: cellHeightPx, scale: scale)
-      #expect(l.barHeightPx == px(27) && l.barHeightPx == ChromeLayout.barHeightPx(cellHeightPx: cellHeightPx, scale: scale))
+      #expect(l.barHeightPx == px(38) && l.barHeightPx == ChromeLayout.barHeightPx(cellHeightPx: cellHeightPx, scale: scale))
       #expect(l.progressHeightPx == px(2))
       #expect(l.pathLeftPx == px(12))
       #expect(l.pathMaxWidthPx == Int(l.rawSegment.minX) - px(12) - px(12))
-      #expect(l.rawSegment.width == CGFloat(px(64)) && l.previewSegment.width == CGFloat(px(64)))
+      #expect(l.rawSegment.width == CGFloat(px(84)) && l.previewSegment.width == CGFloat(px(84)))
       #expect(l.rawSegment.maxX == l.previewSegment.minX)
-      #expect(l.rawSegment.height == CGFloat(px(13)))
-      #expect(l.rawSegment.minY == CGFloat(px(6)), "scale \(scale)")
-      #expect(CGFloat(l.barHeightPx - l.progressHeightPx) - l.rawSegment.maxY == CGFloat(px(6)), "scale \(scale)")
+      #expect(l.rawSegment.height == CGFloat(px(26)))
+      #expect(l.rawSegment.minY == CGFloat(px(5)), "scale \(scale)")
+      #expect(CGFloat(l.barHeightPx - l.progressHeightPx) - l.rawSegment.maxY == CGFloat(px(5)), "scale \(scale)")
       #expect(l.rawSegment.minY == l.previewSegment.minY && l.rawSegment.height == l.previewSegment.height)
     }
-    // Cells taller than 27 pt: the bar is one cell, the segments stay 13 pt and centred.
-    let tall = ChromeLayout(paneWidthPx: 1200, cellHeightPx: 70, scale: 2)
-    #expect(tall.barHeightPx == 70 && tall.rawSegment.height == 26 && tall.rawSegment.minY == 20)
+    // Cells taller than 38 pt: the bar is one cell, the segments stay 26 pt and centred.
+    let tall = ChromeLayout(paneWidthPx: 1200, cellHeightPx: 90, scale: 2)
+    #expect(tall.barHeightPx == 90 && tall.rawSegment.height == 52 && tall.rawSegment.minY == 17)
   }
 
-  /// The toggle answers clicks along the whole height of the bar, which reaches below the first 30 px row.
+  /// The toggle answers clicks along the whole height of the bar over each segment's width, which reaches below the
+  /// first two 30 px rows.
   @Test func toggleAnswersAcrossTheTallerBar() {
     let l = ChromeLayout(paneWidthPx: 1200, cellHeightPx: 30, scale: 2)
     #expect(l.mode(atX: Int(l.rawSegment.midX), y: 0) == .raw)
-    #expect(l.mode(atX: Int(l.rawSegment.midX), y: 53) == .raw)
-    #expect(l.mode(atX: Int(l.rawSegment.midX), y: 54) == nil)
+    #expect(l.mode(atX: Int(l.rawSegment.midX), y: 75) == .raw)
+    #expect(l.mode(atX: Int(l.rawSegment.minX), y: 75) == .raw && l.mode(atX: Int(l.previewSegment.maxX) - 1, y: 0) == .preview)
+    #expect(l.mode(atX: Int(l.rawSegment.midX), y: 76) == nil)
   }
 
   /// A pane too narrow for the toggle and its margins gives the path no room and shrinks the segments, equally, to fit

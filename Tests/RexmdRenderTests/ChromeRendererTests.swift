@@ -18,7 +18,7 @@ import Testing
   @Test func barImageHasTheRightSizeAndActiveSegment() {
     let l = ChromeLayout(paneWidthPx: 1200, cellHeightPx: 30, scale: 2)
     let img = ChromeRenderer.bar(layout: l, widthPx: 1200, path: "~/a.md", mode: .raw, theme: .fallbackDark, scale: 2)
-    #expect(img.width == 1200 && img.height == l.barHeightPx && l.barHeightPx == 54)
+    #expect(img.width == 1200 && img.height == l.barHeightPx && l.barHeightPx == 76)
     let middle = Int(l.rawSegment.midY)
     #expect(pixel(img, x: Int(l.rawSegment.minX) + 6, y: middle) == Theme.fallbackDark.chipBackground)
     #expect(pixel(img, x: Int(l.previewSegment.minX) + 6, y: middle) == Theme.fallbackDark.background)
@@ -94,7 +94,7 @@ import Testing
         let rect = CGRect(x: l.pathLeftPx, y: 0, width: l.pathMaxWidthPx, height: l.barHeightPx - l.progressHeightPx)
         return lowestInkRow(in: rect, of: image, background: theme.background)
       }
-      let font = NSFont.systemFont(ofSize: 12 * scale, weight: .medium)
+      let font = NSFont.systemFont(ofSize: 13 * scale, weight: .medium)
       let expected = unclippedLowestInkRow(text, font: font) - unclippedLowestInkRow(reference, font: font)
       #expect(lowest(text) - lowest(reference) == expected, "scale \(scale)")
     }
@@ -110,20 +110,22 @@ import Testing
       // Each label measured in its inactive segment, which has the bar's background.
       func lowest(_ segment: CGRect, mode: ViewMode) -> Int {
         let image = ChromeRenderer.bar(layout: l, widthPx: widthPx, path: "", mode: mode, theme: theme, scale: scale)
-        return lowestInkRow(in: segment.insetBy(dx: 4 * scale, dy: 1), of: image, background: theme.background)
+        // Clear of the 6 pt rounded corners, whose curve would otherwise count as ink in the bottom rows.
+        return lowestInkRow(in: segment.insetBy(dx: 8 * scale, dy: 1), of: image, background: theme.background)
       }
       let preview = lowest(l.previewSegment, mode: .raw), raw = lowest(l.rawSegment, mode: .preview)
-      let font = NSFont.systemFont(ofSize: 10 * scale, weight: .medium)
+      // Inactive labels are 13 pt regular.
+      let font = NSFont.systemFont(ofSize: 13 * scale, weight: .regular)
       let expected = unclippedLowestInkRow("preview", font: font) - unclippedLowestInkRow("raw", font: font)
       #expect(preview - raw == expected, "scale \(scale)")
     }
   }
 
-  /// Panes of 60 pt and 120 pt: no path, the control between 10 pt margins, and a label only where it fits whole
-  /// (none at 60 pt, both at 120 pt).
+  /// Panes of 60 pt and 160 pt: no path, the control between 10 pt margins, and a label only where it fits whole
+  /// (none at 60 pt, both at 160 pt).
   @Test func narrowPanes() {
     let theme = Theme.fallbackDark
-    for (widthPt, labelled) in [(60, false), (120, true)] {
+    for (widthPt, labelled) in [(60, false), (160, true)] {
       let widthPx = widthPt * 2
       let l = ChromeLayout(paneWidthPx: widthPx, cellHeightPx: 30, scale: 2)
       let image = ChromeRenderer.bar(
@@ -133,8 +135,9 @@ import Testing
         in: CGRect(x: 0, y: 0, width: Int(l.rawSegment.minX), height: l.barHeightPx - l.progressHeightPx), of: image)
       #expect(left.allSatisfy { $0 == theme.background }, "\(widthPt) pt: ink left of the control")
       #expect(pixel(image, x: 20, y: Int(l.rawSegment.midY)) == theme.border, "\(widthPt) pt: no left outline")
-      let active = colors(in: l.rawSegment.insetBy(dx: 8, dy: 1), of: image)
-      let inactive = colors(in: l.previewSegment.insetBy(dx: 8, dy: 1), of: image)
+      // Clear of the 12 px rounded corners.
+      let active = colors(in: l.rawSegment.insetBy(dx: 12, dy: 1), of: image)
+      let inactive = colors(in: l.previewSegment.insetBy(dx: 12, dy: 1), of: image)
       #expect(active.contains { $0 != theme.chipBackground } == labelled, "\(widthPt) pt: raw label")
       #expect(inactive.contains { $0 != theme.background } == labelled, "\(widthPt) pt: preview label")
     }
