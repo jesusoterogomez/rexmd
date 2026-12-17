@@ -143,3 +143,63 @@ public func canSwapIn(
 ) -> Bool {
   !isAnimating && (isLayoutComplete || placeEndY + Double(viewHeightPx) <= Double(laidOutHeightPx))
 }
+
+/// The place the reader wants to be.
+///
+/// Set whenever the viewer moves the view to a place for the reader (a mode switch, a new width, new pages swapped
+/// in), and kept until the reader scrolls or `G` takes the view to the end. Placing later pages starts from it rather
+/// than from the view, which may be clamped to the end of a shorter page (a file read half-written) or still at an
+/// estimate, so a short version followed by the full text brings the reader back to their line.
+public struct ReaderPlace: Equatable, Sendable {
+  public private(set) var wanted: SourceAnchor?
+  /// Whether the view is at `wanted` only by estimate, waiting for layout to reach it on the shown page.
+  public private(set) var isPending = false
+
+  public init() {}
+
+  /// The place to keep: the one wanted, or else the one `readingView` reads from the view.
+  public func current(readingView: () -> SourceAnchor) -> SourceAnchor {
+    wanted ?? readingView()
+  }
+
+  /// The view was moved to `place` for the reader: exactly, or for now by estimate (`pending`).
+  public mutating func placed(_ place: SourceAnchor, pending: Bool) {
+    wanted = place
+    isPending = pending
+  }
+
+  /// Layout reached the pending place and the view is exactly at it.
+  public mutating func settled() {
+    isPending = false
+  }
+
+  /// The reader scrolled, or `G` took over: the view is the place now.
+  public mutating func forget() {
+    wanted = nil
+    isPending = false
+  }
+}
+
+/// Changes waiting for new pages. A change while none is being replaced starts at once. One while a replacement is
+/// being laid out waits until that replacement is shown, the latest waiting change replacing any earlier one, so a file
+/// that changes faster than a replacement takes still shows each replacement that completes.
+public struct ReplacementQueue<Change> {
+  /// The change waiting for the current replacement to be shown.
+  public private(set) var held: Change?
+
+  public init() {}
+
+  /// A new change. Returns it when it starts now; otherwise it is held.
+  public mutating func submit(_ change: Change, whileReplacing isReplacing: Bool) -> Change? {
+    guard isReplacing else { return change }
+    held = change
+    return nil
+  }
+
+  /// The current replacement is shown (or the pages are rebuilt at once): returns the held change, to start next, and
+  /// forgets it.
+  public mutating func takeHeld() -> Change? {
+    defer { held = nil }
+    return held
+  }
+}

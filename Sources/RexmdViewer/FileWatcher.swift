@@ -1,35 +1,36 @@
 import Darwin
 import Foundation
+import RexmdDocument
 
 /// Tells the viewer when its file changed on disk.
 ///
-/// Watches the file's descriptor for writes, growth, deletion and renaming, and the parent directory for entries
-/// changing, so a file replaced (an editor writing a new file and renaming it over the old one) or deleted and made
-/// again is opened again and followed. All of its state lives on a private serial queue.
+/// Watches the file's descriptor for writes, growth, truncation (an attribute change), deletion and renaming, and the
+/// directory entries that lead to it, so a file replaced (an editor writing a new file and renaming it over the old
+/// one) or deleted and made again is opened again and followed. For a path through a symbolic link that is both the
+/// link's directory (the link can be pointed elsewhere) and the directory of the file it leads to, found again after
+/// every change. All of its state lives on a private serial queue.
 public final class FileWatcher: @unchecked Sendable {
-  /// Changes this close together are reported once.
-  public static let coalescing = DispatchTimeInterval.milliseconds(30)
-
   private let path: String
-  private let directoryPath: String
   private let onChange: @MainActor () -> Void
   private let queue = DispatchQueue(label: "rexmd.file-watcher")
 
   // Used on `queue` only.
   private var fileSource: (any DispatchSourceFileSystemObject)?
-  private var directorySource: (any DispatchSourceFileSystemObject)?
+  /// Directory sources by resolved path: the path's own directory, and the directory its links lead to.
+  private var directorySources: [String: any DispatchSourceFileSystemObject] = [:]
   /// The device and inode of the file being watched; nil while there is none.
   private var watched: FileIdentity?
-  private var isReportScheduled = false
+  private var debounce = ChangeDebounce()
+  private var isCheckScheduled = false
   private var isStopped = false
 
-  /// Calls `onChange` on the main queue after the file at `url` is written, replaced or recreated. Coalesces bursts within 30 ms.
+  /// Calls `onChange` on the main queue after the file at `url` is written, replaced or recreated: once a burst of
+  /// changes has been quiet for 80 ms, and at least every 500 ms while one goes on (`ChangeDebounce`).
   public init(url: URL, onChange: @escaping @MainActor () -> Void) {
     path = url.standardizedFileURL.path
-    directoryPath = url.standardizedFileURL.deletingLastPathComponent().path
     self.onChange = onChange
     queue.sync {
-      watchDirectory()
+      watchDirectories()
       watchFile()
     }
   }
@@ -40,14 +41,14 @@ public final class FileWatcher: @unchecked Sendable {
       isStopped = true
       fileSource?.cancel()
       fileSource = nil
-      directorySource?.cancel()
-      directorySource = nil
+      for source in directorySources.values { source.cancel() }
+      directorySources = [:]
     }
   }
 
   deinit {
     fileSource?.cancel()
-    directorySource?.cancel()
+    for source in directorySources.values { source.cancel() }
   }
 
   /// Opens the file at `path`, if there is one, and watches it.
@@ -64,48 +65,138 @@ public final class FileWatcher: @unchecked Sendable {
     }
     watched = FileIdentity(info)
     let source = DispatchSource.makeFileSystemObjectSource(
-      fileDescriptor: fd, eventMask: [.write, .extend, .delete, .rename], queue: queue)
+      fileDescriptor: fd, eventMask: [.write, .extend, .attrib, .delete, .rename], queue: queue)
     source.setEventHandler { [weak self, unowned source] in
       guard let self else { return }
       // Gone from this path: follow whatever is at the path now, if anything.
-      if !source.data.isDisjoint(with: [.delete, .rename]) { watchFile() }
-      scheduleReport()
+      if !source.data.isDisjoint(with: [.delete, .rename]) {
+        watchDirectories()
+        watchFile()
+      }
+      noteChange()
     }
     source.setCancelHandler { close(fd) }
     source.resume()
     fileSource = source
   }
 
-  /// Watches the parent directory: a new entry at the file's path is a replaced or recreated file.
-  private func watchDirectory() {
-    let fd = open(directoryPath, O_EVTONLY)
-    guard fd >= 0 else { return }
-    let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: queue)
-    source.setEventHandler { [weak self] in
-      guard let self else { return }
-      var info = stat()
-      let current = stat(path, &info) == 0 ? FileIdentity(info) : nil
-      guard current != watched else { return }
-      watchFile()
-      scheduleReport()
+  /// Watches the path's directory and the directory its symbolic links lead to now; stops watching any other.
+  private func watchDirectories() {
+    let wanted = Set([Self.resolved((path as NSString).deletingLastPathComponent), Self.targetDirectory(of: path)])
+    for (directory, source) in directorySources where !wanted.contains(directory) {
+      source.cancel()
+      directorySources[directory] = nil
     }
-    source.setCancelHandler { close(fd) }
-    source.resume()
-    directorySource = source
+    for directory in wanted where directorySources[directory] == nil {
+      let fd = open(directory, O_EVTONLY)
+      guard fd >= 0 else { continue }
+      let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: queue)
+      source.setEventHandler { [weak self] in self?.directoryChanged() }
+      source.setCancelHandler { close(fd) }
+      source.resume()
+      directorySources[directory] = source
+    }
   }
 
-  /// Calls `onChange` on the main queue `coalescing` from now, once however many changes come before then.
-  private func scheduleReport() {
-    guard !isReportScheduled, !isStopped else { return }
-    isReportScheduled = true
-    queue.asyncAfter(deadline: .now() + Self.coalescing) { [weak self] in
+  /// An entry changed in a watched directory: the link may lead elsewhere now, and a different file (or none) at the
+  /// path is a replaced, recreated or deleted file.
+  private func directoryChanged() {
+    watchDirectories()
+    var info = stat()
+    let current = stat(path, &info) == 0 ? FileIdentity(info) : nil
+    guard current != watched else { return }
+    watchFile()
+    noteChange()
+  }
+
+  /// Records a change and makes sure a check runs when the burst is due to be reported.
+  private func noteChange() {
+    guard !isStopped else { return }
+    debounce.change(at: Self.now())
+    scheduleCheck()
+  }
+
+  private func scheduleCheck() {
+    guard !isCheckScheduled, let due = debounce.reportAt else { return }
+    isCheckScheduled = true
+    queue.asyncAfter(deadline: .now() + max(0, due - Self.now())) { [weak self] in
       guard let self else { return }
-      isReportScheduled = false
+      isCheckScheduled = false
       guard !isStopped else { return }
-      let onChange = onChange
-      DispatchQueue.main.async { MainActor.assumeIsolated { onChange() } }
+      if debounce.isDue(at: Self.now()) {
+        debounce.reported()
+        let onChange = onChange
+        DispatchQueue.main.async { MainActor.assumeIsolated { onChange() } }
+      } else {
+        scheduleCheck()
+      }
     }
   }
+
+  private static func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
+
+  /// `path` with every symbolic link in it resolved, when it exists; otherwise as given.
+  private static func resolved(_ path: String) -> String {
+    guard let real = realpath(path, nil) else { return path }
+    defer { free(real) }
+    return String(cString: real)
+  }
+
+  /// The directory of the file `path` leads to through symbolic links, found whether or not that file exists now.
+  static func targetDirectory(of path: String) -> String {
+    var current = path
+    // At most 32 links, as the system follows.
+    for _ in 0..<32 {
+      var info = stat()
+      guard lstat(current, &info) == 0, info.st_mode & S_IFMT == S_IFLNK else { break }
+      var buffer = [CChar](repeating: 0, count: Int(PATH_MAX) + 1)
+      let count = readlink(current, &buffer, buffer.count - 1)
+      guard count > 0 else { break }
+      let destination = String(decoding: buffer[0..<count].map { UInt8(bitPattern: $0) }, as: UTF8.self)
+      current =
+        destination.hasPrefix("/") ? destination : ((current as NSString).deletingLastPathComponent as NSString)
+        .appendingPathComponent(destination)
+    }
+    return resolved((current as NSString).deletingLastPathComponent)
+  }
+}
+
+/// When a burst of file changes is reported: once it has been quiet for `quiet` seconds, but never later than
+/// `longest` seconds after its first change, so a writer that pauses part-way is not reported mid-write unless it
+/// keeps going, and a slow continuous stream is still followed.
+public struct ChangeDebounce: Sendable {
+  public static let quiet = 0.08
+  public static let longest = 0.5
+
+  private var burstStart: Double?
+  private var lastChange = -Double.infinity
+
+  public init() {}
+
+  public mutating func change(at t: Double) {
+    if burstStart == nil { burstStart = t }
+    lastChange = max(lastChange, t)
+  }
+
+  /// When the open burst is due to be reported; nil when there is none.
+  public var reportAt: Double? {
+    burstStart.map { min(lastChange + Self.quiet, $0 + Self.longest) }
+  }
+
+  /// Whether the open burst is due at `t` (a hair early counts, for timer rounding).
+  public func isDue(at t: Double) -> Bool {
+    reportAt.map { t >= $0 - 0.001 } ?? false
+  }
+
+  /// The burst was reported; the next change starts a new one.
+  public mutating func reported() {
+    burstStart = nil
+  }
+}
+
+/// The file at `url` as a document; nil when it cannot be read. An empty file is an empty document.
+public func readDocument(at url: URL) -> Document? {
+  (try? Data(contentsOf: url)).map { parseMarkdown($0) }
 }
 
 /// A file's device and inode: what tells a replaced file from the one before it.

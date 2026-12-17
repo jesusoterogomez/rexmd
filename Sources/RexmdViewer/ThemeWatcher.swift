@@ -8,12 +8,9 @@ public struct ThemeWatcher {
   public static let query: String =
     "\u{1b}]10;?\u{1b}\\" + "\u{1b}]11;?\u{1b}\\" + (0..<16).map { "\u{1b}]4;\($0);?\u{1b}\\" }.joined()
 
-  /// How long the first paint waits for the terminal's colours after `query` was sent; with no full answer by then it
+  /// How long the first paint waits for the terminal's colours after the first `query`; with no full answer by then it
   /// paints with `Theme.fallbackDark`.
   public static let firstPaintWait = 0.08
-  /// `query` is sent again this often, in seconds. Mode 2031 reports only a change between light and dark, and the
-  /// probe never saw Rex send it, so this catches a switch between two dark (or two light) themes too.
-  public static let pollInterval = 1.0
   /// The answers to one query are applied together: at once when all have arrived, otherwise once none has arrived
   /// for this long, so one theme change is never shown colour by colour.
   public static let answerSettle = 0.05
@@ -73,7 +70,46 @@ public struct ThemeAnswers: Sendable {
   }
 }
 
-/// Whether the first paint still waits for the terminal's colours at `t`, the query having been sent at `queriedAt`.
+/// When `ThemeWatcher.query` is sent again. Mode 2031 reports only a change between light and dark (and the probe never
+/// saw Rex send one), so the colours are asked for again once a second, which catches a switch between two dark themes
+/// too. After `unansweredBeforeBackOff` queries in a row with no answer, as in a terminal that never answers, only
+/// every `backOffInterval`; any answer brings back once a second. A light/dark report asks for a query as soon as a
+/// second has passed since the last one: never more than one a second.
+public struct ThemePoll: Sendable {
+  public static let interval = 1.0
+  public static let backOffInterval = 10.0
+  public static let unansweredBeforeBackOff = 3
+
+  private var lastQueryAt = -Double.infinity
+  private var unanswered = 0
+  private var isRequested = false
+
+  public init() {}
+
+  public mutating func queried(at t: Double) {
+    lastQueryAt = t
+    unanswered += 1
+    isRequested = false
+  }
+
+  /// A colour answer came in.
+  public mutating func answered() {
+    unanswered = 0
+  }
+
+  /// A light/dark report: query again as soon as allowed.
+  public mutating func request() {
+    isRequested = true
+  }
+
+  public func isDue(at t: Double) -> Bool {
+    let backingOff = !isRequested && unanswered >= Self.unansweredBeforeBackOff
+    return t - lastQueryAt >= (backingOff ? Self.backOffInterval : Self.interval)
+  }
+}
+
+/// Whether the first paint still waits for the terminal's colours at `t`, the first query having been sent at
+/// `queriedAt`. Later queries never restart the wait.
 public func waitsForTheme(isComplete: Bool, queriedAt: Double, at t: Double) -> Bool {
   !isComplete && t - queriedAt < ThemeWatcher.firstPaintWait
 }

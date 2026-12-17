@@ -39,6 +39,28 @@ import Testing
     #expect(answers.settled(at: 2.06))   // the rest never came: after a 50 ms pause
   }
 
+  /// Once a second while the terminal answers; every 10 s after 3 unanswered queries; once a second again after any
+  /// answer. A light/dark report asks for a query, but never sooner than a second after the last.
+  @Test func pollingBacksOffWhenNothingAnswers() {
+    var poll = ThemePoll()
+    #expect(poll.isDue(at: 0))
+    poll.queried(at: 0)
+    poll.answered()
+    #expect(!poll.isDue(at: 0.9))
+    #expect(poll.isDue(at: 1.0))
+    poll.queried(at: 1)
+    poll.queried(at: 2)
+    poll.queried(at: 3)                     // three unanswered
+    #expect(!poll.isDue(at: 12.9))
+    #expect(poll.isDue(at: 13))
+    poll.request()                          // a light/dark report
+    #expect(!poll.isDue(at: 3.5))
+    #expect(poll.isDue(at: 4))
+    poll.queried(at: 4)
+    poll.answered()
+    #expect(poll.isDue(at: 5))
+  }
+
   @Test func firstPaintWaitsAtMost80msForTheColours() {
     #expect(waitsForTheme(isComplete: false, queriedAt: 1.0, at: 1.079))
     #expect(!waitsForTheme(isComplete: false, queriedAt: 1.0, at: 1.08))
