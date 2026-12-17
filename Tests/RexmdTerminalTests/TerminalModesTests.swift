@@ -29,6 +29,24 @@ import Testing
     #expect(p.feed(Array("q".utf8)) == [.key(.char("q"))])
   }
 
+  @Test func aPasteWithNoEndStopsSwallowingAfterASecond() {
+    var p = InputParser()
+    #expect(p.feed(Array("\u{1b}[200~hello".utf8), at: 10) == [])
+    #expect(p.feed(Array("q".utf8), at: 10.9) == [])                 // still inside the paste
+    #expect(p.feed(Array("q".utf8), at: 11.0) == [.key(.char("q"))])  // a second after it began
+    #expect(p.feed([0x03], at: 11.1) == [.key(.control("c"))])
+  }
+
+  @Test func aPasteWithNoEndStopsSwallowingAfter1MB() {
+    var p = InputParser()
+    let paste = Array("\u{1b}[200~".utf8) + Array(repeating: UInt8(ascii: "x"), count: 1 << 20)
+    #expect(p.feed(paste + Array("q".utf8)) == [.key(.char("q"))])
+    // Fed in pieces, the limit counts across them: 700,000 + 348,576 bytes is 1 MB.
+    var q = InputParser()
+    #expect(q.feed(Array("\u{1b}[200~".utf8) + Array(repeating: UInt8(ascii: "x"), count: 700_000)) == [])
+    #expect(q.feed(Array(repeating: UInt8(ascii: "x"), count: 348_576) + Array("j".utf8)) == [.key(.char("j"))])
+  }
+
   @Test func onlyTheLeftButtonPresses() {
     var p = InputParser()
     #expect(p.feed(Array("\u{1b}[<1;10;20M\u{1b}[<2;10;20M\u{1b}[<128;10;20M\u{1b}[<129;10;20M".utf8)) == [])

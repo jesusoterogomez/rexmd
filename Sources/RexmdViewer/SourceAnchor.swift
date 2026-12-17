@@ -41,6 +41,12 @@ public struct SourceAnchor: Equatable, Sendable {
   /// This place's position on `page`.
   @MainActor public func y(in page: some SourceLineMapping) -> Double {
     page.ensureLayout(throughSourceLine: line + 1)
+    return estimatedY(in: page)
+  }
+
+  /// This place's position on `page` as it stands, laying nothing out: exact where `page` is laid out through the line
+  /// after it, an estimate below that.
+  @MainActor public func estimatedY(in page: some SourceLineMapping) -> Double {
     let top = page.y(forSourceLine: line), next = page.y(forSourceLine: line + 1)
     if fraction < 0 { return top + fraction * max(0, top) }
     return top + fraction * max(0, next - top)

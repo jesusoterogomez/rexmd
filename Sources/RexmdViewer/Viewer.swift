@@ -12,8 +12,9 @@ import RexmdTerminal
 /// overlay scrollbar. Nothing is painted until the pane has its real size (`StartupGate`). Every 8 ms a frame reads
 /// the pane size, does any layout step due (`LayoutScheduler`), steps the scroll model, makes any missing visible tile
 /// and writes one synchronized update, or nothing when nothing changed; idle frames prepare the next tile each way.
-/// No frame lays out more than a little of the page synchronously: tiles far below the laid-out part wait for
-/// budgeted layout.
+/// No frame lays out much of the page synchronously: tiles far below the laid-out part wait for budgeted layout, and a
+/// mode switch or a new width lays out for at most `syncPlaceSeconds` (16 ms) at once, then lets budgeted layout reach
+/// the reader's place (`pendingPlace`).
 ///
 /// The page follows the terminal's colours (`ThemeWatcher`) and the file on disk (`FileWatcher`). A new theme or a
 /// changed file makes new pages, laid out a step at a time while the current ones stay on screen, and swapped in, with
@@ -77,6 +78,10 @@ import RexmdTerminal
   /// What the last tick found: a visible tile waiting for layout, and nothing to do but spare-time work.
   private var needsCatchUp = false
   private var lastTickWasIdle = false
+  /// Keys, clicks or a gesture that moved the page came in since the last tick: its frame gets no idle layout.
+  private var inputSinceLastTick = false
+  /// The reader's place after a mode switch or a new width, waiting for budgeted layout to reach it on the shown page.
+  private var pendingPlace: SourceAnchor?
 
   // Theme and file following.
   private var themeWatcher = ThemeWatcher()
@@ -180,7 +185,7 @@ import RexmdTerminal
     let count = inputBuffer.withUnsafeMutableBytes { read(STDIN_FILENO, $0.baseAddress, $0.count) }
     if count < 0, errno == EINTR || errno == EAGAIN { return }
     guard count > 0 else { terminal.leaveAndExit() }
-    for event in parser.feed(Array(inputBuffer[0..<count])) { handle(event) }
+    for event in parser.feed(Array(inputBuffer[0..<count]), at: monotonicSeconds()) { handle(event) }
     if framesAfterInput(now: monotonicSeconds(), lastFrameAt: lastTickAt) { tick() }
   }
 
@@ -235,12 +240,15 @@ import RexmdTerminal
     if !tooSmall, geometry != nil { stepIncoming(at: t) }
     if !tooSmall, let geometry, let page = activePage {
       syncScrollBounds()
-      // No idle layout of pages about to be replaced.
+      // No idle layout of pages about to be replaced, nor in the frame that first shows input.
       scheduler.frame(
         page: page, other: pages[1 - mode.pageIndex], scroll: &scroll, viewHeightPx: geometry.viewHeightPx,
-        needsCatchUp: needsCatchUp, isIdle: lastTickWasIdle && !scroll.isAnimating && incoming == nil, at: t)
+        needsCatchUp: needsCatchUp || pendingPlace != nil,
+        isIdle: lastTickWasIdle && !scroll.isAnimating && incoming == nil && !inputSinceLastTick, at: t)
+      settlePendingPlace()
       draw(at: t)
     }
+    inputSinceLastTick = false
     terminal.write(pending)
     pending = ""
     writeDebugState(at: t)
@@ -292,7 +300,8 @@ import RexmdTerminal
 
   /// Makes the pages again for `widthPx` and the current scale, deleting every tile, and keeps the reader's place.
   private func rebuildPages(widthPx: Int) {
-    let anchor = activePage.map { SourceAnchor.capture(in: $0, atY: scroll.clampedOffset) }
+    // Taken without laying out the shown page, which is about to go.
+    let anchor = activePage == nil ? nil : placeToKeep()
     // Pages on their way were made for the old width; their text and theme are taken now instead.
     if let next = incoming {
       incoming = nil
@@ -306,9 +315,54 @@ import RexmdTerminal
     cache = TileCache(budgetBytes: Self.tileBudgetBytes, tileBytes: widthPx * TileRasterizer.tileHeightPx * 4)
     let page = page(for: mode)
     guard let anchor else { return }
-    let y = anchor.y(in: page)
+    restore(anchor, on: page)
+  }
+
+  /// Puts the view at `place` on `page`. Up to `syncPlaceSeconds` of layout runs at once, which is all a place near the
+  /// laid-out part needs; a place further down is shown at its estimated position and set exactly by
+  /// `settlePendingPlace` once budgeted layout reaches it, so no frame stalls for long.
+  private func restore(_ place: SourceAnchor, on page: Page) {
+    let viewHeight = geometry?.viewHeightPx ?? 0
+    let isLaidOut = { self.placeIsLaidOut(place, on: page, viewHeightPx: viewHeight) }
+    layOut(page, until: isLaidOut, forAtMost: Self.syncPlaceSeconds, clock: monotonicSeconds)
+    syncScrollBounds()
+    if isLaidOut() {
+      pendingPlace = nil
+      scroll.jump(to: place.y(in: page), animated: false)
+    } else {
+      pendingPlace = place
+      scroll.jump(to: place.estimatedY(in: page), animated: false)
+    }
+  }
+
+  /// Sets the pending place exactly once the shown page is laid out through it.
+  private func settlePendingPlace() {
+    guard let place = pendingPlace, let page = activePage, let geometry,
+      placeIsLaidOut(place, on: page, viewHeightPx: geometry.viewHeightPx)
+    else { return }
+    pendingPlace = nil
+    let y = place.y(in: page)
     syncScrollBounds()
     scroll.jump(to: y, animated: false)
+    // Keeping the place is not the reader scrolling: no scrollbar flash.
+    lastDrawnOffset = nil
+  }
+
+  /// Whether `page` is laid out through `place` and a view below it, so the place is exact and its tiles drawable.
+  private func placeIsLaidOut(_ place: SourceAnchor, on page: Page, viewHeightPx: Int) -> Bool {
+    canSwapIn(
+      placeEndY: page.y(forSourceLine: place.line + 1), viewHeightPx: viewHeightPx,
+      laidOutHeightPx: page.laidOutHeightPx, isLayoutComplete: page.isLayoutComplete, isAnimating: false)
+  }
+
+  /// The layout a mode switch or a new width may do at once, before the rest goes to budgeted steps.
+  static let syncPlaceSeconds = 0.016
+
+  /// Ends what moves the view on its own (following the end, a pending place): the reader scrolled.
+  private func cancelMotion() {
+    scheduler.follower.cancel()
+    pendingPlace = nil
+    inputSinceLastTick = true
   }
 
   /// Deletes every tile image and forgets what the terminal shows of the page.
@@ -368,15 +422,13 @@ import RexmdTerminal
   }
 
   private func switchMode(to target: ViewMode) {
-    guard target != mode, let from = activePage else { return }
-    scheduler.follower.cancel()
-    let anchor = SourceAnchor.capture(in: from, atY: scroll.clampedOffset)
+    guard target != mode, activePage != nil else { return }
+    let place = placeToKeep()
+    cancelMotion()
     mode = target
-    let y = anchor.y(in: page(for: target))
-    syncScrollBounds()
-    scroll.jump(to: y, animated: false)
-    drag.release()
     needsCatchUp = false
+    restore(place, on: page(for: target))
+    drag.release()
   }
 
   // MARK: Late content
@@ -510,6 +562,8 @@ import RexmdTerminal
   /// The reader's place on the shown page: exact where that page is laid out at the view. Otherwise (the view waiting
   /// for layout) it is the place incoming pages already keep, or an estimate, so taking it lays nothing out.
   private func placeToKeep() -> SourceAnchor {
+    // A place still on its way is where the reader is.
+    if let pendingPlace { return pendingPlace }
     let y = scroll.clampedOffset
     if let page = activePage, y < Double(page.laidOutHeightPx) { return SourceAnchor.capture(in: page, atY: y) }
     if let incoming { return incoming.place }
@@ -550,6 +604,8 @@ import RexmdTerminal
   /// tile and the chrome in the new theme, and writes them with the deletes of the old tiles in one update.
   private func swapIn(_ next: Incoming) {
     incoming = nil
+    // The swap sets the reader's place exactly, a pending one included.
+    pendingPlace = nil
     deleteAllTiles()
     document = next.document
     theme = next.theme
@@ -688,11 +744,13 @@ import RexmdTerminal
   /// Draws tile `key` into shared memory and queues its transmission under a new image id.
   private func makeTile(_ key: TileKey, protecting protected: Set<TileKey>, at t: Double) {
     guard let page = pages[key.page], let widthPx = pagesBuiltFor?.widthPx else { return }
+    // Nil once the viewer is leaving: nothing more is made.
+    guard
+      let name = terminal.share(widthPx: widthPx, heightPx: TileRasterizer.tileHeightPx, at: t, fill: { buffer in
+        TileRasterizer.draw(page: page, index: key.index, widthPx: widthPx, into: buffer)
+      })
+    else { return }
     let id = newImageID()
-    let name = makeSharedTile(widthPx: widthPx, heightPx: TileRasterizer.tileHeightPx) { buffer in
-      TileRasterizer.draw(page: page, index: key.index, widthPx: widthPx, into: buffer)
-    }
-    terminal.recordShared(name, at: t)
     pending += Kitty.transmitShared(id: id, width: widthPx, height: TileRasterizer.tileHeightPx, shmName: name)
     staleTiles.remove(key)
     for old in cache.insert(key, imageID: id, protected: protected, at: t) {
@@ -708,10 +766,11 @@ import RexmdTerminal
     guard let upload, let spec else { return }
     let image = render(spec)
     let bytes = ChromeRenderer.straightRGBA(image)
-    let name = makeSharedTile(widthPx: image.width, heightPx: image.height) { buffer in
-      bytes.withUnsafeBytes { buffer.copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
-    }
-    terminal.recordShared(name, at: monotonicSeconds())
+    guard
+      let name = terminal.share(widthPx: image.width, heightPx: image.height, at: monotonicSeconds(), fill: { buffer in
+        bytes.withUnsafeBytes { buffer.copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
+      })
+    else { return }
     pending += Kitty.transmitShared(id: upload, width: image.width, height: image.height, shmName: name)
   }
 
@@ -743,12 +802,13 @@ import RexmdTerminal
     guard isShowingPage else { return }
     switch action {
     case .scroll(let px):
-      scheduler.follower.cancel()
+      cancelMotion()
       scroll.scroll(byPx: px)
     case .jumpToTop:
-      scheduler.follower.cancel()
+      cancelMotion()
       scroll.jump(to: 0, animated: true)
     case .jumpToEnd:
+      cancelMotion()
       // The end is an estimate until the page is laid out whole: the scheduler keeps heading for it.
       scheduler.follower.start(at: monotonicSeconds())
     case .toggleMode: switchMode(to: mode == .preview ? .raw : .preview)
@@ -761,7 +821,7 @@ import RexmdTerminal
     let t = monotonicSeconds()
     switch mouse.kind {
     case .wheelUp, .wheelDown:
-      scheduler.follower.cancel()
+      cancelMotion()
       scroll.wheelTick(direction: mouse.kind == .wheelUp ? -1 : 1, at: t)
     case .press:
       if let target = chromeLayout?.mode(atX: mouse.xPx, y: mouse.yPx) {
@@ -774,11 +834,11 @@ import RexmdTerminal
         x: mouse.xPx, y: mouse.yPx, scrollbar: scrollbar, thumbTop: top, thumbLength: length, maxOffset: scroll.maxOffset)
       {
       case .jumped(let offset):
-        scheduler.follower.cancel()
+        cancelMotion()
         scroll.jump(to: offset, animated: false)
         scrollbar.noteScroll(at: t)
       case .grabbedThumb:
-        scheduler.follower.cancel()
+        cancelMotion()
         scrollbar.noteScroll(at: t)
       case .missed: break
       }
@@ -786,6 +846,7 @@ import RexmdTerminal
       if let offset = drag.offset(
         pointerY: mouse.yPx, scrollbar: scrollbar, thumbLength: thumbLengthPx(of: page), maxOffset: scroll.maxOffset)
       {
+        cancelMotion()
         scroll.jump(to: offset, animated: false)
         scrollbar.noteScroll(at: t)
       } else {
@@ -818,7 +879,7 @@ import RexmdTerminal
     let before = scroll.offset
     scroll.nativeScroll(deltaPx: event.deltaPx, phase: event.phase, momentum: event.momentum, at: monotonicSeconds())
     // A gesture that moved this page is scroll input.
-    if scroll.offset != before { scheduler.follower.cancel() }
+    if scroll.offset != before { cancelMotion() }
   }
 
   // MARK: Debug state

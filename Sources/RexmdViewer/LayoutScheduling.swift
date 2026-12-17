@@ -134,6 +134,18 @@ public struct EndFollower: Sendable {
   }
 }
 
+/// Lays `page` out in budgeted steps until `isDone` holds, the page is complete, or `seconds` have passed, whichever
+/// comes first; at most one step overruns the time. Returns `isDone()`.
+@MainActor @discardableResult public func layOut(
+  _ page: any ProgressiveLayout, until isDone: () -> Bool, forAtMost seconds: Double, clock: () -> Double
+) -> Bool {
+  let start = clock()
+  while !isDone(), !page.isLayoutComplete, clock() - start < seconds {
+    page.continueLayout(budget: LayoutScheduler.stepBudget)
+  }
+  return isDone()
+}
+
 /// Whether tile `index` can be drawn now. Drawing lays the page out synchronously through the tile's bottom, so a tile
 /// more than `allowancePx` below the laid-out part waits for budgeted layout to reach it instead of stalling the frame.
 public func canDrawTile(

@@ -139,6 +139,18 @@ import Testing
     #expect(!pacer.mayRun(at: 0.259) && pacer.mayRun(at: 0.26))
   }
 
+  @Test func synchronousLayoutStopsWhenDoneOrOutOfTime() {
+    let clock = FakeClock()
+    let page = FakePage(clock: clock, finalHeight: 1_000_000, batchPx: 1_000, stepCost: 0.001)
+    // Done after the page reaches 5,000 px: 3 steps from 2,000.
+    #expect(layOut(page, until: { page.laidOutHeightPx >= 5_000 }, forAtMost: 0.016, clock: { clock.now }))
+    #expect(page.budgets.count == 3 && page.budgets.allSatisfy { $0 == LayoutScheduler.stepBudget })
+    // Out of time: 10 ms steps against 16 ms give two steps, and it reports not done.
+    let slow = FakePage(clock: clock, finalHeight: 1_000_000, batchPx: 1_000, stepCost: 0.010)
+    #expect(!layOut(slow, until: { false }, forAtMost: 0.016, clock: { clock.now }))
+    #expect(slow.budgets.count == 2)
+  }
+
   @Test func tilesFarBelowTheLaidOutPartWait() {
     // Tile 3 ends at 2048: drawable with 1024 laid out plus the 1024 px allowance, tile 4 is not.
     #expect(canDrawTile(index: 3, laidOutHeightPx: 1_024, isLayoutComplete: false))

@@ -48,7 +48,8 @@ public enum InputEvent: Equatable, Sendable {
 /// Understands UTF-8 text, Enter, cursor and paging keys, kitty keyboard
 /// protocol keys (mode 1), SGR mouse reports with pixel coordinates, kitty
 /// graphics replies, OSC 4/10/11 colour replies and colour scheme reports.
-/// Text pasted with bracketed paste (mode 2004) is dropped, markers included.
+/// Text pasted with bracketed paste (mode 2004) is dropped, markers included, up to 1 MB or (when `feed` is given
+/// times) 1 s from the paste's start, after which input is read as usual again.
 /// An incomplete sequence is kept for the next `feed`; a complete sequence it
 /// does not understand is dropped. A sequence that grows past its length limit
 /// without ending (4 KiB, or 64 KiB for a graphics reply) is dropped, and
@@ -69,22 +70,42 @@ public struct InputParser {
   public init() {}
 
   public mutating func feed(_ bytes: [UInt8]) -> [InputEvent] {
+    feed(bytes, at: nil)
+  }
+
+  /// `feed(_:)` for bytes read at `time` (seconds, any clock that only moves forward). A paste whose end marker has not
+  /// come within `pasteTimeout` of its start ends here, and what it swallowed is dropped, so a lost end marker cannot
+  /// hold every key back. Without a time only the size limit applies.
+  public mutating func feed(_ bytes: [UInt8], at time: Double?) -> [InputEvent] {
+    if isPasting, let time, let started = pasteStartedAt, time - started >= Self.pasteTimeout {
+      endPaste()
+      pending.removeAll()
+    }
     pending += bytes
     var events: [InputEvent] = []
     var i = 0
     while i < pending.count {
       if isPasting {
-        guard let end = Self.find(Self.pasteEnd, in: pending, from: i) else {
-          // Drop the pasted bytes, keeping any start of the end marker for the next `feed`.
-          i = max(i, pending.count - (Self.pasteEnd.count - 1))
-          break
+        if let end = Self.find(Self.pasteEnd, in: pending, from: i) {
+          endPaste()
+          i = end + Self.pasteEnd.count
+          continue
         }
-        isPasting = false
-        i = end + Self.pasteEnd.count
-        continue
+        // Past the size limit the paste ends there; the bytes after it are read as input.
+        if pastedBytes + (pending.count - i) >= Self.pasteLimit {
+          i += Self.pasteLimit - pastedBytes
+          endPaste()
+          continue
+        }
+        // Drop the pasted bytes, keeping any start of the end marker for the next `feed`.
+        let kept = max(i, pending.count - (Self.pasteEnd.count - 1))
+        pastedBytes += kept - i
+        i = kept
+        break
       }
       if pending.count - i >= Self.pasteStart.count, pending[i..<(i + Self.pasteStart.count)].elementsEqual(Self.pasteStart) {
         isPasting = true
+        pasteStartedAt = time
         i += Self.pasteStart.count
         continue
       }
@@ -99,7 +120,18 @@ public struct InputParser {
   /// Bracketed paste (mode 2004) wraps pasted text in these markers. The text between them is dropped, so a paste
   /// is never taken for keys.
   private static let pasteStart = Array("\u{1b}[200~".utf8), pasteEnd = Array("\u{1b}[201~".utf8)
+  /// A paste ends at its end marker, after this many bytes, or (with times given) this many seconds after it began.
+  static let pasteLimit = 1 << 20
+  static let pasteTimeout = 1.0
   private var isPasting = false
+  private var pasteStartedAt: Double?
+  private var pastedBytes = 0
+
+  private mutating func endPaste() {
+    isPasting = false
+    pasteStartedAt = nil
+    pastedBytes = 0
+  }
 
   /// The index of the first occurrence of `needle` in `haystack` at or after `start`.
   private static func find(_ needle: [UInt8], in haystack: [UInt8], from start: Int) -> Int? {

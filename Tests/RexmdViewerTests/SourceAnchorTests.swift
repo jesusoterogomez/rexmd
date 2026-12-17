@@ -35,6 +35,15 @@ import Testing
     #expect(!narrow.readBeforeLayout && !wide.readBeforeLayout)
   }
 
+  @Test func anEstimateLaysNothingOut() {
+    let page = FakePage(margin: 50, lineHeight: 10)
+    let anchor = SourceAnchor(line: 40, fraction: 0.5)
+    #expect(anchor.estimatedY(in: page) == 50 + 390 + 5)
+    #expect(page.laidOutThrough == 0)
+    #expect(anchor.y(in: page) == 50 + 390 + 5)
+    #expect(page.laidOutThrough == 41)
+  }
+
   @Test func theTopOfOnePageIsTheTopOfTheOther() {
     let a = FakePage(margin: 56, lineHeight: 10), b = FakePage(margin: 40, lineHeight: 30)
     #expect(SourceAnchor.capture(in: a, atY: 0).y(in: b) == 0)
