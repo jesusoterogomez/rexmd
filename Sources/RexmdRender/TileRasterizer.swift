@@ -14,20 +14,8 @@ public enum TileRasterizer {
   /// Lays out the page through the tile's bottom first, as `Page.draw(rect:in:)` does.
   @MainActor public static func draw(page: Page, index: Int, widthPx: Int, into buffer: UnsafeMutableRawPointer) {
     precondition(widthPx > 0 && index >= 0, "a tile has a positive width and a non-negative index")
-    guard
-      let context = CGContext(
-        data: buffer, width: widthPx, height: tileHeightPx, bitsPerComponent: 8, bytesPerRow: widthPx * 4,
-        space: sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-    else { preconditionFailure("an 8-bit sRGB RGBA context of \(widthPx)x\(tileHeightPx) px is always supported") }
-    // Font smoothing otherwise follows the user's "Use font smoothing when available" preference, and turning it on
-    // is ignored when that preference is off, so off is the only setting that gives the same pixels for everyone.
-    context.setAllowsFontSmoothing(false)
-    context.setShouldSmoothFonts(false)
-    context.setAllowsAntialiasing(true)
-    context.setShouldAntialias(true)
-    // The first row in memory is the context's top; flip so y grows downward from there, as `Page.draw` expects.
-    context.translateBy(x: 0, y: CGFloat(tileHeightPx))
-    context.scaleBy(x: 1, y: -1)
+    // Flipped so y grows downward from the top, as `Page.draw` expects.
+    let context = topDownContext(data: buffer, widthPx: widthPx, heightPx: tileHeightPx)
     let rect = CGRect(x: 0, y: index * tileHeightPx, width: widthPx, height: tileHeightPx)
     page.draw(rect: rect, in: context)
   }
@@ -52,6 +40,28 @@ public enum TileRasterizer {
     let first = Int(min((top / height).rounded(.down), limit)), end = Int(min((bottom / height).rounded(.up), limit))
     return first..<max(first, end)
   }
-
-  private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
 }
+
+/// A context drawing into `data`, or into memory of its own when `data` is nil, in the pixel format of tiles: four
+/// bytes per pixel, red first, premultiplied alpha, sRGB, the top row first and `widthPx * 4` bytes per row. Its user
+/// space has its origin at the top-left corner with y growing downward. Text is antialiased without font smoothing.
+func topDownContext(data: UnsafeMutableRawPointer?, widthPx: Int, heightPx: Int) -> CGContext {
+  guard
+    let context = CGContext(
+      data: data, width: widthPx, height: heightPx, bitsPerComponent: 8, bytesPerRow: widthPx * 4,
+      space: sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+  else { preconditionFailure("an 8-bit sRGB RGBA context of \(widthPx)x\(heightPx) px is always supported") }
+  // Font smoothing otherwise follows the user's "Use font smoothing when available" preference, and turning it on
+  // is ignored when that preference is off, so off is the only setting that gives the same pixels for everyone.
+  context.setAllowsFontSmoothing(false)
+  context.setShouldSmoothFonts(false)
+  context.setAllowsAntialiasing(true)
+  context.setShouldAntialias(true)
+  // The first row in memory is the context's top; flip so y grows downward from there.
+  context.translateBy(x: 0, y: CGFloat(heightPx))
+  context.scaleBy(x: 1, y: -1)
+  return context
+}
+
+/// The colour space of every image drawn here.
+let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!

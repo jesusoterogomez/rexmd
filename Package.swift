@@ -42,7 +42,8 @@ let package = Package(
     .testTarget(name: "RexmdDocumentTests", dependencies: ["RexmdDocument"]),
     .testTarget(name: "RexmdLayoutTests", dependencies: ["RexmdLayout"]),
     .testTarget(
-      name: "RexmdRenderTests", dependencies: ["RexmdRender", "RexmdLayout", "RexmdDocument", "RexmdTerminal"]),
+      name: "RexmdRenderTests",
+      dependencies: ["RexmdRender", "RexmdLayout", "RexmdDocument", "RexmdTerminal", "RexmdScroll"]),
     .testTarget(name: "RexmdScrollTests", dependencies: ["RexmdScroll"]),
     .testTarget(name: "RexmdViewerTests", dependencies: ["RexmdViewer"]),
     .testTarget(name: "RexmdSetupTests", dependencies: ["RexmdSetup"]),

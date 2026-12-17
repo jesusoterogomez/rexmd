@@ -4,6 +4,7 @@ import ImageIO
 import RexmdDocument
 import RexmdLayout
 import RexmdRender
+import RexmdTerminal
 import Testing
 import UniformTypeIdentifiers
 
@@ -85,6 +86,19 @@ struct Pixels: Equatable {
   var width: Int
   var height: Int
   var bytes: [UInt8]
+}
+
+/// The pixels of `image`, drawn unscaled into an sRGB RGBA bitmap: premultiplied, top row first.
+func pixels(of image: CGImage) -> Pixels {
+  let context = unflippedBitmap(width: image.width, height: image.height)
+  context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+  return Pixels(width: image.width, height: image.height, bytes: bytes(of: context))
+}
+
+/// The colour of the pixel `x` from the left and `y` from the top of `image`.
+func pixel(_ image: CGImage, x: Int, y: Int) -> RGB {
+  let offset = (y * image.width + x) * 4, bytes = pixels(of: image).bytes
+  return RGB(r: bytes[offset], g: bytes[offset + 1], b: bytes[offset + 2])
 }
 
 /// Tile `index` of `page`, drawn by `TileRasterizer`.
