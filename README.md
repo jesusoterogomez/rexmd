@@ -23,6 +23,7 @@ Try it: `rexmd view docs/sample/README.md`. [Usage](docs/usage.md#install-and-se
 | Space / `b` | Scroll down or up most of a screen |
 | `g` / `G` | Jump to the top or the end |
 | `r` | Switch between the rendered preview and the raw source |
+| `[` / `]`, Cmd-[ / Cmd-] | Go back or forward through the links followed |
 | Shift + arrows | Extend the selection; with Option by word or paragraph, with Cmd to the line or document end |
 | Cmd-C | Copy the selected text |
 | Cmd-A | Select the whole document |
@@ -30,10 +31,12 @@ Try it: `rexmd view docs/sample/README.md`. [Usage](docs/usage.md#install-and-se
 | Escape | Clear the selection |
 | Ctrl-C | Quit the viewer |
 
-- **Key block:** Cmd-A and the zoom keys need the Rex key block that `rexmd setup` adds; setup and uninstall reload
-  Rex so the change takes effect at once.
+- **Key block:** Cmd-A, the zoom keys and Cmd-[ / Cmd-] need the Rex key block that `rexmd setup` adds; setup and
+  uninstall reload Rex so the change takes effect at once.
 - **Mouse:** drag, double-click or triple-click to select; Shift-click extends. A click or Cmd-click on the path in
   the bar reveals the file in Finder.
+- **Links:** a click follows a link: a heading on the page, another Markdown file in the pane (`[` goes back), or a URL
+  or other file through `rex open`. The pointer over a link underlines it and shows where it leads in the bar.
 - **Wide code blocks:** swipe sideways, or Shift with the wheel, over a block to scroll it on its own.
 
 ## Uninstall
