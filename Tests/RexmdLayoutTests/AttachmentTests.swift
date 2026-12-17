@@ -224,6 +224,29 @@ import os
 
   // MARK: Tables
 
+  /// Line spacing in cells adds space between a wrapped cell's lines only: a table of one-line cells is as tall with it
+  /// as without it, and each extra line of a wrapped cell adds it once.
+  @MainActor @Test func cellLineSpacingLeavesOneLineRowsAlone() {
+    func table(_ text: String, lineSpacing: CGFloat) -> CGSize {
+      let font = NSFont.systemFont(ofSize: 30)
+      let cell = NSAttributedString(string: text, attributes: [.font: font])
+      let style = TableAttachmentCell.Style(
+        paddingX: 16, paddingY: 10, line: 1, border: .black, headerFill: .black, cornerRadius: 12,
+        minimumTextHeight: (font.ascender - font.descender + font.leading).rounded(.up), lineSpacing: lineSpacing)
+      return TableAttachmentCell(
+        header: [cell], rows: [[cell]], alignments: [.left], maximumWidth: 300, style: style
+      ).cellSize()
+    }
+    #expect(table("one line", lineSpacing: 5) == table("one line", lineSpacing: 0))
+    // Both rows wrap to the same number of lines, 35 px each at this size; each row has 2 × 10 px of padding, and the
+    // table has three 1 px grid lines across.
+    let words = "word word word word word word word word word word word word"
+    let plain = table(words, lineSpacing: 0), spaced = table(words, lineSpacing: 5)
+    let lines = Int(((plain.height - 3) / 2 - 20) / 35)
+    #expect(lines >= 2)
+    #expect(spaced.width == plain.width && spaced.height == plain.height + CGFloat(2 * (lines - 1) * 5), "\(spaced) \(plain)")
+  }
+
   @MainActor @Test func fitKeepsNarrowColumnsAndShrinksTheRestInProportion() {
     #expect(TableAttachmentCell.fit([10, 600, 300], into: 310) == [10, 200, 100])
     #expect(TableAttachmentCell.fit([10, 20], into: 100) == [10, 20])

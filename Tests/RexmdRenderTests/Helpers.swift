@@ -27,7 +27,8 @@ let fixturesDirectory = URL(fileURLWithPath: #filePath)
 /// image is ready and its code block's colours are applied, so drawing it again gives its final pixels.
 ///
 /// Waits on the results themselves, not on a clock: tests share the main thread, and a result that reaches the page
-/// through the main queue waits behind every main-actor job queued before it, so a deadline could pass first.
+/// through the main queue waits behind every main-actor job queued before it, so a deadline could pass first. Give the
+/// tests that call it a `.timeLimit`, so a lost callback fails the test instead of hanging the run.
 @MainActor func settledSamplePage(theme: Theme, widthPx: Int = 1200) async throws -> Page {
   let page = try samplePage(theme: theme, widthPx: widthPx)
   let highlights = HighlightArrival()

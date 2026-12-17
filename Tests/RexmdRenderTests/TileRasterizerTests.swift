@@ -20,7 +20,9 @@ import Testing
     #expect(TileRasterizer.tileIndexes(intersecting: CGRect(x: 0, y: -100, width: 100, height: 50)).isEmpty)
   }
 
-  @Test func tilesStitchToTheWholePage() async throws {
+  // The tests that wait for `settledSamplePage` have a time limit, as that wait has none: a lost callback fails the test
+  // instead of hanging the run.
+  @Test(.timeLimit(.minutes(1))) func tilesStitchToTheWholePage() async throws {
     let p = try await settledSamplePage(theme: .fallbackDark)  // sample.md at 1200 px
     let whole = bitmap(width: 1200, height: 1024)
     p.draw(rect: CGRect(x: 0, y: 0, width: 1200, height: 1024), in: whole)
@@ -53,7 +55,7 @@ import Testing
   }
 
   /// Text is drawn without font smoothing, whatever the user's preference, so a tile's pixels depend only on the page.
-  @Test func drawingATileTwiceGivesTheSameBytes() async throws {
+  @Test(.timeLimit(.minutes(1))) func drawingATileTwiceGivesTheSameBytes() async throws {
     let p = try await settledSamplePage(theme: .fallbackDark)
     for index in 0..<TileRasterizer.tileCount(pageHeightPx: p.heightPx) {
       #expect(tile(p, index) == tile(p, index), "tile \(index)")
@@ -61,7 +63,7 @@ import Testing
   }
 
   /// Every tile matches its reference, and no reference is left for a tile the page no longer has.
-  @Test func matchesReference() async throws {
+  @Test(.timeLimit(.minutes(1))) func matchesReference() async throws {
     for (name, theme) in [("dark", Theme.fallbackDark), ("light", Theme.fallbackLight)] {
       let p = try await settledSamplePage(theme: theme)
       let count = TileRasterizer.tileCount(pageHeightPx: p.heightPx)
@@ -81,7 +83,7 @@ import Testing
 
   /// No single tile may hold a frame for more than 4 ms. Each tile's median of single draws, so a draw slowed by other
   /// work on the machine does not decide the result; the slowest tile's median must be within the budget.
-  @Test func tileCostIsWithinBudget() async throws {
+  @Test(.timeLimit(.minutes(1))) func tileCostIsWithinBudget() async throws {
     let p = try await settledSamplePage(theme: .fallbackDark, widthPx: 2400)
     var buffer = [UInt8](repeating: 0, count: 2400 * 512 * 4)
     let clock = ContinuousClock()

@@ -41,6 +41,49 @@ import Testing
     #expect(lowest >= 0 && lowest < fill.maxY - 1, "glyphs reach row \(lowest); the fill ends at row \(fill.maxY - 1)")
   }
 
+  /// Chips on neighbouring lines of a wrapped table cell stay at least 2 px apart, in a body cell and in a header cell.
+  @Test func chipsOnNeighbouringLinesOfAWrappedCellStayApart() {
+    let chips = Array(repeating: "`gjpqy`", count: 30).joined(separator: " ")
+    for (name, markdown, gap) in [
+      ("body", "| h |\n| --- |\n| \(chips) |\n", theme.background),
+      ("header", "| \(chips) |\n| --- |\n| x |\n", theme.codeBackground),
+    ] {
+      let ctx = drawWhole(page(markdown))
+      // Down a column through the first chip of every line: the cell's text starts at 56 + 1 + 16 px. A row is a gap
+      // when it is exactly the cell's own background, and otherwise part of something drawn: a chip and its glyphs.
+      let x = 56 + 1 + 16 + 10
+      var lines: [Range<Int>] = [], start: Int?, holdsFill = false
+      for y in 0...ctx.height {
+        let p = y < ctx.height ? pixel(ctx, x: x, y: y) : gap
+        if p != gap {
+          start = start ?? y
+          holdsFill = holdsFill || p == theme.chipBackground
+        } else if let first = start {
+          // Only runs holding chip fill are chips; the rest are grid lines, the other row and the page around the table.
+          if holdsFill { lines.append(first..<y) }
+          start = nil
+          holdsFill = false
+        }
+      }
+      #expect(lines.count >= 2, "\(name): \(lines)")
+      let gaps = zip(lines, lines.dropFirst()).map { $1.lowerBound - $0.upperBound }
+      #expect(gaps.allSatisfy { $0 >= 2 }, "\(name): gaps \(gaps) between \(lines)")
+    }
+  }
+
+  /// Code inside a key is part of the key: drawn at the key's size, once, and the key keeps its gap from the key before.
+  @Test func codeInsideAKeyKeepsTheKeySizeAndGap() throws {
+    let text = builtText("<kbd>x</kbd><kbd>`y`</kbd>\n")
+    let string = text.string as NSString
+    #expect(text.string == "\u{2060}x\u{2060}y\n")
+    let x = try #require(text.attribute(.font, at: string.range(of: "x").location, effectiveRange: nil) as? NSFont)
+    let y = try #require(text.attribute(.font, at: string.range(of: "y").location, effectiveRange: nil) as? NSFont)
+    #expect(y.pointSize == x.pointSize)
+    // The joiner between the keys carries the padding and the gap: 3 pt and 2 pt at scale 2.
+    let kern = text.attribute(.kern, at: string.range(of: "y").location - 1, effectiveRange: nil) as? CGFloat
+    #expect(kern == 10)
+  }
+
   /// Keys that touch in the source draw as separate keys, each with its own outline.
   @Test func adjacentKeysDrawSeparately() throws {
     let markdown = "Open <kbd>Cmd</kbd><kbd>Shift</kbd><kbd>P</kbd> now.\n"

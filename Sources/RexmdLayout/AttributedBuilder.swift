@@ -74,6 +74,8 @@ struct AttributedBuilder: PageTextBuilder {
   private let footnoteNumbers: [String: Int]
   /// Whether the rule above the footnotes is built.
   private var hasFootnoteRule = false
+  /// Whether a chip's content is being built, so code inside a key stays part of the key.
+  private var isBuildingChip = false
   /// Padding above the page's first paragraph. TextKit drops space before the first paragraph in a
   /// container, so the page adds this above the text itself.
   private(set) var leadingPad: CGFloat = 0
@@ -337,7 +339,8 @@ struct AttributedBuilder: PageTextBuilder {
         paddingX: typography.tableCellPaddingX, paddingY: typography.tableCellPaddingY, line: 1,
         border: theme.border.cgColor, headerFill: theme.codeBackground.cgColor,
         cornerRadius: typography.frontMatterCornerRadius,
-        minimumTextHeight: (font.ascender - font.descender + font.leading).rounded(.up)))
+        minimumTextHeight: (font.ascender - font.descender + font.leading).rounded(.up),
+        lineSpacing: typography.tableLineSpacing))
     let start = output.length
     let spec = beginParagraph(context)
     appendAttachment(cell, bodyStyle)
@@ -464,6 +467,9 @@ struct AttributedBuilder: PageTextBuilder {
         case .keyClose, .other:
           append(html, style)
         }
+      case .code(let code) where isBuildingChip:
+        // Code inside a key is part of the key, already in its monospaced style.
+        append(code, style)
       case .code(let code):
         if !code.isEmpty { appendChip(.code, style) { builder, codeStyle in builder.append(code, codeStyle) } }
       case .softBreak:
@@ -524,7 +530,10 @@ struct AttributedBuilder: PageTextBuilder {
     let carrier = NSRange(location: output.length - 1, length: 1)
     output.addAttribute(.kern, value: padding + (followsChip ? typography.chipGap : 0), range: carrier)
     let start = output.length
+    let wasBuildingChip = isBuildingChip
+    isBuildingChip = true
     content(&self, chipStyle)
+    isBuildingChip = wasBuildingChip
     guard output.length > start else { return }
     output.addAttribute(.kern, value: padding, range: NSRange(location: output.length - 1, length: 1))
     let value = InlineCodeChip(

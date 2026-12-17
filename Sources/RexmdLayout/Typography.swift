@@ -73,6 +73,9 @@ struct Typography {
   var inlineCodePaddingX: CGFloat { px(3) }
   /// Space between two chips that touch in the source, such as neighbouring `<kbd>` keys.
   var chipGap: CGFloat { px(2) }
+  /// Space between the lines of a wrapped table cell: room for the chips of both lines to reach `inlineCodeInsetY`
+  /// past their text, and a pixel between them.
+  var tableLineSpacing: CGFloat { (2 * inlineCodeInsetY + 1).rounded(.up) }
 
   /// How far a list in body text sets its marker column in from the margin. A nested list's marker column starts at
   /// its item's text instead.

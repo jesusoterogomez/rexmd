@@ -19,6 +19,9 @@ final class TableAttachmentCell: NSTextAttachmentCell {
     var cornerRadius: CGFloat
     /// The text height of a cell, at least: one line of body text, so empty cells keep their row's height.
     var minimumTextHeight: CGFloat
+    /// Space between the lines of a wrapped cell, so chips on neighbouring lines stay apart. Text measures leave it
+    /// out after the last line, so a one-line cell is as tall without it.
+    var lineSpacing: CGFloat = 0
   }
 
   private static let measuring: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
@@ -55,7 +58,7 @@ final class TableAttachmentCell: NSTextAttachmentCell {
     let oneLine = grid.map { row in row.map { Self.measure($0, width: .greatestFiniteMagnitude) } }
     cells = grid.map { row in
       row.enumerated().map { column, text in
-        Self.aligned(text, column < alignments.count ? alignments[column] : .left)
+        Self.aligned(text, column < alignments.count ? alignments[column] : .left, lineSpacing: style.lineSpacing)
       }
     }
     var withChips = Set<Int>()
@@ -221,10 +224,13 @@ final class TableAttachmentCell: NSTextAttachmentCell {
     return CGSize(width: bounds.width.rounded(.up), height: bounds.height.rounded(.up))
   }
 
-  /// `text`, wrapping by word and aligned as its column is.
-  private static func aligned(_ text: NSAttributedString, _ alignment: TableAlignment) -> NSAttributedString {
+  /// `text`, wrapping by word, `lineSpacing` apart, and aligned as its column is.
+  private static func aligned(
+    _ text: NSAttributedString, _ alignment: TableAlignment, lineSpacing: CGFloat
+  ) -> NSAttributedString {
     let paragraph = NSMutableParagraphStyle()
     paragraph.lineBreakMode = .byWordWrapping
+    paragraph.lineSpacing = lineSpacing
     switch alignment {
     case .left: paragraph.alignment = .left
     case .center: paragraph.alignment = .center

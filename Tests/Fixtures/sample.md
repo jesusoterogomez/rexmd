@@ -87,5 +87,6 @@ An indented code block follows.
 | ---- | ------- |
 | Code | `let x = 1` and a [link](https://example.com) |
 | Descenders | `gjpqy` and <kbd>g</kbd> |
+| Wrapped | `git pull --rebase` `npm run build` `yarn add -D typescript` `go test ./...` `cargo build --release` `swift test --parallel` <kbd>Cmd</kbd> <kbd>Q</kbd> |
 
 [^second]: The second footnote, with a little more text.
