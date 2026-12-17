@@ -64,6 +64,17 @@ final class ImageAttachmentCell: NSTextAttachmentCell {
     fatalError("ImageAttachmentCell is not archived")
   }
 
+  /// Returns once every decode started before the call has finished and its result has reached its cell, for tests.
+  ///
+  /// The queue decodes one image at a time, in order, and each decode queues its hand-back on the main queue before
+  /// the next starts. A block queued behind them on the decode queue that queues a hop to the main queue therefore
+  /// runs after all of those hand-backs, however long the main thread is busy meanwhile; no clock is involved.
+  static func waitForStartedDecodes() async {
+    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+      queue.async { DispatchQueue.main.async { done.resume() } }
+    }
+  }
+
   /// Whether the decode has started and not finished.
   var isDecoding: Bool {
     if case .decoding = decodeState { return true }

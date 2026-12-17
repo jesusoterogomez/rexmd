@@ -3,6 +3,7 @@ import Foundation
 import RexmdDocument
 @testable import RexmdLayout
 import RexmdTerminal
+import Testing
 
 /// The URL of `Tests/Fixtures`, found from this file's location so every test target can use it.
 let fixturesDirectory = URL(fileURLWithPath: #filePath)
@@ -131,17 +132,14 @@ func columns(of color: RGB, in ctx: CGContext, rows: Range<Int>) -> ClosedRange<
   return ctx
 }
 
-/// Waits, up to 5 seconds, until `condition` holds, letting the main queue run meanwhile.
-@MainActor func waitUntil(_ condition: () -> Bool) async {
-  let deadline = ContinuousClock.now + .seconds(5)
-  while !condition() && ContinuousClock.now < deadline {
-    try? await Task.sleep(for: .milliseconds(2))
-  }
-}
-
 /// Waits until every image `page` has started decoding is ready or has failed.
+///
+/// Waits on the decodes themselves, not on a clock. The tests share the main thread, and a decode's result reaches its
+/// cell through the main queue, behind every main-actor test already queued; a deadline could pass while the result
+/// waits its turn.
 @MainActor func waitForImages(_ page: Page) async {
-  await waitUntil { !page.isDecodingImages }
+  await ImageAttachmentCell.waitForStartedDecodes()
+  if page.isDecodingImages { Issue.record("an image was still decoding after every started decode finished") }
 }
 
 /// `page` drawn whole once, which starts decoding its images, then, once they are ready, drawn whole again.
@@ -149,6 +147,16 @@ func columns(of color: RGB, in ctx: CGContext, rows: Range<Int>) -> ClosedRange<
   _ = drawWhole(page, widthPx: widthPx)
   await waitForImages(page)
   return drawWhole(page, widthPx: widthPx)
+}
+
+/// The preview text built for `markdown`, every block in one batch, in the fallback dark theme at scale 2.
+@MainActor func builtText(_ markdown: String) -> NSAttributedString {
+  var builder = AttributedBuilder(
+    blocks: parseMarkdown(Data(markdown.utf8)).blocks, theme: .fallbackDark,
+    typography: Typography(metrics: LayoutMetrics(widthPx: 1200, scale: 2, zoom: 1)), images: NoImages(),
+    highlights: HighlightStore())
+  while builder.nextUnitFirstLine != nil { _ = builder.appendNextUnit() }
+  return builder.finishBatch().text
 }
 
 /// A preview page of `markdown` in the fallback dark theme at scale 2.

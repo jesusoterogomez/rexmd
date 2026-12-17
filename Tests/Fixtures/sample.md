@@ -53,6 +53,8 @@ struct Greeting {
 
 A long paragraph that wraps across several lines of the content column, so the line height, the measure and the space between wrapped lines can be judged at a glance. It also cites a second footnote.[^second] Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to copy,<br>then carry on reading.
 
+Run `git push --y` and `typeof jq` before the release.[^note]
+
 - Level one bullet
   - Level two bullet
     1. Level three number

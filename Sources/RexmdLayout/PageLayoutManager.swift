@@ -40,44 +40,40 @@ final class BlockDecoration: NSObject {
   }
 }
 
-/// A list item's bullet or task box. Measures are in device pixels.
-struct ListMarker {
-  enum Shape {
-    case disc, ring, square
-    case taskBox(checked: Bool)
-  }
-
-  var shape: Shape
-  /// The width and height of the shape.
-  var size: CGFloat
-  /// How far the shape's centre sits above the baseline of the line it marks.
-  var centerAboveBaseline: CGFloat
-  /// The fill of a bullet or a checked box, or the outline of an open box.
-  var color: CGColor
-  /// The thickness of a ring or of an open box's outline.
-  var line: CGFloat
-  /// A task box's corner radius.
-  var cornerRadius: CGFloat = 0
-  /// The tick in a checked box.
-  var tick: CGColor = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
-}
-
-/// The rounded box drawn behind inline code. Measures are in device pixels.
+/// The rounded box drawn behind inline code, and behind a `<kbd>` key with an outline. Measures are in device pixels.
 final class InlineCodeChip: NSObject {
   let fill: CGColor
+  /// The outline of a key; `nil` for inline code.
+  let border: CGColor?
+  /// The outline's thickness.
+  let line: CGFloat
   let cornerRadius: CGFloat
-  /// Inset from the top and bottom of the line, its line spacing left out.
+  /// How far the chip reaches above the font's ascender and below its descender, within the line's used rect.
   let insetY: CGFloat
   /// How far the chip reaches left of the code's first glyph. The code's last character carries as much kerning, which
   /// the chip covers on the right.
   let paddingX: CGFloat
 
-  init(fill: CGColor, cornerRadius: CGFloat, insetY: CGFloat, paddingX: CGFloat) {
+  init(fill: CGColor, border: CGColor? = nil, line: CGFloat = 1, cornerRadius: CGFloat, insetY: CGFloat, paddingX: CGFloat) {
     self.fill = fill
+    self.border = border
+    self.line = line
     self.cornerRadius = cornerRadius
     self.insetY = insetY
     self.paddingX = paddingX
   }
+}
+
+/// Strokes a `line`-thick outline just inside `box`, which is in whole pixels, following corners of `radius`.
+func strokeRoundedOutline(of box: CGRect, radius: CGFloat, line: CGFloat, color: CGColor, in context: CGContext) {
+  let outline = box.insetBy(dx: line / 2, dy: line / 2)
+  let corner = max(0, min(radius - line / 2, outline.width / 2, outline.height / 2))
+  context.saveGState()
+  defer { context.restoreGState() }
+  context.setStrokeColor(color)
+  context.setLineWidth(line)
+  context.addPath(CGPath(roundedRect: outline, cornerWidth: corner, cornerHeight: corner, transform: nil))
+  context.strokePath()
 }
 
 /// A layout manager that draws block decorations and inline code chips under the text.
@@ -128,7 +124,7 @@ final class PageLayoutManager: NSLayoutManager {
         width: marker.size, height: marker.size)
       context.saveGState()
       defer { context.restoreGState() }
-      draw(marker, in: box, context: context)
+      marker.draw(in: box, context: context)
       return
     }
     let top = lineFragmentUsedRect(forGlyphAt: firstGlyph, effectiveRange: nil).minY - decoration.topInset
@@ -155,7 +151,7 @@ final class PageLayoutManager: NSLayoutManager {
       context.setFillColor(fill)
       context.addPath(CGPath(roundedRect: box, cornerWidth: radius, cornerHeight: radius, transform: nil))
       context.fillPath()
-      strokeOutline(of: box, radius: radius, color: border, context: context)
+      strokeRoundedOutline(of: box, radius: radius, line: hairline, color: border, in: context)
     case .quoteBar(let color):
       context.setFillColor(color)
       context.fill(CGRect(x: box.minX, y: box.minY, width: barWidth, height: box.height))
@@ -186,76 +182,35 @@ final class PageLayoutManager: NSLayoutManager {
     }
   }
 
-  /// A `hairline` outline just inside `box`, with corners of `radius`.
-  private func strokeOutline(of box: CGRect, radius: CGFloat, color: CGColor, context: CGContext) {
-    let outline = box.insetBy(dx: hairline / 2, dy: hairline / 2)
-    let inner = max(0, min(radius - hairline / 2, outline.width / 2, outline.height / 2))
-    context.setStrokeColor(color)
-    context.setLineWidth(hairline)
-    context.addPath(CGPath(roundedRect: outline, cornerWidth: inner, cornerHeight: inner, transform: nil))
-    context.strokePath()
-  }
-
-  /// A bullet or task box filling `box`, which is in whole pixels.
-  private func draw(_ marker: ListMarker, in box: CGRect, context: CGContext) {
-    context.setFillColor(marker.color)
-    switch marker.shape {
-    case .disc:
-      context.fillEllipse(in: box)
-    case .ring:
-      // The inner circle cut out of the outer one, so the outer edge stays where it is.
-      context.addEllipse(in: box)
-      context.addEllipse(in: box.insetBy(dx: marker.line, dy: marker.line))
-      context.fillPath(using: .evenOdd)
-    case .square:
-      let side = (marker.size * 0.9).rounded()
-      let inset = ((marker.size - side) / 2).rounded(.down)
-      context.fill(CGRect(x: box.minX + inset, y: box.minY + inset, width: side, height: side))
-    case .taskBox(let checked):
-      let radius = marker.cornerRadius
-      context.addPath(CGPath(roundedRect: box, cornerWidth: radius, cornerHeight: radius, transform: nil))
-      if checked {
-        context.fillPath()
-        let tick = CGMutablePath()
-        tick.move(to: CGPoint(x: box.minX + 0.27 * box.width, y: box.minY + 0.53 * box.height))
-        tick.addLine(to: CGPoint(x: box.minX + 0.44 * box.width, y: box.minY + 0.70 * box.height))
-        tick.addLine(to: CGPoint(x: box.minX + 0.75 * box.width, y: box.minY + 0.33 * box.height))
-        context.setStrokeColor(marker.tick)
-        context.setLineWidth(0.13 * box.width)
-        context.setLineCap(.round)
-        context.setLineJoin(.round)
-        context.addPath(tick)
-        context.strokePath()
-      } else {
-        let line = marker.line, inner = box.insetBy(dx: line, dy: line)
-        let innerRadius = max(0, radius - line)
-        context.addPath(CGPath(roundedRect: inner, cornerWidth: innerRadius, cornerHeight: innerRadius, transform: nil))
-        context.fillPath(using: .evenOdd)
-      }
-    }
-  }
-
-  /// A rounded chip behind each line's part of every run of inline code in `characters`.
+  /// A rounded chip behind each line's part of every run of inline code or keys in `characters`.
+  ///
+  /// A chip reaches `insetY` above the run's ascender and below its descender, around the baseline, so every chip of a
+  /// font is as tall whatever else is on its line, and descenders stay clear of its edge. It is cut to the line's used
+  /// rect, so it never reaches into the next line: inline code is smaller than the body text, so chips on adjacent
+  /// lines stay apart by the line spacing and more.
   private func drawInlineCodeChips(
     in characters: NSRange, of textStorage: NSTextStorage, origin: NSPoint, context: CGContext
   ) {
     textStorage.enumerateAttribute(.inlineCodeChip, in: characters) { value, run, _ in
-      guard let chip = value as? InlineCodeChip else { return }
-      let paragraph = textStorage.attribute(.paragraphStyle, at: run.location, effectiveRange: nil) as? NSParagraphStyle
-      let lineSpacing = paragraph?.lineSpacing ?? 0
+      guard let chip = value as? InlineCodeChip,
+        let font = textStorage.attribute(.font, at: run.location, effectiveRange: nil) as? NSFont
+      else { return }
       let glyphs = glyphRange(forCharacterRange: run, actualCharacterRange: nil)
       enumerateLineFragments(forGlyphRange: glyphs) { fragment, used, _, lineGlyphs, _ in
         let part = NSIntersectionRange(lineGlyphs, glyphs)
         guard part.length > 0 else { return }
-        let left = fragment.minX + self.location(forGlyphAt: part.location).x - chip.paddingX
+        let first = self.location(forGlyphAt: part.location)
+        let left = fragment.minX + first.x - chip.paddingX
         // The next glyph on the line starts past the kerning of the code's last character, which is the chip's padding.
         let right =
           part.upperBound < lineGlyphs.upperBound
           ? fragment.minX + self.location(forGlyphAt: part.upperBound).x : used.maxX + chip.paddingX
-        // Whole pixels, so edges are crisp.
+        let baseline = fragment.minY + first.y
+        let top = max(used.minY, baseline - font.ascender - chip.insetY)
+        let bottom = min(used.maxY, baseline - font.descender + chip.insetY)
+        // Whole pixels, so edges are crisp; the height is rounded once, so every chip of a font is as tall.
         let minX = (left + origin.x).rounded(), maxX = (right + origin.x).rounded()
-        let minY = (used.minY + chip.insetY + origin.y).rounded()
-        let maxY = (used.maxY - lineSpacing - chip.insetY + origin.y).rounded()
+        let minY = (top + origin.y).rounded(), maxY = minY + (bottom - top).rounded()
         let box = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
         guard box.width > 0, box.height > 0 else { return }
         let radius = min(chip.cornerRadius, box.height / 2)
@@ -264,6 +219,9 @@ final class PageLayoutManager: NSLayoutManager {
         context.addPath(CGPath(roundedRect: box, cornerWidth: radius, cornerHeight: radius, transform: nil))
         context.fillPath()
         context.restoreGState()
+        if let border = chip.border {
+          strokeRoundedOutline(of: box, radius: radius, line: chip.line, color: border, in: context)
+        }
       }
     }
   }
@@ -273,7 +231,7 @@ final class PageLayoutManager: NSLayoutManager {
     in box: CGRect, rows: NSRange, keyColumnWidth: CGFloat, color: CGColor, origin: NSPoint, context: CGContext
   ) {
     context.setFillColor(color)
-    strokeOutline(of: box, radius: frontMatterCornerRadius, color: color, context: context)
+    strokeRoundedOutline(of: box, radius: frontMatterCornerRadius, line: hairline, color: color, in: context)
     context.fill(CGRect(x: box.minX + keyColumnWidth, y: box.minY, width: hairline, height: box.height))
     // A line halfway between each row's text and the next row's text.
     guard let text = textStorage?.string as NSString? else { return }

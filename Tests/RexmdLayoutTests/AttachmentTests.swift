@@ -109,7 +109,7 @@ import os
     let height = p.heightPx, laidOut = p.laidOutHeightPx
     #expect(!containsColor(first, red))
     #expect(containsColor(first, Theme.fallbackDark.codeBackground))
-    await waitUntil { ready.value > 0 }
+    await waitForImages(p)
     #expect(ready.value == 1)
     let rects = p.takeReadyImageRects()
     #expect(p.takeReadyImageRects().isEmpty)

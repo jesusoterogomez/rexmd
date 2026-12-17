@@ -1,24 +1,32 @@
 import Foundation
 import RexmdDocument
 @testable import RexmdLayout
+import RexmdTerminal
 import Testing
 
 @MainActor @Suite struct FootnoteTests {
-  /// References show numbers in order of first reference; a definition nobody references takes the next number. The
-  /// parser drops such definitions, so the blocks are written out here.
+  /// cmark puts definitions in order of first reference, so they are numbered in the order they come, and references
+  /// show their definition's number.
   @Test func footnotesAreNumberedByFirstReference() {
-    func line(_ n: Int) -> LineRange { LineRange(start: n, end: n) }
-    func definition(_ label: String, _ text: String, line n: Int) -> Block {
-      Block(kind: .footnoteDefinition(label: label, blocks: [Block(kind: .paragraph([.text(text)]), lines: line(n))]), lines: line(n))
+    let text = builtText("See[^b] and[^a].\n\n[^a]: A\n\n[^b]: B\n").string
+    // The rule above the footnotes is a no-break space on a line of its own; each number hangs in a column of its own.
+    #expect(text == "See1 and2.\n\u{00A0}\n\t1.\tB\n\t2.\tA\n")
+  }
+
+  /// Every definition's text, wrapped lines included, starts at one x, right of the numbers.
+  @Test func definitionTextLinesUpRightOfTheNumbers() {
+    let long = String(repeating: "words that wrap ", count: 30)
+    let p = page("One[^1] two[^2].\n\n[^1]: Short.\n\n[^2]: \(long)\n")
+    let ctx = drawWhole(p)
+    let theme = Theme.fallbackDark
+    guard let short = columns(of: theme.foreground, in: ctx, rows: rows(ofLine: 3, in: p)),
+      let wrapped = columns(of: theme.foreground, in: ctx, rows: rows(ofLine: 5, in: p)),
+      let numbers = columns(of: theme.muted, in: ctx, rows: rows(ofLine: 3, in: p))
+    else {
+      Issue.record("the footnotes were not drawn")
+      return
     }
-    let reference = Block(
-      kind: .paragraph([.text("See"), .footnoteReference("b"), .text(" and"), .footnoteReference("c")]), lines: line(1))
-    let blocks = [reference, definition("a", "A", line: 3), definition("b", "B", line: 4), definition("c", "C", line: 5)]
-    let typography = Typography(metrics: LayoutMetrics(widthPx: 1200, scale: 2, zoom: 1))
-    var builder = AttributedBuilder(
-      blocks: blocks, theme: .fallbackDark, typography: typography, images: NoImages(), highlights: HighlightStore())
-    while builder.nextUnitFirstLine != nil { _ = builder.appendNextUnit() }
-    // The rule above the footnotes is a no-break space on a line of its own.
-    #expect(builder.finishBatch().text.string == "See1 and2\n\u{00A0}\n3. A\n1. B\n2. C\n")
+    #expect(abs(short.lowerBound - wrapped.lowerBound) <= 1, "\(short) \(wrapped)")
+    #expect(numbers.lowerBound < short.lowerBound)
   }
 }

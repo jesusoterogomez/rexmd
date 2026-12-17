@@ -70,7 +70,7 @@ struct AttributedBuilder: PageTextBuilder {
   private var pendingMarker: Marker?
   /// A drawn list marker and the character, in `output`, of the paragraph it marks, decorated once that paragraph ends.
   private var markerToDecorate: (marker: ListMarker, x: CGFloat, character: Int)?
-  /// Footnote numbers by label: in order of first reference, then definitions never referenced, in page order.
+  /// Footnote numbers by label, from `FootnoteNumbering`.
   private let footnoteNumbers: [String: Int]
   /// Whether the rule above the footnotes is built.
   private var hasFootnoteRule = false
@@ -306,22 +306,16 @@ struct AttributedBuilder: PageTextBuilder {
     // Markers end `listMarkerGap` left of the text; bullets are centred where a task box's centre would be.
     let markerRight = inner.indent - typography.listMarkerGap
     let font = typography.font(size: context.textSize, bold: false, italic: false, monospaced: false)
-    let boxSize = typography.taskBoxSize.rounded(), bulletSize = typography.bulletSize.rounded()
-    let bulletShape: ListMarker.Shape = inner.listDepth == 1 ? .disc : inner.listDepth == 2 ? .ring : .square
+    let bullet = ListMarker.bullet(depth: inner.listDepth, font: font, theme: theme, typography: typography)
+    let boxSize = typography.taskBoxSize.rounded()
     for (index, item) in items.enumerated() {
       if let checked = item.checked {
-        let box = ListMarker(
-          shape: .taskBox(checked: checked), size: boxSize, centerAboveBaseline: font.capHeight / 2,
-          color: (checked ? theme.accent : theme.muted).cgColor, line: typography.taskBoxLine,
-          cornerRadius: typography.taskBoxCornerRadius)
-        pendingMarker = .drawn(box, x: markerRight - boxSize)
+        let box = ListMarker.taskBox(checked: checked, font: font, theme: theme, typography: typography)
+        pendingMarker = .drawn(box, x: markerRight - box.size)
       } else if ordered {
         pendingMarker = .number("\(start + index).", markerStyle, x: markerX, right: markerRight)
       } else {
-        let bullet = ListMarker(
-          shape: bulletShape, size: bulletSize, centerAboveBaseline: font.xHeight / 2, color: theme.muted.cgColor,
-          line: max(1, typography.px(1).rounded()))
-        pendingMarker = .drawn(bullet, x: markerRight - (boxSize + bulletSize) / 2)
+        pendingMarker = .drawn(bullet, x: markerRight - (boxSize + bullet.size) / 2)
       }
       for child in item.blocks { appendBlock(child, inner) }
       flushMarker(inner)
@@ -369,7 +363,8 @@ struct AttributedBuilder: PageTextBuilder {
         indent: context.indent, topInset: 0, bottomInset: 0))
   }
 
-  /// The footnote's number and a dot in `muted`, then the definition's blocks, at `footnoteScale` of the body size.
+  /// The footnote's number and a dot in `muted`, right-aligned in a column wide enough for the largest number, then the
+  /// definition's blocks right of it at `footnoteScale` of the body size, so every definition's text starts at one x.
   /// The first definition has a rule above it. Definitions come at the end of the page, in the order cmark gives
   /// them, as on GitHub, because the block model already holds them there.
   private mutating func appendFootnoteDefinition(_ label: String, blocks: [Block], lines: LineRange, _ context: Context) {
@@ -380,8 +375,12 @@ struct AttributedBuilder: PageTextBuilder {
     }
     var inner = context
     inner.textSize = context.textSize * typography.footnoteScale
+    let numberStyle = TextStyle(size: inner.textSize, color: theme.muted)
+    let widest = NSAttributedString(string: "\(max(1, footnoteNumbers.count)).", attributes: attributes(numberStyle))
+    inner.indent = context.indent + (widest.size().width + typography.footnoteNumberGap).rounded(.up)
     let number = footnoteNumbers[label].map(String.init) ?? label
-    pendingMarker = .runIn(number + ".", TextStyle(size: inner.textSize, color: theme.muted))
+    pendingMarker = .number(
+      number + ".", numberStyle, x: context.indent, right: inner.indent - typography.footnoteNumberGap)
     if blocks.isEmpty { appendParagraph([], lines: lines, inner) }
     for child in blocks { appendBlock(child, inner) }
     flushMarker(inner)
@@ -439,9 +438,15 @@ struct AttributedBuilder: PageTextBuilder {
     for inline in inlines {
       switch inline {
       case .text(let text):
-        append(text, style)
+        for piece in InlineHTML.pieces(of: text) {
+          switch piece {
+          case .text(let text): append(text, style)
+          case .lineBreak: append("\u{2028}", style)
+          case .key(let key): appendChip(key, .key, style)
+          }
+        }
       case .code(let code):
-        appendInlineCode(code, style)
+        appendChip(code, .code, style)
       case .softBreak:
         append(" ", style)
       case .lineBreak:
@@ -477,20 +482,22 @@ struct AttributedBuilder: PageTextBuilder {
     }
   }
 
-  /// Monospaced, on a chip. The character before the code and the code's last character are kerned by the chip's
-  /// padding, so the chip clears the text on both sides.
-  private mutating func appendInlineCode(_ code: String, _ style: TextStyle) {
-    guard !code.isEmpty else { return }
-    var codeStyle = style
-    codeStyle.size = style.size * typography.codeSize / typography.bodySize
-    codeStyle.monospaced = true
-    codeStyle.codeBackground = true
+  /// Inline code or a key: monospaced, on a chip. The chip reaches its padding past the text on both sides, and the
+  /// text around it is kerned apart by as much: the character before the chip, or at the start of a paragraph or line
+  /// a word joiner (zero width, no break) put there for it, and the chip's last character.
+  private mutating func appendChip(_ text: String, _ chip: Chip, _ style: TextStyle) {
+    guard !text.isEmpty else { return }
+    var chipStyle = style
+    chipStyle.size = style.size * typography.codeSize / typography.bodySize
+    chipStyle.monospaced = true
+    chipStyle.chip = chip
     let padding = typography.inlineCodePaddingX
-    let text = output.mutableString
-    if text.length > 0, ![0x0A, 0x09, 0x2028].contains(text.character(at: text.length - 1)) {
-      output.addAttribute(.kern, value: padding, range: NSRange(location: text.length - 1, length: 1))
+    let written = output.mutableString
+    if written.length == 0 || [0x0A, 0x09, 0x2028].contains(written.character(at: written.length - 1)) {
+      append("\u{2060}", style)
     }
-    append(code, codeStyle)
+    output.addAttribute(.kern, value: padding, range: NSRange(location: output.length - 1, length: 1))
+    append(text, chipStyle)
     output.addAttribute(.kern, value: padding, range: NSRange(location: output.length - 1, length: 1))
   }
 
@@ -546,8 +553,6 @@ struct AttributedBuilder: PageTextBuilder {
     switch pendingMarker {
     case nil:
       break
-    case .runIn(let text, let style):
-      append(text + " ", style)
     case .number(let text, let style, let x, let right):
       // A right-aligned tab ends the number at `right`; a left-aligned one starts the text at the item's indent.
       spec.firstLineIndent = x
@@ -662,10 +667,11 @@ struct AttributedBuilder: PageTextBuilder {
     ]
     if style.strikethrough { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
     if style.superscript { attributes[.baselineOffset] = style.size * 0.35 }
-    if style.codeBackground {
+    if let chip = style.chip {
       attributes[.inlineCodeChip] = InlineCodeChip(
-        fill: theme.codeBackground.cgColor, cornerRadius: typography.inlineCodeCornerRadius,
-        insetY: typography.inlineCodeInsetY, paddingX: typography.inlineCodePaddingX)
+        fill: theme.chipBackground.cgColor, border: chip == .key ? theme.border.cgColor : nil, line: typography.hairline,
+        cornerRadius: typography.inlineCodeCornerRadius, insetY: typography.inlineCodeInsetY,
+        paddingX: typography.inlineCodePaddingX)
     }
     attributesCache[style] = attributes
     return attributes
@@ -718,10 +724,16 @@ private struct Context {
   var textSize: CGFloat
 }
 
+/// Text on a chip.
+private enum Chip: Hashable {
+  /// Inline code, on `chipBackground`.
+  case code
+  /// A `<kbd>` key, on `chipBackground` with a `border` outline.
+  case key
+}
+
 /// A list item's marker, or a footnote's number, put at the start of the item's first paragraph.
 private enum Marker {
-  /// Text running into the paragraph's text.
-  case runIn(String, TextStyle)
   /// Text in a column left of the paragraph's text, from `x`, right-aligned at `right`.
   case number(String, TextStyle, x: CGFloat, right: CGFloat)
   /// A bullet or task box drawn with its left edge at `x`, beside the paragraph's first line.
@@ -738,8 +750,8 @@ private struct TextStyle: Hashable {
   var monospaced = false
   var strikethrough = false
   var superscript = false
-  /// Inline code, drawn on a chip.
-  var codeBackground = false
+  /// Inline code or a key, drawn on a chip.
+  var chip: Chip?
 
   init(size: CGFloat, color: RGB, bold: Bool = false, monospaced: Bool = false) {
     self.size = size
@@ -767,61 +779,6 @@ private struct ParagraphSpec: Hashable {
   var rightTabStop: CGFloat?
   var fixedLineHeight: CGFloat?
   var clips = false
-}
-
-/// Numbers footnotes from 1: in the order of their first reference in the document, then definitions never
-/// referenced, in the order they come.
-private struct FootnoteNumbering {
-  private var numbers: [String: Int] = [:]
-  /// Defined labels not numbered yet; the walk stops once this is empty.
-  private var unnumbered: Set<String>
-
-  /// Walks the document's text only when it has footnote definitions, which come last in the block list, and only as
-  /// far as the last defined footnote's first reference.
-  static func numbers(for blocks: [Block]) -> [String: Int] {
-    let labels = blocks.reversed().prefix { if case .footnoteDefinition = $0.kind { true } else { false } }.reversed()
-      .compactMap { if case .footnoteDefinition(let label, _) = $0.kind { label } else { nil } }
-    guard !labels.isEmpty else { return [:] }
-    var numbering = FootnoteNumbering(unnumbered: Set(labels))
-    _ = numbering.walk(blocks)
-    for label in labels where numbering.numbers[label] == nil {
-      numbering.numbers[label] = numbering.numbers.count + 1
-    }
-    return numbering.numbers
-  }
-
-  /// Numbers the references in `blocks`. Returns false once every defined footnote is numbered.
-  private mutating func walk(_ blocks: [Block]) -> Bool {
-    for block in blocks {
-      let goOn: Bool
-      switch block.kind {
-      case .heading(_, let content, _), .paragraph(let content): goOn = walk(content)
-      case .blockQuote(let children), .alert(_, let children), .footnoteDefinition(_, let children):
-        goOn = walk(children)
-      case .list(_, _, let items): goOn = items.allSatisfy { walk($0.blocks) }
-      case .table(let table): goOn = ([table.header] + table.rows).allSatisfy { $0.allSatisfy { walk($0) } }
-      case .codeBlock, .thematicBreak, .frontMatter, .html: goOn = true
-      }
-      if !goOn { return false }
-    }
-    return true
-  }
-
-  private mutating func walk(_ inlines: [Inline]) -> Bool {
-    for inline in inlines {
-      switch inline {
-      case .footnoteReference(let label) where numbers[label] == nil:
-        numbers[label] = numbers.count + 1
-        unnumbered.remove(label)
-        if unnumbered.isEmpty { return false }
-      case .emphasis(let children), .strong(let children), .strikethrough(let children), .link(_, let children):
-        if !walk(children) { return false }
-      default:
-        continue
-      }
-    }
-    return true
-  }
 }
 
 extension RGB {

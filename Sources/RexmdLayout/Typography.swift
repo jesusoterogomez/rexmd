@@ -88,6 +88,8 @@ struct Typography {
 
   /// Footnote text, relative to body text.
   var footnoteScale: CGFloat { 0.9 }
+  /// Space between a footnote's number and its text.
+  var footnoteNumberGap: CGFloat { px(6) }
 
   /// Indent of quoted and alert text from the bar's left edge.
   var quoteIndent: CGFloat { px(16) }

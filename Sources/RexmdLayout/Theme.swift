@@ -4,7 +4,11 @@ import RexmdTerminal
 
 /// The colours a page is drawn in, taken from the terminal's theme.
 public struct Theme: Equatable, Sendable {
-  public var background, foreground, muted, accent, codeBackground, border: RGB
+  public var background, foreground, muted, accent, border: RGB
+  /// The fill of code boxes and table headers, whose `border` outline carries their edge, so the fill stays light.
+  public var codeBackground: RGB
+  /// The fill of inline code and `<kbd>` keys, which have no outline of their own in running text to rely on.
+  public var chipBackground: RGB
   /// The 16 ANSI colours: 0–7 normal, 8–15 bright. Index 4 is blue.
   public var palette: [RGB]
   public var isDark: Bool
@@ -21,9 +25,10 @@ public struct Theme: Equatable, Sendable {
     // the 4.5:1 that body text needs for the fallback light theme; for a theme the terminal reports it is a target,
     // not a guarantee.
     muted = foreground.blended(toward: background, by: isDark ? 0.45 : 0.32)
-    // A light background shows the same blend more faintly, so both go further there. For the fallback themes the code
-    // box reaches 1.25:1 against the background and the border 1.6:1.
-    codeBackground = background.blended(toward: foreground, by: isDark ? 0.10 : 0.12)
+    // A light background shows the same blend more faintly, so each goes further there. Against the background of the
+    // fallback themes, code boxes reach about 1.12:1, chips over 1.2:1 and the border over 1.6:1.
+    codeBackground = background.blended(toward: foreground, by: isDark ? 0.045 : 0.06)
+    chipBackground = background.blended(toward: foreground, by: isDark ? 0.085 : 0.11)
     border = background.blended(toward: foreground, by: isDark ? 0.20 : 0.26)
     accent = palette[4]
   }

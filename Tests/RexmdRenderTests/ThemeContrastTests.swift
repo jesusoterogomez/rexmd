@@ -25,11 +25,21 @@ import Testing
     }
   }
 
-  /// A code block's box stands apart from the page.
-  @Test func codeBackgroundStandsOutFromTheBackground() {
+  /// A code box's fill sets it apart from the page without turning grey; its border carries the edge.
+  @Test func codeBackgroundIsALightTint() {
     for (name, theme) in Self.fallbacks {
       let ratio = contrastRatio(theme.codeBackground, theme.background)
-      #expect(ratio >= 1.25, "fallback \(name) code background \(theme.codeBackground) has a contrast ratio of \(ratio)")
+      #expect(
+        (1.10...1.16).contains(ratio),
+        "fallback \(name) code background \(theme.codeBackground) has a contrast ratio of \(ratio)")
+    }
+  }
+
+  /// Inline code and keys, which have no outline in running text, stand out from the page on their fill alone.
+  @Test func chipBackgroundStandsOutFromTheBackground() {
+    for (name, theme) in Self.fallbacks {
+      let ratio = contrastRatio(theme.chipBackground, theme.background)
+      #expect(ratio >= 1.20, "fallback \(name) chip background \(theme.chipBackground) has a contrast ratio of \(ratio)")
     }
   }
 

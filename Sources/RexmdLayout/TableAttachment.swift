@@ -60,13 +60,7 @@ final class TableAttachmentCell: NSTextAttachmentCell {
     }
     var withChips = Set<Int>()
     for (row, texts) in grid.enumerated() {
-      for (column, text) in texts.enumerated() {
-        text.enumerateAttribute(.inlineCodeChip, in: NSRange(location: 0, length: text.length)) { value, _, stop in
-          guard value != nil else { return }
-          withChips.insert(row * columns + column)
-          stop.pointee = true
-        }
-      }
+      for (column, text) in texts.enumerated() where Self.hasChip(text) { withChips.insert(row * columns + column) }
     }
     cellsWithChips = withChips
     let natural = (0..<columns).map { column in oneLine.map { $0[column].width }.max() ?? 0 }
@@ -129,14 +123,7 @@ final class TableAttachmentCell: NSTextAttachmentCell {
     }
     for top in tops.dropFirst() { context.fill(CGRect(x: frame.minX, y: top - line, width: frame.width, height: line)) }
     context.restoreGState()
-    context.saveGState()
-    let outline = frame.insetBy(dx: line / 2, dy: line / 2)
-    let corner = max(0, min(radius - line / 2, outline.width / 2, outline.height / 2))
-    context.setStrokeColor(style.border)
-    context.setLineWidth(line)
-    context.addPath(CGPath(roundedRect: outline, cornerWidth: corner, cornerHeight: corner, transform: nil))
-    context.strokePath()
-    context.restoreGState()
+    strokeRoundedOutline(of: frame, radius: radius, line: line, color: style.border, in: context)
 
     // Only the rows in the clip, so a long table drawn a tile at a time costs about one tile of text each time.
     // Text in a column too narrow for one character still stays inside the table.
@@ -168,14 +155,31 @@ final class TableAttachmentCell: NSTextAttachmentCell {
     let key = row * textWidths.count + column
     guard cellsWithChips.contains(key) else { return nil }
     if let storage = chipTextStorages[key] { return storage }
-    let storage = NSTextStorage(attributedString: cells[row][column])
+    let storage = Self.textSystem(cells[row][column], width: width)
+    chipTextStorages[key] = storage
+    return storage
+  }
+
+  /// A text storage holding `text`, laid out by a `PageLayoutManager` in a container `width` wide.
+  private static func textSystem(_ text: NSAttributedString, width: CGFloat) -> NSTextStorage {
+    let storage = NSTextStorage(attributedString: text)
     let layoutManager = PageLayoutManager()
     let container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
     container.lineFragmentPadding = 0
     layoutManager.addTextContainer(container)
     storage.addLayoutManager(layoutManager)
-    chipTextStorages[key] = storage
     return storage
+  }
+
+  /// Whether `text` holds inline code or a key.
+  private static func hasChip(_ text: NSAttributedString) -> Bool {
+    var found = false
+    text.enumerateAttribute(.inlineCodeChip, in: NSRange(location: 0, length: text.length)) { value, _, stop in
+      guard value != nil else { return }
+      found = true
+      stop.pointee = true
+    }
+    return found
   }
 
   /// Column text widths that fit `available`: unchanged when they already fit; otherwise columns no wider than an
@@ -199,11 +203,21 @@ final class TableAttachmentCell: NSTextAttachmentCell {
     return widths
   }
 
-  /// The size of `text` wrapped to `width`, rounded up to whole pixels.
+  /// The size of `text` wrapped to `width`, rounded up to whole pixels. Text with chips is measured by the text system
+  /// that draws it, so it wraps where it was measured to.
   private static func measure(_ text: NSAttributedString, width: CGFloat) -> CGSize {
     guard text.length > 0 else { return .zero }
-    let bounds = text.boundingRect(
-      with: CGSize(width: width, height: .greatestFiniteMagnitude), options: measuring, context: nil)
+    let bounds: CGRect
+    if hasChip(text) {
+      let storage = textSystem(text, width: width)
+      guard let layoutManager = storage.layoutManagers.first, let container = layoutManager.textContainers.first
+      else { return .zero }
+      layoutManager.ensureLayout(for: container)
+      bounds = layoutManager.usedRect(for: container)
+    } else {
+      bounds = text.boundingRect(
+        with: CGSize(width: width, height: .greatestFiniteMagnitude), options: measuring, context: nil)
+    }
     return CGSize(width: bounds.width.rounded(.up), height: bounds.height.rounded(.up))
   }
 
