@@ -40,11 +40,14 @@ public struct BarSpec: Equatable, Sendable {
   public var note: BarNote?
   /// The part under the pointer, drawn as hovered; nil for none.
   public var hover: BarHover?
+  /// The find field in the bar's centre; nil while find is closed.
+  public var find: BarFind?
 
   public init(
     widthPx: Int, heightPx: Int, path: String, mode: ViewMode, theme: Theme, scale: Double, note: BarNote? = nil,
-    hover: BarHover? = nil
+    hover: BarHover? = nil, find: BarFind? = nil
   ) {
+    self.find = find
     self.widthPx = widthPx
     self.heightPx = heightPx
     self.path = path

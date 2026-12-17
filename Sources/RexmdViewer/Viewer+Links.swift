@@ -65,6 +65,8 @@ extension Viewer {
 
   /// Follows `link`: a jump within the page, another Markdown file in this pane, or something for Rex to open.
   func followLink(_ link: PageLink) {
+    // The reader moves on: a search belongs to the page they leave.
+    closeFind()
     let target = resolveLink(link.destination, relativeTo: file) { FileManager.default.fileExists(atPath: $0.path) }
     switch linkAction(for: target, shownFile: file) {
     case .nothing: break
@@ -160,7 +162,7 @@ extension Viewer {
 
   /// Scrolls the view, animated, to `place` when the page can be laid out through it within a frame's allowance;
   /// otherwise puts the view there at once by estimate, to be set exactly as layout reaches it.
-  private func scrollToPlace(_ place: SourceAnchor) {
+  func scrollToPlace(_ place: SourceAnchor) {
     guard let page = activePage, let geometry else { return }
     cancelMotion()
     let viewHeight = geometry.viewHeightPx

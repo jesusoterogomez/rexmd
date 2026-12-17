@@ -68,6 +68,8 @@ import RexmdTerminal
   var codeScroll = CodeScrollTracker()
   /// Following links, hovering them and history (Viewer+Links.swift).
   var links = LinkState()
+  /// Finding text on the page (Viewer+Find.swift).
+  var find = FindState()
   private var resizeFrame: (start: Double, apply: Double, draw: Double)?
   /// Input logged for diagnosis when `REXMD_INPUT_TRACE=1` (InputTrace.swift).
   let inputTrace = InputTrace.fromEnvironment()
@@ -315,6 +317,7 @@ import RexmdTerminal
       // Frames that lay out pages are left out of the frame-work figures, as urgent layout has its own allowance.
       frameIsMeasured = !ranLayout && incoming == nil
       stepSelectionAutoscroll()
+      stepFind(at: t)
       stepCodeIndicator(at: t)
       let drawStart = monotonicSeconds()
       draw(at: t)
@@ -663,8 +666,13 @@ import RexmdTerminal
     let paneWidth = geometry.pane.widthPx
     // While a link is hovered the bar shows where it leads, in place of the path.
     let barText = links.status ?? shownPath
-    show(&bar, .bar, BarSpec(widthPx: paneWidth, heightPx: layout.barHeightPx, path: barText, mode: mode, theme: theme, scale: scale, note: barNoteShown(at: t), hover: barPointer.hover), at: t) {
-      ChromeRenderer.bar(layout: layout, widthPx: $0.widthPx, path: $0.path, mode: $0.mode, theme: $0.theme, scale: $0.scale, note: $0.note, hover: $0.hover)
+    let barSpec = BarSpec(
+      widthPx: paneWidth, heightPx: layout.barHeightPx, path: barText, mode: mode, theme: theme, scale: scale,
+      note: barNoteShown(at: t), hover: barPointer.hover, find: barFind())
+    show(&bar, .bar, barSpec, at: t) {
+      ChromeRenderer.bar(
+        layout: layout, widthPx: $0.widthPx, path: $0.path, mode: $0.mode, theme: $0.theme, scale: $0.scale,
+        note: $0.note, hover: $0.hover, find: $0.find)
     }
     let progressSpec = layout.progressHeightPx > 0
       ? ProgressSpec(widthPx: paneWidth, heightPx: layout.progressHeightPx, theme: theme) : nil
@@ -855,6 +863,8 @@ import RexmdTerminal
   private func handle(_ key: Key) {
     var key = key
     if isShowingPage {
+      // Find comes first: with its field open, keys are typing, and Escape closes it before it clears a selection.
+      if handleFindKey(key) { return }
       switch handleSelectionKey(key) {
       case .notMine: break
       case .done: return
@@ -985,6 +995,7 @@ import RexmdTerminal
       pane: lastPaneRead.map { "\($0.columns)x\($0.rows) \($0.widthPx)x\($0.heightPx)px" } ?? "",
       waitingFor: waitingFor)
     state.addSelection(self, at: t)
+    state.addFind(self)
     if let page = activePage {
       for block in page.codeScrollPositions.keys {
         let px = page.codeBlockOffsetPx(block)

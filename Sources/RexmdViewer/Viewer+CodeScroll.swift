@@ -98,6 +98,11 @@ extension Viewer {
     if let index = pages.firstIndex(where: { $0 === page }) {
       invalidate(page.scrollCodeBlock(block, byPx: delta), pageIndex: index)
     }
+    showCodeIndicatorAfterScroll(of: block, on: page, at: t)
+  }
+
+  /// `block` of `page` was scrolled sideways: shows its indicator, fading, and counts as input.
+  func showCodeIndicatorAfterScroll(of block: Int, on page: Page, at t: Double) {
     if let shownOn = codeScroll.indicatorPage, shownOn !== page { hideCodeIndicator(on: shownOn) }
     codeScroll.indicatorPage = page
     codeScroll.indicatorBlock = block

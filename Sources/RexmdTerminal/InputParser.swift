@@ -11,14 +11,21 @@ public struct RGB: Equatable, Sendable {
 
 public enum Arrow: Equatable, Sendable { case up, down, left, right }
 
+/// What a Backspace deletes: one character, a word (with Option or Ctrl), or everything before the caret (with Cmd).
+public enum Deletion: Equatable, Sendable { case character, word, line }
+
 public enum Key: Equatable, Sendable {
   case char(Character), up, down, left, right, pageUp, pageDown, home, end, escape, enter
+  /// Enter pressed with Shift (under the kitty keyboard protocol), and Tab.
+  case shiftEnter, tab
+  /// Backspace, and what it deletes: plain, Option or Ctrl (a word), Cmd (the line).
+  case backspace(Deletion)
   /// An arrow key pressed with Shift, Option or Cmd, or several of them, and not Ctrl.
   case modifiedArrow(Arrow, shift: Bool, option: Bool, command: Bool)
   /// A key pressed with Cmd and no other modifier.
   case command(Character)
   /// A letter pressed with Ctrl and no other modifier, as its lowercase letter. Under the kitty keyboard protocol any
-  /// letter; in legacy bytes only Ctrl-C (0x03), the other control bytes being dropped.
+  /// letter; in legacy bytes only Ctrl-C (0x03), Ctrl-U (0x15) and Ctrl-W (0x17), the other control bytes being dropped.
   case control(Character)
 }
 
@@ -172,6 +179,11 @@ public struct InputParser {
     case esc: return escapeSequence(buf, at: i)
     case 0x0D: return (.key(.enter), 1)
     case 0x03: return (.key(.control("c")), 1)
+    case 0x09: return (.key(.tab), 1)
+    // Backspace sends DEL (or Ctrl-H); Ctrl-U (Cmd-Backspace in some terminals) and Ctrl-W are the line and word kills.
+    case 0x7F, 0x08: return (.key(.backspace(.character)), 1)
+    case 0x15: return (.key(.control("u")), 1)
+    case 0x17: return (.key(.control("w")), 1)
     case 0x20...0x7E: return (.key(.char(Character(Unicode.Scalar(byte)))), 1)
     case 0x80...: return utf8Character(buf, at: i)
     default: return (nil, 1)
@@ -194,6 +206,9 @@ public struct InputParser {
       return stringSequence(buf, at: i, belEnds: false, limit: graphicsReplyLimit, event: apc)
     case UInt8(ascii: "P"), UInt8(ascii: "X"), UInt8(ascii: "^"):
       return stringSequence(buf, at: i, belEnds: false, limit: sequenceLimit) { _ in nil }
+    // Option-Backspace in legacy bytes: ESC then DEL.
+    case 0x7F:
+      return (.key(.backspace(.word)), 2)
     default:
       return (.key(.escape), 1)
     }
@@ -392,6 +407,12 @@ public struct InputParser {
     switch (code, modifiers) {
     case (27, 0): return .escape
     case (13, 0): return .enter
+    case (13, 1): return .shiftEnter
+    case (9, 0): return .tab
+    case (127, 0): return .backspace(.character)
+    // Option or Ctrl: a word; Cmd (super): everything before the caret.
+    case (127, 2), (127, 4): return .backspace(.word)
+    case (127, 8): return .backspace(.line)
     case (97...122, 4): return .control(Character(Unicode.Scalar(UInt8(code))))
     case (_, 8): return printable(code).map { .command($0) }
     // Cmd-Shift: the shifted key when flag 4 reports it (Cmd-+ is Cmd-Shift-= on a US keyboard), else the key itself.

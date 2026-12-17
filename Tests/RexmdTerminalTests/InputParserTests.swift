@@ -87,8 +87,28 @@ import Testing
       let events = p.feed(Array(released.utf8))
       #expect(events.count <= 1 && !events.contains(.key(.pageDown)), "\(released.debugDescription)")
     }
-    // Modifier keys pressed alone (left shift), Tab and Backspace mean nothing to the viewer.
-    #expect(p.feed(Array("\u{1b}[57441;2u\u{1b}[9u\u{1b}[127u".utf8)) == [])
+    // Modifier keys pressed alone (left shift) mean nothing to the viewer.
+    #expect(p.feed(Array("\u{1b}[57441;2u".utf8)) == [])
+    // Tab and Backspace are the find field's: Tab commits it, Backspace edits it.
+    #expect(p.feed(Array("\u{1b}[9u\u{1b}[127u".utf8)) == [.key(.tab), .key(.backspace(.character))])
+  }
+
+  /// The keys that edit and drive the find field: Backspace with its modifiers, Ctrl-U and Ctrl-W, Tab, Shift-Enter.
+  @Test func findFieldKeys() {
+    var p = InputParser()
+    let legacy: [([UInt8], Key)] = [
+      ([0x7F], .backspace(.character)), ([0x08], .backspace(.character)),
+      // Option-Backspace is ESC DEL; the keys after it are read as usual.
+      ([0x1B, 0x7F], .backspace(.word)), ([0x15], .control("u")), ([0x17], .control("w")), ([0x09], .tab),
+    ]
+    for (bytes, key) in legacy { #expect(p.feed(bytes) == [.key(key)], "\(bytes)") }
+    #expect(p.feed([0x1B, 0x7F, 0x61]) == [.key(.backspace(.word)), .key(.char("a"))])
+    let kitty: [(String, Key)] = [
+      ("\u{1b}[127;3u", .backspace(.word)), ("\u{1b}[127;5u", .backspace(.word)),
+      ("\u{1b}[127;9u", .backspace(.line)), ("\u{1b}[13;2u", .shiftEnter), ("\u{1b}[117;5u", .control("u")),
+      ("\u{1b}[102;9u", .command("f")), ("\u{1b}[118;9u", .command("v")),
+    ]
+    for (bytes, key) in kitty { #expect(p.feed(Array(bytes.utf8)) == [.key(key)], "\(bytes.debugDescription)") }
   }
 
   @Test func shiftClickIsReported() {
@@ -109,7 +129,8 @@ import Testing
 
   @Test func unrecognisedSequenceIsDropped() {
     var p = InputParser()
-    #expect(p.feed(Array("\u{1b}[13;2uj".utf8)) == [.key(.char("j"))])
+    // Ctrl-Enter (13 with modifier 4) is no key the viewer has.
+    #expect(p.feed(Array("\u{1b}[13;5uj".utf8)) == [.key(.char("j"))])
   }
 
   @Test func enter() {

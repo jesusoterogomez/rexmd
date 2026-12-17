@@ -119,6 +119,14 @@ public struct ChromeLayout: Equatable, Sendable {
   /// How wide the path may be drawn; 0 when the pane has no room for it.
   public let pathMaxWidthPx: Int
   public let progressHeightPx: Int
+  /// Where the find field goes while find is open, as tall as the toggle; zero-sized when the pane has no room for it.
+  /// It is centred in the pane, up to `findWidthPoints` wide, kept 12 pt clear of the toggle and, while the pane is wide
+  /// enough, 72 pt clear of the path's start; in a narrower pane it takes the path's room.
+  public let findFieldBox: CGRect
+  /// How wide the path may be drawn while find is open: up to 12 pt before the field.
+  public let findPathMaxWidthPx: Int
+  /// The find field's widest width, in points.
+  public static let findWidthPoints = 300.0
 
   public init(paneWidthPx: Int, cellHeightPx: Int, scale: Double) {
     func px(_ points: Double) -> Int { Int((points * scale).rounded()) }
@@ -133,6 +141,20 @@ public struct ChromeLayout: Equatable, Sendable {
     previewSegment = CGRect(x: right - segmentWidth, y: inset, width: segmentWidth, height: segmentHeight)
     rawSegment = CGRect(x: right - 2 * segmentWidth, y: inset, width: segmentWidth, height: segmentHeight)
     pathMaxWidthPx = max(0, right - 2 * segmentWidth - px(12) - pathLeftPx)
+
+    let fieldRight = right - 2 * segmentWidth - px(12)
+    let withPath = pathLeftPx + px(72)
+    let roomWithPath = fieldRight - withPath
+    let fieldLeftLimit = roomWithPath >= px(140) ? withPath : pathLeftPx
+    let fieldWidth = min(px(Self.findWidthPoints), fieldRight - fieldLeftLimit)
+    if fieldWidth >= px(80) {
+      let left = max(fieldLeftLimit, min((paneWidthPx - fieldWidth) / 2, fieldRight - fieldWidth))
+      findFieldBox = CGRect(x: left, y: inset, width: fieldWidth, height: segmentHeight)
+      findPathMaxWidthPx = max(0, left - px(12) - pathLeftPx)
+    } else {
+      findFieldBox = .zero
+      findPathMaxWidthPx = pathMaxWidthPx
+    }
   }
 
   /// The mode whose segment is at `x` in the bar, or nil. A segment answers along the whole height of the bar, so a

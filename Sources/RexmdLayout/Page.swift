@@ -43,6 +43,8 @@ public final class Page {
   /// The selected characters, drawn highlighted behind the text (Page+Selection.swift); `nil` for none. Redraw the
   /// rects `selectionChangeRects(from:to:)` returns after changing it.
   public var selection: NSRange?
+  /// The search for text on the page, and its matches, drawn highlighted behind the text (Page+Find.swift).
+  var find = PageFind()
   /// Builds the text: top-level blocks for the preview, source lines for the raw page.
   private var builder: any PageTextBuilder
   private let lineCount: Int
@@ -363,7 +365,7 @@ public final class Page {
   }
 
   /// Draws the part of the page in `rect`, given in page pixels, so that `rect`'s top-left corner lands on the
-  /// context's origin. Fills `rect` with the background, then draws block decorations, the selection, text, and the
+  /// context's origin. Fills `rect` with the background, then draws block decorations, search matches, the selection, text, and the
   /// sideways indicator of a code block being scrolled. Code is drawn at its block's sideways offset, cut off at the
   /// box's padding.
   ///
@@ -390,6 +392,7 @@ public final class Page {
     defer { NSGraphicsContext.restoreGraphicsState() }
     NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
     layoutManager.drawBackground(forGlyphRange: glyphs, at: origin)
+    drawFindMatches(in: context, glyphs: glyphs, origin: origin)
     drawSelection(in: context, glyphs: glyphs, origin: origin)
     drawText(glyphs, origin: origin, rect: rect, in: context)
     drawHoveredLink(in: context, glyphs: glyphs, origin: origin)
@@ -670,6 +673,33 @@ public final class Page {
     let bottom =
       last < laidCharacters ? lineFragment(ofCharacter: last).maxY : estimatedY(forCharacter: span.characters.upperBound)
     return (top, bottom)
+  }
+
+  /// The source line `character` is shown for: its block's first line, plus the share of the block's lines the character
+  /// is through the block's text (exact on the raw page, where a block is one line). Nil when there is no text.
+  public func sourceLine(ofCharacter character: Int) -> Int? {
+    guard !spans.isEmpty else { return nil }
+    var low = 0, high = spans.count
+    while low < high {
+      let middle = (low + high) / 2
+      if spans[middle].characters.upperBound <= character { low = middle + 1 } else { high = middle }
+    }
+    let span = spans[min(low, spans.count - 1)]
+    let lineCount = span.lines.end - span.lines.start + 1
+    guard span.characters.length > 0, character > span.characters.location else { return span.lines.start }
+    let through = Double(min(character, span.characters.upperBound) - span.characters.location) / Double(span.characters.length)
+    return span.lines.start + min(lineCount - 1, Int(through * Double(lineCount)))
+  }
+
+  /// The first character shown for source line `line`: where `sourceLine(ofCharacter:)` maps back to it, or the block's
+  /// start. Nil while the line's block is not built; the end of the text for a line past the last block of a whole page.
+  public func character(atSourceLine line: Int) -> Int? {
+    guard let index = spanIndex(forLine: line) else { return isFullyBuilt ? storage.length : nil }
+    let span = spans[index]
+    let lineCount = span.lines.end - span.lines.start + 1
+    guard line > span.lines.start else { return span.characters.location }
+    let share = Double(min(line - span.lines.start, lineCount)) / Double(lineCount)
+    return span.characters.location + Int(share * Double(span.characters.length))
   }
 
   /// The block holding `line`, or else the first block after it; `nil` when every built block is above it.

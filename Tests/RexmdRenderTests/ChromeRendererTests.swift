@@ -172,6 +172,102 @@ import Testing
     #expect(abs(alphas[1] - 38) <= 1 && abs(alphas[2] - 77) <= 1 && abs(alphas[3] - 115) <= 1, "\(alphas)")
   }
 
+  // MARK: the find field
+
+  private func findBar(
+    _ find: BarFind?, theme: Theme, path: String = "~/a.md", note: BarNote? = nil, widthPx: Int = 1200
+  ) -> (ChromeLayout, CGImage) {
+    let scale = widthPx == 1200 ? 2.0 : 1.0
+    let l = ChromeLayout(paneWidthPx: widthPx, cellHeightPx: widthPx == 1200 ? 30 : 15, scale: scale)
+    return (l, ChromeRenderer.bar(layout: l, widthPx: widthPx, path: path, mode: .preview, theme: theme, scale: scale, note: note, find: find))
+  }
+
+  /// The pixels that differ between two bar images, as a bounding box; nil when they are alike.
+  private func changed(_ a: CGImage, _ b: CGImage) -> CGRect? {
+    let (p, q) = (pixels(of: a), pixels(of: b))
+    var box: CGRect?
+    for y in 0..<p.height {
+      for x in 0..<p.width where p.bytes[(y * p.width + x) * 4..<(y * p.width + x) * 4 + 4] != q.bytes[(y * p.width + x) * 4..<(y * p.width + x) * 4 + 4] {
+        let point = CGRect(x: x, y: y, width: 1, height: 1)
+        box = box.map { $0.union(point) } ?? point
+      }
+    }
+    return box
+  }
+
+  /// With find open the bar draws the field in its centre and nothing else changes while the path has room: the field
+  /// has an `accent` outline, its query and caret in `foreground`, and its status in `muted`, in the dark and the light
+  /// theme.
+  @Test func theFindFieldShowsTheQueryCaretAndStatus() {
+    for (name, theme) in Self.fallbacks {
+      let (l, plain) = findBar(nil, theme: theme)
+      let (_, withField) = findBar(BarFind(query: "needle", status: "3 of 17"), theme: theme)
+      let box = l.findFieldBox
+      #expect(box.width > 0 && box.height == l.rawSegment.height && box.maxX < l.rawSegment.minX, "\(name)")
+      // Only the field changed.
+      let diff = changed(plain, withField)
+      #expect(diff.map { box.insetBy(dx: -1, dy: -1).contains($0) } == true, "\(name): \(String(describing: diff))")
+      let image = pixels(of: withField)
+      func at(_ x: Int, _ y: Int) -> RGB {
+        let o = (y * image.width + x) * 4
+        return RGB(r: image.bytes[o], g: image.bytes[o + 1], b: image.bytes[o + 2])
+      }
+      #expect(at(Int(box.midX), Int(box.minY)) == theme.accent, "\(name): outline")
+      let inside = colors(in: box.insetBy(dx: 8, dy: 3), of: withField)
+      #expect(inside.contains(theme.foreground), "\(name): caret")
+      // The status is ink in `muted`'s direction at the right end, and not there without it.
+      let (_, noStatus) = findBar(BarFind(query: "needle", status: ""), theme: theme)
+      let statusChange = changed(noStatus, withField)
+      #expect(statusChange.map { $0.minX > box.midX } == true, "\(name): status")
+      #expect(colors(in: statusChange ?? .zero, of: withField).contains { lies($0, between: theme.chipBackground, and: theme.muted) })
+    }
+  }
+
+  /// An empty query shows the hint and a caret; a selected one a wash and no caret; a long query keeps its end in view.
+  @Test func theFindFieldShowsHintSelectionAndTheEndOfALongQuery() {
+    for (name, theme) in Self.fallbacks {
+      let (l, empty) = findBar(BarFind(query: "", status: ""), theme: theme)
+      let (_, typed) = findBar(BarFind(query: "x", status: ""), theme: theme)
+      let (_, selected) = findBar(BarFind(query: "x", status: "", isSelected: true), theme: theme)
+      let text = l.findFieldBox.insetBy(dx: 8, dy: 3)
+      #expect(colors(in: text, of: empty).contains(theme.foreground), "\(name): caret in an empty field")
+      #expect(changed(empty, typed) != nil, "\(name): hint")
+      // The caret is the rightmost solid `foreground` after a short query: a selected query has none.
+      func caretColumn(_ image: CGImage) -> Int? {
+        (Int(text.minX)..<Int(text.maxX)).last { x in
+          colors(in: CGRect(x: x, y: Int(text.minY), width: 1, height: Int(text.height)), of: image).contains(theme.foreground)
+        }
+      }
+      #expect((caretColumn(selected) ?? 0) < (caretColumn(typed) ?? 0), "\(name): a selected query has no caret")
+      #expect(changed(typed, selected) != nil, "\(name): wash")
+      // A query far wider than the field is drawn from its end: the caret stays inside the field.
+      let long = String(repeating: "abcdefghij", count: 20) + "END"
+      let (_, wide) = findBar(BarFind(query: long, status: "No matches"), theme: theme)
+      #expect(colors(in: l.findFieldBox.insetBy(dx: 8, dy: 3), of: wide).contains(theme.foreground), "\(name)")
+    }
+  }
+
+  /// The path shortens to make room: a long path loses its middle where a short field fits beside it, and a note is left out.
+  @Test func theFindFieldTakesRoomFromThePathAndLeavesOutNotes() {
+    let theme = Theme.fallbackDark
+    let path = "~/projects/some/deeply/nested/folder/structure/with-a-long-document-name.md"
+    let (l, without) = findBar(nil, theme: theme, path: path, widthPx: 600)
+    let (_, with) = findBar(BarFind(query: "", status: ""), theme: theme, path: path, widthPx: 600)
+    #expect(l.findPathMaxWidthPx < l.pathMaxWidthPx)
+    // The path's room ended before the field's: nothing of the path is drawn past it.
+    let roomEnd = CGFloat(l.pathLeftPx + l.findPathMaxWidthPx)
+    let rowsAbove = CGFloat(l.barHeightPx - l.progressHeightPx)
+    let pathRoom = CGRect(x: roomEnd, y: 0, width: l.findFieldBox.minX - roomEnd, height: rowsAbove)
+    #expect(colors(in: pathRoom, of: with).allSatisfy { $0 == theme.background })
+    #expect(changed(without, with) != nil)
+    // A note shows without find and not with it.
+    let (_, noted) = findBar(nil, theme: theme, note: .text("Copied"))
+    let (_, notedFinding) = findBar(BarFind(query: "", status: ""), theme: theme, note: .text("Copied"))
+    let (_, finding) = findBar(BarFind(query: "", status: ""), theme: theme)
+    #expect(changed(noted, findBar(nil, theme: theme).1) != nil)
+    #expect(changed(notedFinding, finding) == nil)
+  }
+
   // MARK: bytes for the terminal
 
   /// The thumb's transmitted bytes have straight alpha: an interior pixel is the theme's `foreground` at the step's

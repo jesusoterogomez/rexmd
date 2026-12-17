@@ -66,6 +66,12 @@ public struct DebugState: Codable, Equatable {
   public var resizeFrames: [Double] = []
   /// The shown page's code blocks scrolled sideways: device pixels by block number in page order (from 0).
   public var codeOffsetsPx: [String: Double] = [:]
+  /// Find: the query while a search is on the page (the field open or kept), and the count as the bar shows it.
+  public var findQuery: String? = nil
+  public var findStatus: String? = nil
+  /// Whether the find field is open, and the current match's characters (`[location, length]`).
+  public var findOpen: Bool = false
+  public var findCurrent: [Int]? = nil
 
   public init(
     mode: String, offset: Double, pageHeightPx: Int, widthPx: Int, tiles: Int, nativeEvents: Int, tooSmall: Bool,

@@ -181,6 +181,12 @@ extension Page {
   /// gets a mark about a space wide, so the selection reads as one.
   func selectionRects(in glyphs: NSRange) -> [CGRect] {
     guard let selection = selection.map(clamped), selection.length > 0 else { return [] }
+    return highlightRects(of: selection, in: glyphs)
+  }
+
+  /// The rects `selection`, a range of the built text, fills among `glyphs` (`selectionRects(in:)`'s rules); a search
+  /// match is filled the same way.
+  func highlightRects(of selection: NSRange, in glyphs: NSRange) -> [CGRect] {
     let shown = layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
     let characters = NSIntersectionRange(shown, selection)
     guard characters.length > 0 else { return [] }
@@ -316,7 +322,7 @@ extension Page {
   // MARK: Helpers
 
   /// `range` within the built text.
-  private func clamped(_ range: NSRange) -> NSRange {
+  func clamped(_ range: NSRange) -> NSRange {
     NSIntersectionRange(range, NSRange(location: 0, length: storage.length))
   }
 
@@ -378,13 +384,13 @@ extension Page {
   }
 
   /// Where a raw line's text starts: after the tab, its number and the tab before the text.
-  private func rawTextStart(of span: BlockSpan) -> Int {
+  func rawTextStart(of span: BlockSpan) -> Int {
     span.characters.location + 2 + String(span.lines.start).utf16.count
   }
 
   /// The first raw span whose characters end after `character`; `spans.count` when none does. Raw spans are one per
   /// line, in order and contiguous.
-  private func firstSpan(endingAfter character: Int) -> Int {
+  func firstSpan(endingAfter character: Int) -> Int {
     var low = 0, high = spans.count
     while low < high {
       let middle = (low + high) / 2
