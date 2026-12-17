@@ -18,10 +18,12 @@ draws the page itself, as pixels, and shows them with the kitty graphics protoco
 ## Tiles in shared memory
 
 Each tile is drawn into a POSIX shared memory object (`/rexmd-<pid>-<n>`) and handed to the terminal with a kitty
-graphics transmit command (`t=s`); the terminal reads the pixels and unlinks the object. A crash handler unlinks any
-object the terminal has not read yet. Uploaded tiles stay in the terminal under their image ids, in a cache of about
-64 MB that evicts the least recently used tile. A tile that changes (a selection, a finished highlight, a decoded
-image) is redrawn from a kept copy of its pixels, drawing only the rows that changed.
+graphics transmit command (`t=s`); the terminal reads the pixels and unlinks the object. The objects are made, mapped
+and filled with the page's background a few at a time on a background queue, ahead of need, so a frame only draws the
+tile's content. A crash handler unlinks any object the terminal has not read yet. Uploaded tiles stay in the terminal
+under their image ids, in a cache of about 64 MB that evicts the least recently used tile. A tile that changes (a
+selection, a finished highlight, a decoded image) is redrawn from its kept pixels (the visible tiles' own shared
+memory, still mapped), drawing only the rows that changed.
 
 ## Frames and placements
 
@@ -29,7 +31,9 @@ A timer runs a frame every 8 ms. A frame reads the pane size, runs any layout st
 makes any missing visible tile, and writes one synchronized update (mode 2026), or nothing when nothing changed. The
 view is a set of kitty placements: each one shows a slice of a tile at a row of the pane, shifted by a pixel offset
 inside the cell, so scrolling moves placements and uploads nothing new. Idle frames prepare the next tile above and
-below the view.
+below the view. A frame that scrolls the view starts no further tile once it has spent 2 ms drawing; when the view
+moves faster than that allows (more than about three tiles' height a frame), the tiles left show blank for a frame or
+two and the next frames make them.
 
 The bar (file path, `raw | preview` toggle, progress strip) and the scrollbar are drawn the same way, as separate
 images placed over the page.

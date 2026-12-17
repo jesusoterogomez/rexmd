@@ -13,12 +13,17 @@ public enum TileRasterizer {
   /// Every byte is written, including below the end of the page, which is the page's background, so a buffer can be
   /// reused.
   /// Lays out the page through the tile's bottom first, as `Page.draw(rect:in:)` does.
-  @MainActor public static func draw(page: Page, index: Int, widthPx: Int, into buffer: UnsafeMutableRawPointer) {
+  ///
+  /// With `isBackgroundFilled`, `buffer` already holds the page's background in every pixel (`fill(_:with:bytes:)`
+  /// with `backgroundPattern`, as made ahead of time), and is not filled again; the result is the same, byte for byte.
+  @MainActor public static func draw(
+    page: Page, index: Int, widthPx: Int, into buffer: UnsafeMutableRawPointer, isBackgroundFilled: Bool = false
+  ) {
     precondition(widthPx > 0 && index >= 0, "a tile has a positive width and a non-negative index")
     // Flipped so y grows downward from the top, as `Page.draw` expects.
     let context = topDownContext(data: buffer, widthPx: widthPx, heightPx: tileHeightPx)
     let rect = CGRect(x: 0, y: index * tileHeightPx, width: widthPx, height: tileHeightPx)
-    page.draw(rect: rect, in: context)
+    page.draw(rect: rect, in: context, fillsBackground: !isBackgroundFilled)
   }
 
   /// The four bytes of a pixel of the page's background in a tile: red, green, blue, and alpha 255.
@@ -26,14 +31,23 @@ public enum TileRasterizer {
     [theme.background.r, theme.background.g, theme.background.b, 255]
   }
 
+  /// `backgroundPixel` as one value for `fill(_:with:bytes:)`.
+  public static func backgroundPattern(of theme: Theme) -> UInt32 {
+    let pixel = backgroundPixel(of: theme)
+    return UInt32(pixel[0]) | UInt32(pixel[1]) << 8 | UInt32(pixel[2]) << 16 | UInt32(pixel[3]) << 24
+  }
+
+  /// Fills `bytes` bytes of `buffer` with the four-byte pixel `pattern`, red in its lowest byte.
+  public static func fill(_ buffer: UnsafeMutableRawPointer, with pattern: UInt32, bytes: Int) {
+    var value = pattern.littleEndian
+    memset_pattern4(buffer, &value, bytes)
+  }
+
   /// Fills `buffer`, which must hold `widthPx * heightPx * 4` bytes, with the page's background: the colour a tile has
   /// where the page is empty, byte for byte. The viewer shows it where overscroll pulls the page's top down, so that
   /// strip is the page's colour and not the terminal's, which can differ by a shade.
   public static func fillBackground(of theme: Theme, widthPx: Int, heightPx: Int, into buffer: UnsafeMutableRawPointer) {
-    let pixel = backgroundPixel(of: theme)
-    let pattern = UInt32(pixel[0]) | UInt32(pixel[1]) << 8 | UInt32(pixel[2]) << 16 | UInt32(pixel[3]) << 24
-    var value = pattern.littleEndian
-    memset_pattern4(buffer, &value, widthPx * heightPx * 4)
+    fill(buffer, with: backgroundPattern(of: theme), bytes: widthPx * heightPx * 4)
   }
 
   /// The tiles a page `pageHeightPx` tall needs; at least one. `Page.heightPx` is an estimate until the page is laid

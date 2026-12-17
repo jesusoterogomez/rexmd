@@ -62,6 +62,25 @@ import Testing
     }
   }
 
+  /// A tile drawn into memory already holding the page's background, as the viewer's tile objects are filled ahead of
+  /// time, is the same, byte for byte, as one drawn into any memory: images, tables, code, quotes and the empty part
+  /// past the end of the page alike.
+  @Test(.timeLimit(.minutes(1))) func aTileDrawnOnItsFilledBackgroundIsTheSame() async throws {
+    for (name, theme) in [("dark", Theme.fallbackDark), ("light", Theme.fallbackLight)] {
+      let p = try await settledSamplePage(theme: theme)
+      let byteCount = 1200 * TileRasterizer.tileHeightPx * 4
+      for index in 0...TileRasterizer.tileCount(pageHeightPx: p.heightPx) {
+        var filled = [UInt8](repeating: 0, count: byteCount)
+        filled.withUnsafeMutableBytes {
+          TileRasterizer.fill($0.baseAddress!, with: TileRasterizer.backgroundPattern(of: theme), bytes: byteCount)
+          TileRasterizer.draw(page: p, index: index, widthPx: 1200, into: $0.baseAddress!, isBackgroundFilled: true)
+        }
+        let same = filled == tile(p, index).bytes
+        #expect(same, "\(name) tile \(index)")
+      }
+    }
+  }
+
   /// Every tile matches its reference, and no reference is left for a tile the page no longer has.
   @Test(.timeLimit(.minutes(1))) func matchesReference() async throws {
     for (name, theme) in [("dark", Theme.fallbackDark), ("light", Theme.fallbackLight)] {

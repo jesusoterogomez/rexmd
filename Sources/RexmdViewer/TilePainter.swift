@@ -5,15 +5,20 @@ import RexmdRender
 
 /// Makes tiles, redrawing only what changed when it can.
 ///
-/// It keeps a copy of the pixels of the tiles it made most recently and, for each, the rows whose pixels changed since
+/// It keeps the pixels of the tiles it made most recently and, for each, the rows whose pixels changed since
 /// (`markChanged`, fed every invalidation: selection, highlighting, images). A kept tile is made again by copying its
 /// old pixels and drawing only the changed rows, which for a selection drag is a line or two instead of the whole
-/// tile; any other tile is drawn whole. The copies take at most `budgetBytes`.
+/// tile; any other tile is drawn whole. The kept pixels take at most `budgetBytes`.
+///
+/// The pixels kept are the tile's own shared memory, still mapped after the terminal was handed it, so keeping a tile
+/// copies nothing; a copy took about a quarter of a tile's time on the frame path. Kept memory is only ever read: a
+/// tile made again is written into its new object, which then replaces the kept one. Memory no longer kept is
+/// unmapped with `releaseSharedObject`.
 @MainActor final class TilePainter {
   private struct Kept {
     var page: ObjectIdentifier
     var widthPx: Int
-    var pixels: UnsafeMutableRawPointer
+    var pixels: SharedObject
     var changed: [Range<Int>] = []
     var lastUsed: Int
   }
@@ -40,57 +45,57 @@ import RexmdRender
     }
   }
 
-  /// Draws tile `key` of `page` into `buffer` (`widthPx` by `TileRasterizer.tileHeightPx`, four bytes a pixel).
-  func paint(page: Page, key: TileKey, widthPx: Int, into buffer: UnsafeMutableRawPointer) {
+  /// Draws tile `key` of `page` into `object` (`widthPx` by `TileRasterizer.tileHeightPx`, four bytes a pixel), and
+  /// takes the object over: it is kept as the tile's pixels, or unmapped when it cannot be kept. `isBackgroundFilled`
+  /// says the object already holds the page's background everywhere (`TileRasterizer.draw`).
+  func paint(page: Page, key: TileKey, widthPx: Int, into object: SharedObject, isBackgroundFilled: Bool) {
     let bytes = widthPx * TileRasterizer.tileHeightPx * 4
     uses += 1
-    if var entry = kept[key], entry.page == ObjectIdentifier(page), entry.widthPx == widthPx {
-      buffer.copyMemory(from: entry.pixels, byteCount: bytes)
+    if let entry = kept[key], entry.page == ObjectIdentifier(page), entry.widthPx == widthPx {
+      object.memory.copyMemory(from: entry.pixels.memory, byteCount: bytes)
       for rows in Self.merged(entry.changed) {
-        TileRasterizer.drawRows(rows, page: page, index: key.index, widthPx: widthPx, into: buffer)
+        TileRasterizer.drawRows(rows, page: page, index: key.index, widthPx: widthPx, into: object.memory)
       }
-      entry.pixels.copyMemory(from: buffer, byteCount: bytes)
-      entry.changed = []
-      entry.lastUsed = uses
-      kept[key] = entry
       partialCount += 1
-      return
+    } else {
+      TileRasterizer.draw(
+        page: page, index: key.index, widthPx: widthPx, into: object.memory, isBackgroundFilled: isBackgroundFilled)
+      wholeCount += 1
     }
-    TileRasterizer.draw(page: page, index: key.index, widthPx: widthPx, into: buffer)
-    wholeCount += 1
-    keep(buffer, bytes: bytes, key: key, page: page, widthPx: widthPx)
+    keep(object, bytes: bytes, key: key, page: page, widthPx: widthPx)
   }
 
   /// Forgets the kept pixels of every tile not in `visible`. Pixels change (selection, highlighting, images) almost
-  /// only where the reader looks, so tiles on screen are the ones worth keeping; this keeps the copies to a few tiles.
+  /// only where the reader looks, so tiles on screen are the ones worth keeping; this keeps the pixels of a few tiles.
   func keepOnly(_ visible: Set<TileKey>) {
-    for key in kept.keys where !visible.contains(key) {
-      kept[key]?.pixels.deallocate()
+    for (key, entry) in kept where !visible.contains(key) {
+      releaseSharedObject(entry.pixels)
       kept[key] = nil
     }
   }
 
   /// The bytes of tile pixels kept, for the debug state.
-  var keptBytes: Int { kept.values.reduce(0) { $0 + $1.widthPx * TileRasterizer.tileHeightPx * 4 } }
+  var keptBytes: Int { kept.values.reduce(0) { $0 + $1.pixels.bytes } }
 
   /// Forgets every kept tile, as when every tile is deleted.
   func removeAll() {
-    for entry in kept.values { entry.pixels.deallocate() }
+    for entry in kept.values { releaseSharedObject(entry.pixels) }
     kept.removeAll()
   }
 
-  private func keep(_ buffer: UnsafeMutableRawPointer, bytes: Int, key: TileKey, page: Page, widthPx: Int) {
-    guard bytes <= budgetBytes else { return }
-    if let old = kept.removeValue(forKey: key) { old.pixels.deallocate() }
+  private func keep(_ object: SharedObject, bytes: Int, key: TileKey, page: Page, widthPx: Int) {
+    if let old = kept.removeValue(forKey: key) { releaseSharedObject(old.pixels) }
+    guard bytes <= budgetBytes else {
+      releaseSharedObject(object)
+      return
+    }
     while (kept.count + 1) * bytes > budgetBytes,
       let oldest = kept.min(by: { $0.value.lastUsed < $1.value.lastUsed })
     {
-      oldest.value.pixels.deallocate()
+      releaseSharedObject(oldest.value.pixels)
       kept[oldest.key] = nil
     }
-    let pixels = UnsafeMutableRawPointer.allocate(byteCount: bytes, alignment: 16)
-    pixels.copyMemory(from: buffer, byteCount: bytes)
-    kept[key] = Kept(page: ObjectIdentifier(page), widthPx: widthPx, pixels: pixels, lastUsed: uses)
+    kept[key] = Kept(page: ObjectIdentifier(page), widthPx: widthPx, pixels: object, lastUsed: uses)
   }
 
   /// `ranges` sorted, with overlapping or touching ranges joined.

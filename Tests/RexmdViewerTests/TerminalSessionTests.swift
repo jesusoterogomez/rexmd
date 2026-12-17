@@ -29,7 +29,7 @@ import Testing
 
 /// Whether a shared memory object named `name` exists. `shm_open` is variadic, which Swift cannot call; without
 /// `O_CREAT` it reads only its two fixed arguments, so it is called through a two-argument C type.
-private func sharedObjectExists(_ name: String) -> Bool {
+func sharedObjectExists(_ name: String) -> Bool {
   typealias Open = @convention(c) (UnsafePointer<CChar>, Int32) -> Int32
   guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "shm_open") else { return false }
   let fd = name.withCString { unsafeBitCast(symbol, to: Open.self)($0, O_RDONLY) }

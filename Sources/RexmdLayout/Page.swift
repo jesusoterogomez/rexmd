@@ -35,7 +35,7 @@ public struct HighlightToken: Equatable, Sendable {
 @MainActor
 public final class Page {
   public let kind: PageKind
-  let theme: Theme
+  public let theme: Theme
   let typography: Typography
   let storage = NSTextStorage()
   let layoutManager = PageLayoutManager()
@@ -367,7 +367,8 @@ public final class Page {
   /// Draws the part of the page in `rect`, given in page pixels, so that `rect`'s top-left corner lands on the
   /// context's origin. Fills `rect` with the background, then draws block decorations, search matches, the selection, text, and the
   /// sideways indicator of a code block being scrolled. Code is drawn at its block's sideways offset, cut off at the
-  /// box's padding.
+  /// box's padding. With `fillsBackground` false the fill is left out, for a context whose pixels in `rect` already
+  /// are the background (`TileRasterizer.backgroundPattern`).
   ///
   /// The context must already be flipped: its user space has the origin at its top-left corner and y increasing
   /// downward. `draw` only translates by `-rect.origin`.
@@ -375,14 +376,16 @@ public final class Page {
   /// Lays out synchronously, with no time bound, through `rect.maxY`. A `rect` far below `laidOutHeightPx` costs
   /// layout of everything above it, about 0.9 s for a 50,000-line document; lay out ahead with
   /// `continueLayout(budget:)` to avoid that.
-  public func draw(rect: CGRect, in context: CGContext) {
+  public func draw(rect: CGRect, in context: CGContext, fillsBackground: Bool = true) {
     ensureLayout(throughY: Double(rect.maxY))
     context.saveGState()
     defer { context.restoreGState() }
     context.translateBy(x: -rect.minX, y: -rect.minY)
     context.clip(to: rect)
-    context.setFillColor(theme.background.cgColor)
-    context.fill(rect)
+    if fillsBackground {
+      context.setFillColor(theme.background.cgColor)
+      context.fill(rect)
+    }
 
     let origin = CGPoint(x: typography.contentX, y: textTop)
     let glyphs = layoutManager.glyphRange(

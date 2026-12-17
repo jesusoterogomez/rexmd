@@ -20,6 +20,8 @@ final class TerminalSession: Sendable {
   private let state = OSAllocatedUnfairLock(initialState: State())
   /// Held while writing and while making and recording a shared memory object; held to the end once leaving.
   private let terminalLock = NSLock()
+  /// Tile objects made ahead (`shareTile`).
+  let tilePool = SharedTilePool()
   /// How long leaving waits for a write in progress before it exits without the leave sequence.
   static let leaveWaitSeconds = 2.0
 
@@ -59,17 +61,42 @@ final class TerminalSession: Sendable {
   /// cannot cut in two; unlinks recorded objects too old to have been read. Returns nil, making nothing, once leaving
   /// has begun, and nil when the object could not be made (logged by `makeSharedTile`).
   func share(widthPx: Int, heightPx: Int, at t: Double, fill: (UnsafeMutableRawPointer) -> Void) -> String? {
+    record(at: t) { makeSharedTile(widthPx: widthPx, heightPx: heightPx, fill: fill) }
+  }
+
+  /// Like `share`, for a tile whose empty parts are the four-byte pixel `background`: the object comes from `tilePool`
+  /// when one is ready, made ahead and already filled with `background`, and is made here otherwise. `fill` is told
+  /// which (true for filled), writes the pixels, and takes over the mapping, which it may keep reading and unmaps with
+  /// `releaseSharedObject`; it must not write to it once `fill` returns, as the terminal reads it from then on.
+  func shareTile(
+    widthPx: Int, heightPx: Int, background: UInt32, at t: Double, fill: (SharedObject, Bool) -> Void
+  ) -> String? {
+    record(at: t) {
+      let bytes = max(1, widthPx * heightPx * 4)
+      if let object = tilePool.take(SharedTilePool.Kind(bytes: bytes, pattern: background)) {
+        fill(object, true)
+        return object.name
+      }
+      guard let object = makeSharedObject(bytes: bytes) else { return nil }
+      fill(object, false)
+      return object.name
+    }
+  }
+
+  /// Runs `make` and records the object it returns, with the lock held, as `share` says.
+  private func record(at t: Double, make: () -> String?) -> String? {
     guard !isLeaving else { return nil }
     terminalLock.lock()
     defer { terminalLock.unlock() }
-    guard !isLeaving, let name = makeSharedTile(widthPx: widthPx, heightPx: heightPx, fill: fill) else { return nil }
+    guard !isLeaving, let name = make() else { return nil }
     for expired in state.withLock({ $0.sharedMemory.record(name, at: t) }) { unlinkSharedTile(expired) }
     return name
   }
 
   /// Begins leaving: from now on nothing is written or made. Waits up to `wait` seconds for a write or a `share` in
-  /// progress and then keeps the lock, never giving it back. Returns the objects to unlink and whether the lock was had,
-  /// which it is unless a write has hung, as on a terminal that stopped reading; nil when leaving had already begun.
+  /// progress and then keeps the lock, never giving it back, and closes `tilePool`. Returns the objects to unlink (those
+  /// handed to the terminal and those the pool made ahead) and whether the lock was had, which it is unless a write
+  /// has hung, as on a terminal that stopped reading; nil when leaving had already begun.
   func beginLeaving(wait: Double) -> (names: [String], hasLock: Bool)? {
     let alreadyLeaving = state.withLock { state -> Bool in
       defer { state.isLeaving = true }
@@ -77,7 +104,8 @@ final class TerminalSession: Sendable {
     }
     guard !alreadyLeaving else { return nil }
     let hasLock = terminalLock.lock(before: Date(timeIntervalSinceNow: wait))
-    return (state.withLock { $0.sharedMemory.takeAll() }, hasLock)
+    let made = tilePool.close(wait: wait)
+    return (state.withLock { $0.sharedMemory.takeAll() } + made, hasLock)
   }
 
   /// Unlinks the shared memory the terminal may not have read, writes `TerminalModes.leave` (which also deletes every

@@ -11,7 +11,8 @@ import RexmdTerminal
 /// The bar (path, `raw | preview` toggle, progress strip) runs across the top, `ChromeLayout.barHeightPx` tall; the
 /// page shows below it as tiles, from the bar's bottom (`ViewerGeometry.viewTopPx`), with an overlay scrollbar. Nothing is painted until the pane has its real size (`StartupGate`). Every 8 ms a frame reads
 /// the pane size, does any layout step due (`LayoutScheduler`), steps the scroll model, makes any missing visible tile
-/// and writes one synchronized update, or nothing when nothing changed; idle frames prepare the next tile each way.
+/// (a frame that scrolls the view makes them only within `tileStartSeconds`, leaving the rest to the next frames) and
+/// writes one synchronized update, or nothing when nothing changed; idle frames prepare the next tile each way.
 /// No frame lays out much of the page synchronously: tiles far below the laid-out part wait for budgeted layout, and a
 /// mode switch or a new width lays out for at most `syncPlaceSeconds` (16 ms) at once, then lets budgeted layout reach
 /// the reader's place (`readerPlace`).
@@ -143,6 +144,8 @@ import RexmdTerminal
   private var frameWork = FrameWorkStats()
   private var frameIsMeasured = false
   private var frameMovedView = false
+  /// Visible tiles left for a later frame by frames that scrolled the view (`tileStartSeconds`), for the debug state.
+  private var deferredTiles = 0
   /// For `--debug-state`: the pane size last read, and what the first paint waits for until it is done.
   private var lastPaneRead: PaneSize?
   private var waitingFor: String? = "a pane size"
@@ -151,6 +154,9 @@ import RexmdTerminal
   private let debugCrash = ProcessInfo.processInfo.environment["REXMD_DEBUG_CRASH"]
 
   static let tileBudgetBytes = 64_000_000
+  /// How long a frame that scrolls the view may have spent drawing for it to start another tile (Goal 4: at most 2 ms
+  /// of frame-path work per frame).
+  static let tileStartSeconds = 0.002
 
   public init(file: URL, debugStatePath: String?) {
     self.file = file.standardizedFileURL
@@ -164,6 +170,9 @@ import RexmdTerminal
   /// goes away later does.
   public func run() -> Never {
     startTime = processStartTime()
+    // A process started from a shell runs its main thread at the default class, which the scheduler may put on
+    // efficiency cores or behind other work while frames are drawn; every frame runs on this thread.
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)
     // Watched from before the read, so no change after it is missed; one just before it only reads the file again.
     fileWatcher = FileWatcher(url: file) { [weak self] in self?.fileChanged() }
     let data: Data?
@@ -636,13 +645,24 @@ import RexmdTerminal
       slices = last.slices
       tileIDs = last.tiles
     }
+    // A frame that scrolls the view makes its tiles within `tileStartSeconds` (`startsTile`). The tiles it leaves are
+    // made by the next frames and show blank meanwhile, as tiles waiting for layout do, or stale while they have an
+    // image.
+    let scrolls = movesView && lastFrame.map { $0.pageIndex == pageIndex && $0.geometry == geometry } == true
+    let tilesStart = monotonicSeconds()
+    var madeTile = false
     for slice in planned {
       let key = TileKey(page: pageIndex, index: slice.tileIndex)
       if needsTile(key) {
         if !canDrawTile(index: key.index, laidOutHeightPx: page.laidOutHeightPx, isLayoutComplete: page.isLayoutComplete) {
           needsCatchUp = true
+        } else if !startsTile(
+          scrolls: scrolls, madeOne: madeTile, elapsed: monotonicSeconds() - tilesStart, limit: Self.tileStartSeconds)
+        {
+          deferredTiles += 1
         } else if tileRetry.mayMake(key, at: t) {
           makeTile(key, protecting: visible, at: t)
+          madeTile = true
         }
       } else {
         cache.touch(key, at: t)
@@ -768,10 +788,13 @@ import RexmdTerminal
     guard let page = pages[key.page], let widthPx = pagesBuiltFor?.widthPx else { return }
     // Nil once the viewer is leaving, when nothing more is made, or when the shared memory could not be made, which
     // counts as a loss so a failing system is not asked every frame.
+    let background = TileRasterizer.backgroundPattern(of: page.theme)
     guard
-      let name = terminal.share(widthPx: widthPx, heightPx: TileRasterizer.tileHeightPx, at: t, fill: { buffer in
-        tilePainter.paint(page: page, key: key, widthPx: widthPx, into: buffer)
-      })
+      let name = terminal.shareTile(
+        widthPx: widthPx, heightPx: TileRasterizer.tileHeightPx, background: background, at: t,
+        fill: { object, isBackgroundFilled in
+          tilePainter.paint(page: page, key: key, widthPx: widthPx, into: object, isBackgroundFilled: isBackgroundFilled)
+        })
     else {
       if tileRetry.failed(key, at: t) {
         ViewerLog.write("tile \(key.index) of page \(key.page) cannot be made; retrying it every 2 s")
@@ -991,7 +1014,7 @@ import RexmdTerminal
       lastEndFollowMs: scheduler.follower.lastDuration.map { ($0 * 1000).rounded() }, fileMissing: fileMissing,
       background: String(format: "#%02x%02x%02x", theme.background.r, theme.background.g, theme.background.b),
       replacing: incoming != nil, lastSwapMs: lastSwapMs, firstPaintAfterSizeMs: firstPaintAfterSizeMs,
-      frameWork: frameWork.summary,
+      frameWork: frameWork.summary, deferredTiles: deferredTiles,
       pane: lastPaneRead.map { "\($0.columns)x\($0.rows) \($0.widthPx)x\($0.heightPx)px" } ?? "",
       waitingFor: waitingFor)
     state.addSelection(self, at: t)

@@ -1,5 +1,6 @@
 import CShm
 import Darwin
+import Dispatch
 import os
 
 /// Numbers the shared memory objects this process makes, so each name is new.
@@ -12,12 +13,34 @@ private let sharedTileCounter = OSAllocatedUnfairLock(initialState: UInt64(0))
 /// (`rexmd_crash_note_shm`) as soon as the object exists, so a crash while `fill` runs still unlinks it. A failure is
 /// logged to `ViewerLog` and returns nil, with nothing left behind.
 public func makeSharedTile(widthPx: Int, heightPx: Int, fill: (UnsafeMutableRawPointer) -> Void) -> String? {
+  guard let object = makeSharedObject(bytes: max(1, widthPx * heightPx * 4)) else { return nil }
+  fill(object.memory)
+  munmap(object.memory, object.bytes)
+  return object.name
+}
+
+/// A shared memory object made and mapped, not yet handed to the terminal: its name, its mapping and its size.
+struct SharedObject: @unchecked Sendable {
+  let name: String
+  let memory: UnsafeMutableRawPointer
+  let bytes: Int
+}
+
+/// Unmaps `object` in the background, off the frame path. Its name is left alone: the terminal unlinks it once read.
+func releaseSharedObject(_ object: SharedObject) {
+  unmapQueue.async { munmap(object.memory, object.bytes) }
+}
+
+private let unmapQueue = DispatchQueue(label: "rexmd.unmap", qos: .utility)
+
+/// Makes a shared memory object of `bytes` bytes, named and noted for the crash handler as `makeSharedTile` says, and
+/// maps it for writing. A failure is logged to `ViewerLog` and returns nil, with nothing left behind.
+func makeSharedObject(bytes: Int) -> SharedObject? {
   let number = sharedTileCounter.withLock { counter -> UInt64 in
     counter += 1
     return counter
   }
   let name = "/rexmd-\(getpid())-\(number)"
-  let bytes = max(1, widthPx * heightPx * 4)
   var fd = rexmd_shm_create(name)
   if fd < 0, errno == EEXIST {
     // Left behind by an earlier process that had this pid.
@@ -40,9 +63,7 @@ public func makeSharedTile(widthPx: Int, heightPx: Int, fill: (UnsafeMutableRawP
     unlinkSharedTile(name)
     return nil
   }
-  fill(memory)
-  munmap(memory, bytes)
-  return name
+  return SharedObject(name: name, memory: memory, bytes: bytes)
 }
 
 /// Removes a shared memory object's name and forgets it for the crash handler; a name already removed (the terminal

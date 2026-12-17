@@ -24,6 +24,15 @@ import Testing
     #expect(built != PageBuild(widthPx: 1200, scale: 1))
   }
 
+  /// A frame that scrolls the view always makes its first missing tile, and more only within the limit; other frames
+  /// make every tile they show however long that takes.
+  @Test func aScrollingFrameStartsTilesOnlyWithinItsLimit() {
+    #expect(startsTile(scrolls: true, madeOne: false, elapsed: 0.010, limit: 0.002))
+    #expect(startsTile(scrolls: true, madeOne: true, elapsed: 0.0019, limit: 0.002))
+    #expect(!startsTile(scrolls: true, madeOne: true, elapsed: 0.002, limit: 0.002))
+    #expect(startsTile(scrolls: false, madeOne: true, elapsed: 0.010, limit: 0.002))
+  }
+
   @Test func framesAreWrittenOnlyWhenTheyChange() {
     #expect(tickWork(frameChanged: true, hasPending: false, isAnimating: false) == .writeFrame)
     #expect(tickWork(frameChanged: false, hasPending: true, isAnimating: false) == .flushOnly)
