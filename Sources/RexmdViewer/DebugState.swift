@@ -47,6 +47,8 @@ public struct DebugState: Codable, Equatable {
   public var copiedText: String? = nil
   /// The longest frame while a selection drag was in progress, in milliseconds.
   public var longestDragFrameMs: Double = 0
+  /// Frames while a selection drag was in progress, and how many of them took over 4 ms.
+  public var dragFrames: [Int] = [0, 0]
 
   public init(
     mode: String, offset: Double, pageHeightPx: Int, widthPx: Int, tiles: Int, nativeEvents: Int, tooSmall: Bool,

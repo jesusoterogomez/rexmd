@@ -17,6 +17,9 @@ struct SelectionTracker {
   var lastCopy: String?
   /// The longest frame while a drag was in progress, in seconds, for the debug state.
   var longestDragFrame = 0.0
+  /// Frames while a drag was in progress, and those of them that took over 4 ms, for the debug state.
+  var dragFrames = 0
+  var slowDragFrames = 0
 }
 
 extension DebugState {
@@ -25,6 +28,7 @@ extension DebugState {
     selection = viewer.activePage?.selection.map { [$0.location, $0.length] }
     copiedText = viewer.selecting.lastCopy
     longestDragFrameMs = (viewer.selecting.longestDragFrame * 1000 * 100).rounded() / 100
+    dragFrames = [viewer.selecting.dragFrames, viewer.selecting.slowDragFrames]
   }
 }
 
@@ -101,7 +105,10 @@ extension Viewer {
   /// Records how long a frame took while a drag was in progress.
   func noteSelectionFrame(startedAt t: Double) {
     guard selecting.drag != nil else { return }
-    selecting.longestDragFrame = max(selecting.longestDragFrame, monotonicSeconds() - t)
+    let took = monotonicSeconds() - t
+    selecting.longestDragFrame = max(selecting.longestDragFrame, took)
+    selecting.dragFrames += 1
+    if took > 0.004 { selecting.slowDragFrames += 1 }
   }
 
   private func extendSelection(on page: Page, x: Int, y: Int) {
