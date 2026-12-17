@@ -57,11 +57,12 @@ import Testing
   }
 
   @Test func fileNotFoundIsCentredBelowTheBarInTheGivenColour() {
-    let geometry = ViewerGeometry(pane: PaneSize(columns: 80, rows: 41, widthPx: 1280, heightPx: 1312))
+    let geometry = ViewerGeometry(pane: PaneSize(columns: 80, rows: 41, widthPx: 1280, heightPx: 1312), scale: 2)
     let notice = fileNotFoundNotice(geometry: geometry, color: RGB(r: 1, g: 2, b: 3))
-    // Rows 2 to 41 hold the page; "File not found" is 14 columns.
-    #expect(notice == "\u{1b}[21;34H\u{1b}[38;2;1;2;3mFile not found\u{1b}[39m")
-    let narrow = ViewerGeometry(pane: PaneSize(columns: 8, rows: 4, widthPx: 128, heightPx: 128))
+    // The 54 px bar reaches into row 2 of these 32 px rows, so rows 3 to 41 hold the page's text; "File not found" is
+    // 14 columns.
+    #expect(notice == "\u{1b}[22;34H\u{1b}[38;2;1;2;3mFile not found\u{1b}[39m")
+    let narrow = ViewerGeometry(pane: PaneSize(columns: 8, rows: 4, widthPx: 128, heightPx: 128), scale: 2)
     #expect(fileNotFoundNotice(geometry: narrow, color: RGB(r: 1, g: 2, b: 3)).contains("[3;1H\u{1b}[38;2;1;2;3mFile not\u{1b}"))
   }
 }

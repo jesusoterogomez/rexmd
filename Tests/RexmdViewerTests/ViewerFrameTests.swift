@@ -8,7 +8,7 @@ import Testing
   @Test func frameIsOneSynchronizedUpdateAndDropsStalePlacements() {
     let input = FrameInput(slices: [Slice(tileIndex: 3, srcY: 10, height: 502, row: 2, offsetY: 0)], tileImage: { _ in 1003 },
       previouslyPlaced: [1002, 1003], bar: 1, progress: 2, progressWidthPx: 600, paneWidthPx: 1200,
-      thumb: nil, thumbRow: 0, thumbOffsetY: 0, thumbX: 0, lastRow: 59)
+      thumb: nil, thumbRow: 0, thumbOffsetY: 0, thumbX: 0, lastRow: 59, barHeightPx: 54)
     let (out, placed) = encodeFrame(input)
     #expect(out.hasPrefix(Kitty.beginSync) && out.hasSuffix(Kitty.endSync))
     #expect(out.contains(Kitty.deletePlacement(id: 1002, placement: 1)))
@@ -26,8 +26,8 @@ import Testing
     FrameInput(
       slices: slices, tileImage: { 1000 + UInt32($0) }, previouslyPlaced: [], bar: 1, progress: 2,
       progressWidthPx: progressWidthPx, paneWidthPx: 1200, thumb: thumb, thumbRow: thumbRow,
-      thumbOffsetY: thumbOffsetY, thumbX: thumbX, lastRow: 59, cellWidthPx: 16, cellHeightPx: 30, progressHeightPx: 4,
-      thumbWidthPx: 16, thumbLengthPx: 200)
+      thumbOffsetY: thumbOffsetY, thumbX: thumbX, lastRow: 59, cellWidthPx: 16, cellHeightPx: 30, barHeightPx: 54,
+      progressHeightPx: 4, thumbWidthPx: 16, thumbLengthPx: 200)
   }
 
   @Test func tilesAreCroppedPlacedUnderTheChrome() {
@@ -42,13 +42,15 @@ import Testing
     #expect(placed == [1000, 1001])
   }
 
-  @Test func barAndProgressSitOnTheFirstRowAboveTheTiles() {
+  @Test func barAndProgressSitAtTheTopAboveTheTiles() {
     let (out, _) = encodeFrame(input(progressWidthPx: 321))
+    // The 54 px bar starts on row 1 and reaches into row 2.
     #expect(out.contains(Kitty.place(
-      id: 1, placement: 1, row: 1, srcX: 0, srcY: 0, srcW: 1200, srcH: 30, offsetX: 0, offsetY: 0, z: 1)))
-    // The strip covers the bar's bottom 4 px: 26 px down a 30 px cell.
+      id: 1, placement: 1, row: 1, srcX: 0, srcY: 0, srcW: 1200, srcH: 54, offsetX: 0, offsetY: 0, z: 1)))
+    // The strip covers the bar's bottom 4 px, pixels 50 ..< 54: placed from row 2, 20 px down its 30 px cell, as a
+    // placement offset must stay inside its cell.
     #expect(out.contains(Kitty.place(
-      id: 2, placement: 1, row: 1, srcX: 0, srcY: 0, srcW: 321, srcH: 4, offsetX: 0, offsetY: 26, z: 2)))
+      id: 2, placement: 1, row: 2, srcX: 0, srcY: 0, srcW: 321, srcH: 4, offsetX: 0, offsetY: 20, z: 2)))
   }
 
   @Test func noProgressDeletesTheStripRatherThanPlacingItWhole() {
@@ -79,15 +81,40 @@ import Testing
     #expect(tooSmallScreen(columns: 80).contains("rexmd: pane too small"))
   }
 
+  /// The bar is 27 pt: 54 px at scale 2 over 30 px cells, so the page starts 24 px down row 2, and cell text in the
+  /// page area starts on row 3, the first row wholly below the bar.
   @Test func paneGeometry() {
-    let g = ViewerGeometry(pane: PaneSize(columns: 75, rows: 59, widthPx: 1200, heightPx: 1770))
+    let g = ViewerGeometry(pane: PaneSize(columns: 75, rows: 59, widthPx: 1200, heightPx: 1770), scale: 2)
     #expect(g.cellHeightPx == 30 && g.cellWidthPx == 16)
-    #expect(g.viewHeightPx == 58 * 30)
-    #expect(g.firstPageRow == 2)
+    #expect(g.barHeightPx == 54 && g.viewTopPx == 54)
+    #expect(g.pageTop.row == 2 && g.pageTop.offsetPx == 24)
+    #expect(g.viewHeightPx == 59 * 30 - 54)
+    #expect(g.firstPageRow == 3)
     #expect(!g.isTooSmall)
-    #expect(ViewerGeometry(pane: PaneSize(columns: 75, rows: 3, widthPx: 1200, heightPx: 90)).isTooSmall)
-    #expect(!ViewerGeometry(pane: PaneSize(columns: 75, rows: 4, widthPx: 1200, heightPx: 120)).isTooSmall)
-    #expect(ViewerGeometry(pane: PaneSize(columns: 7, rows: 59, widthPx: 119, heightPx: 1770)).isTooSmall)
-    #expect(!ViewerGeometry(pane: PaneSize(columns: 7, rows: 59, widthPx: 120, heightPx: 1770)).isTooSmall)
+    // At scale 1 with 15 px cells: 27 px, 12 px down row 2.
+    let small = ViewerGeometry(pane: PaneSize(columns: 75, rows: 59, widthPx: 600, heightPx: 885), scale: 1)
+    #expect(small.barHeightPx == 27 && small.pageTop.row == 2 && small.pageTop.offsetPx == 12)
+    // Cells taller than the bar: the bar is one cell, and the page starts on row 2 as before.
+    let tall = ViewerGeometry(pane: PaneSize(columns: 75, rows: 30, widthPx: 1200, heightPx: 1800), scale: 2)
+    #expect(tall.barHeightPx == 60 && tall.pageTop.row == 2 && tall.pageTop.offsetPx == 0 && tall.firstPageRow == 2)
   }
-}
+
+  /// A 3-row pane is too small; a 4-row one keeps two rows of page under the bar.
+  @Test func tooSmallPanes() {
+    #expect(ViewerGeometry(pane: PaneSize(columns: 75, rows: 3, widthPx: 1200, heightPx: 90), scale: 2).isTooSmall)
+    let fourRows = ViewerGeometry(pane: PaneSize(columns: 75, rows: 4, widthPx: 1200, heightPx: 120), scale: 2)
+    #expect(!fourRows.isTooSmall && fourRows.viewHeightPx == 66)
+    #expect(!ViewerGeometry(pane: PaneSize(columns: 75, rows: 4, widthPx: 600, heightPx: 60), scale: 1).isTooSmall)
+    #expect(ViewerGeometry(pane: PaneSize(columns: 7, rows: 59, widthPx: 119, heightPx: 1770), scale: 2).isTooSmall)
+    #expect(!ViewerGeometry(pane: PaneSize(columns: 7, rows: 59, widthPx: 120, heightPx: 1770), scale: 2).isTooSmall)
+  }
+
+  /// Under a bar that ends part-way down a row, slices start that far down the row, and stay contiguous.
+  @Test func pageStartsRightUnderTheBar() {
+    let slices = planFrame(
+      offsetPx: 0, viewHeightPx: 900, pageHeightPx: 5000, tileHeightPx: 512, cellHeightPx: 30, firstRow: 2,
+      firstRowOffsetPx: 24)
+    #expect(slices.first == Slice(tileIndex: 0, srcY: 0, height: 512, row: 2, offsetY: 24))
+    // Page row 512 is 536 px below row 2's top: row 2 + 17, 26 px down.
+    #expect(slices.dropFirst().first == Slice(tileIndex: 1, srcY: 0, height: 388, row: 19, offsetY: 26))
+  }}

@@ -13,14 +13,19 @@ public struct Slice: Equatable, Sendable {
   }
 }
 
-/// The slices that show the page from `offsetPx` down through a view `viewHeightPx` tall whose top is terminal row
-/// `firstRow`. Tile `i` holds page rows `i * tileHeightPx ..< (i + 1) * tileHeightPx`; the last one stops at the page end.
+/// The slices that show the page from `offsetPx` down through a view `viewHeightPx` tall whose top is
+/// `firstRowOffsetPx` pixels down terminal row `firstRow` (`0 ..< cellHeightPx`; the view may start part-way down a
+/// row, under a bar taller than one). Tile `i` holds page rows `i * tileHeightPx ..< (i + 1) * tileHeightPx`; the last
+/// one stops at the page end.
 ///
 /// `offsetPx` may be negative or beyond the end (overscroll); the uncovered part of the view gets no slice.
 /// Any `Int` offset is safe: an offset that leaves the page out of view returns no slices. A page, view, tile or cell
 /// height of 0 or less returns no slices. Slices come top to bottom, are contiguous on the page and in the view, and
 /// each has a positive height with `srcY + height <= tileHeightPx`.
-public func planFrame(offsetPx: Int, viewHeightPx: Int, pageHeightPx: Int, tileHeightPx: Int, cellHeightPx: Int, firstRow: Int) -> [Slice] {
+public func planFrame(
+  offsetPx: Int, viewHeightPx: Int, pageHeightPx: Int, tileHeightPx: Int, cellHeightPx: Int, firstRow: Int,
+  firstRowOffsetPx: Int = 0
+) -> [Slice] {
   guard viewHeightPx > 0, pageHeightPx > 0, tileHeightPx > 0, cellHeightPx > 0, offsetPx < pageHeightPx else { return [] }
   // The visible page rows, `start ..< end`. `pageHeightPx - viewHeightPx` cannot overflow (both are positive), and
   // `offsetPx + viewHeightPx` is only computed when it is at most `pageHeightPx`.
@@ -35,8 +40,8 @@ public func planFrame(offsetPx: Int, viewHeightPx: Int, pageHeightPx: Int, tileH
     let tileIndex = y / tileHeightPx
     let srcY = y - tileIndex * tileHeightPx
     let height = min(tileHeightPx - srcY, end - y)
-    // Lies in `0 ..< viewHeightPx`, since `end <= offsetPx + viewHeightPx`.
-    let viewY = y - offsetPx
+    // Lies in `0 ..< viewHeightPx`, since `end <= offsetPx + viewHeightPx`; counted from the top of `firstRow`.
+    let viewY = y - offsetPx + firstRowOffsetPx
     let cellRow = viewY / cellHeightPx
     slices.append(Slice(tileIndex: tileIndex, srcY: srcY, height: height, row: firstRow + cellRow, offsetY: viewY - cellRow * cellHeightPx))
     y += height

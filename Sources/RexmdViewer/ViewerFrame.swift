@@ -1,21 +1,34 @@
+import RexmdScroll
 import RexmdTerminal
 
-/// Where the viewer's parts go in a pane: row 1 is the bar, rows 2 to the last row are the page.
+/// Where the viewer's parts go in a pane: the bar across the top, `barHeightPx` tall (from
+/// `ChromeLayout.barHeightPx`, so it can end part-way down a row), and the page from right under it to the last row.
 public struct ViewerGeometry: Equatable, Sendable {
   public let pane: PaneSize
+  public let barHeightPx: Int
 
-  public init(pane: PaneSize) {
+  /// The geometry of `pane` at display scale `scale`.
+  public init(pane: PaneSize, scale: Double) {
     self.pane = pane
+    barHeightPx = ChromeLayout.barHeightPx(cellHeightPx: pane.cellHeightPx, scale: scale)
   }
 
   public var cellWidthPx: Int { pane.cellWidthPx }
   public var cellHeightPx: Int { pane.cellHeightPx }
-  /// The terminal row the page starts on.
-  public var firstPageRow: Int { 2 }
-  /// The page area's height: every row below the bar.
-  public var viewHeightPx: Int { max(0, pane.rows - 1) * cellHeightPx }
-  /// Fewer than 4 rows or narrower than 120 px: the viewer shows a one-line message instead of the page.
-  public var isTooSmall: Bool { pane.rows < 4 || pane.widthPx < 120 }
+  /// The page's top, in pane pixels: the bar's bottom.
+  public var viewTopPx: Int { barHeightPx }
+  /// The terminal row (1-based) holding the page's top, and how far down that row the page starts.
+  public var pageTop: (row: Int, offsetPx: Int) {
+    let (row, offset) = cellPosition(ofPx: viewTopPx, cellPx: cellHeightPx)
+    return (row, offset)
+  }
+  /// The first terminal row wholly below the bar, for cell text in the page area.
+  public var firstPageRow: Int { cellHeightPx > 0 ? (viewTopPx + cellHeightPx - 1) / cellHeightPx + 1 : 2 }
+  /// The page area's height: from the bar's bottom to the last row's.
+  public var viewHeightPx: Int { max(0, pane.rows * cellHeightPx - viewTopPx) }
+  /// Fewer than 4 rows, narrower than 120 px, or less than two rows of page under the bar: the viewer shows a one-line
+  /// message instead of the page.
+  public var isTooSmall: Bool { pane.rows < 4 || pane.widthPx < 120 || viewHeightPx < 2 * cellHeightPx }
 }
 
 /// Everything one frame places, by image id. `tileImage` gives the image id of a slice's tile.
@@ -38,8 +51,9 @@ public struct FrameInput {
   /// The pane's last row.
   public var lastRow: Int
   public var cellWidthPx: Int
-  /// The bar is one cell tall.
   public var cellHeightPx: Int
+  /// The bar's height (`ViewerGeometry.barHeightPx`); it may reach into the second row.
+  public var barHeightPx: Int
   /// The progress strip's height: it covers the bar's bottom rows.
   public var progressHeightPx: Int
   public var thumbWidthPx: Int
@@ -51,10 +65,11 @@ public struct FrameInput {
   public init(
     slices: [Slice], tileImage: @escaping (Int) -> UInt32, previouslyPlaced: Set<UInt32>, bar: UInt32, progress: UInt32,
     progressWidthPx: Int, paneWidthPx: Int, thumb: UInt32?, thumbRow: Int, thumbOffsetY: Int, thumbX: Int, lastRow: Int,
-    cellWidthPx: Int = 0, cellHeightPx: Int = 0, progressHeightPx: Int = 0, thumbWidthPx: Int = 0,
+    cellWidthPx: Int = 0, cellHeightPx: Int = 0, barHeightPx: Int, progressHeightPx: Int = 0, thumbWidthPx: Int = 0,
     thumbLengthPx: Int = 0, commands: String = ""
   ) {
     self.commands = commands
+    self.barHeightPx = barHeightPx
     self.slices = slices
     self.tileImage = tileImage
     self.previouslyPlaced = previouslyPlaced
@@ -78,7 +93,8 @@ public struct FrameInput {
 /// Pure: everything a frame writes to the terminal, as one string. Tested without a terminal.
 ///
 /// One synchronized update: `commands` first, then each slice of a tile at `z=0` with placement id 1, cropped to its rows and the pane's
-/// width; the bar at row 1, `z=1`; the progress strip over the bar's bottom rows, cropped to `progressWidthPx`, `z=2`
+/// width; the bar at row 1, `barHeightPx` tall, `z=1`; the progress strip over the bar's bottom rows (from the row and
+/// offset holding them, as a placement offset must stay inside its cell), cropped to `progressWidthPx`, `z=2`
 /// (its placement is deleted when that is 0 or less, since a zero width means the whole image to the terminal); the
 /// thumb, when there is one, `z=2`. Tile images placed before and not now lose their placement. Returns the output
 /// and the tile images placed.
@@ -93,12 +109,13 @@ public func encodeFrame(_ input: FrameInput) -> (output: String, placed: Set<UIn
       offsetX: 0, offsetY: slice.offsetY, z: 0)
   }
   out += Kitty.place(
-    id: input.bar, placement: 1, row: 1, srcX: 0, srcY: 0, srcW: input.paneWidthPx, srcH: input.cellHeightPx,
+    id: input.bar, placement: 1, row: 1, srcX: 0, srcY: 0, srcW: input.paneWidthPx, srcH: input.barHeightPx,
     offsetX: 0, offsetY: 0, z: 1)
   if input.progressWidthPx > 0 {
+    let (row, offsetY) = cellPosition(ofPx: input.barHeightPx - input.progressHeightPx, cellPx: input.cellHeightPx)
     out += Kitty.place(
-      id: input.progress, placement: 1, row: 1, srcX: 0, srcY: 0, srcW: input.progressWidthPx,
-      srcH: input.progressHeightPx, offsetX: 0, offsetY: max(0, input.cellHeightPx - input.progressHeightPx), z: 2)
+      id: input.progress, placement: 1, row: row, srcX: 0, srcY: 0, srcW: input.progressWidthPx,
+      srcH: input.progressHeightPx, offsetX: 0, offsetY: offsetY, z: 2)
   } else {
     out += Kitty.deletePlacement(id: input.progress, placement: 1)
   }

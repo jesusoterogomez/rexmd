@@ -12,12 +12,43 @@ import Testing
     #expect(displayPath("/Users/j/a.md", home: "/Users/j", maxCharacters: 0) == "")
   }
 
+  /// Middle directories go first, into one `…` component, keeping the start and the directories next to the file;
+  /// then the start; the file name is cut only when nothing else fits.
+  @Test func pathCollapsesMiddleDirectoriesFirst() {
+    let path = "/Users/j/first/second/third/parent/file.md"  // ~/first/second/third/parent/file.md: 35 characters
+    func shown(_ maxCharacters: Int) -> String { displayPath(path, home: "/Users/j", maxCharacters: maxCharacters) }
+    #expect(shown(35) == "~/first/second/third/parent/file.md")
+    #expect(shown(34) == "~/first/…/third/parent/file.md")
+    #expect(shown(29) == "~/first/…/parent/file.md")
+    #expect(shown(23) == "…/parent/file.md")
+    #expect(shown(15) == "…/file.md")
+    #expect(shown(8) == "file.md")
+    #expect(shown(6) == "file.…")
+    #expect(shown(2) == "f…")
+    #expect(shown(1) == "…")
+    // Outside the home folder the path stays absolute, collapsed the same way from the root.
+    #expect(displayPath("/opt/a/b/c/d.md", home: "/Users/j", maxCharacters: 13) == "/opt/…/c/d.md")
+  }
+
+  /// Widths come from the measure given, so wide characters count for more.
+  @Test func pathFitsAMeasuredWidth() {
+    // Each non-ASCII character counts as two units, ASCII as one.
+    func width(_ text: String) -> Double { Double(text.reduce(0) { $0 + ($1.isASCII ? 1 : 2) }) }
+    let path = "/Users/j/документы/проект/заметки.md"
+    #expect(displayPath(path, home: "/Users/j", maxWidth: 100, width: width) == "~/документы/проект/заметки.md")
+    // "…/проект/заметки.md" is 2 + 1 + 12 + 1 + 7 * 2 + 3 = 33 units wide.
+    #expect(displayPath(path, home: "/Users/j", maxWidth: 33, width: width) == "…/проект/заметки.md")
+    #expect(displayPath(path, home: "/Users/j", maxWidth: 32, width: width) == "…/заметки.md")
+    // "заметки.md" is 17 units; cut, 6 letters and the `…` take 14.
+    #expect(displayPath(path, home: "/Users/j", maxWidth: 14, width: width) == "заметк…")
+  }
+
   @Test func toggleHitTesting() {
     let l = ChromeLayout(paneWidthPx: 1200, cellHeightPx: 30, scale: 2)
     #expect(l.mode(atX: Int(l.rawSegment.midX), y: 10) == .raw)
     #expect(l.mode(atX: Int(l.previewSegment.midX), y: 10) == .preview)
     #expect(l.mode(atX: 100, y: 10) == nil)
-    #expect(l.mode(atX: Int(l.rawSegment.midX), y: 40) == nil)
+    #expect(l.mode(atX: Int(l.rawSegment.midX), y: 60) == nil)
     // The brief's `== 1200 - 20` fails although maxX is 1180: `#expect` captures `1200 - 20` on its own, as an Int,
     // and compares a CGFloat with an Int as unequal.
     #expect(l.previewSegment.maxX == CGFloat(1200 - 20))
@@ -41,26 +72,45 @@ import Testing
     // 8 characters, 12 UTF-16 units: a two-scalar flag and an e with a combining acute accent.
     let path = "/x/\u{1F1E9}\u{1F1F0}e\u{301}.md"
     #expect(displayPath(path, home: "/Users/j", maxCharacters: 8) == path)
-    #expect(displayPath(path, home: "/Users/j", maxCharacters: 6) == "…\u{1F1E9}\u{1F1F0}e\u{301}.md")
-    #expect(displayPath(path, home: "/Users/j", maxCharacters: 5) == "…e\u{301}.md")
+    #expect(displayPath(path, home: "/Users/j", maxCharacters: 7) == "…/\u{1F1E9}\u{1F1F0}e\u{301}.md")
+    #expect(displayPath(path, home: "/Users/j", maxCharacters: 5) == "\u{1F1E9}\u{1F1F0}e\u{301}.md")
+    #expect(displayPath(path, home: "/Users/j", maxCharacters: 4) == "\u{1F1E9}\u{1F1F0}e\u{301}.…")
+    #expect(displayPath(path, home: "/Users/j", maxCharacters: 2) == "\u{1F1E9}\u{1F1F0}…")
     #expect(displayPath("/Users/j/a.md", home: "/Users/j", maxCharacters: 1) == "…")
     #expect(displayPath("/Users/j/a.md", home: "/Users/j", maxCharacters: -3) == "")
   }
 
   // MARK: geometry
 
-  /// The path runs from 12 pt to 12 pt before the toggle; the bar is one cell tall with the progress strip in its
-  /// bottom 2 pt, and the segments, 64 pt each and side by side, stay above the strip.
+  /// The path runs from 12 pt to 12 pt before the toggle; the bar is 27 pt tall with the progress strip in its bottom
+  /// 2 pt, and the segments, 64 pt by 13 pt each and side by side, are centred above the strip with 6 pt above and
+  /// below them, at scales 1 and 2.
   @Test func barGeometry() {
+    for (scale, cellHeightPx) in [(2.0, 30), (1.0, 15)] {
+      func px(_ points: Double) -> Int { Int(points * scale) }
+      let l = ChromeLayout(paneWidthPx: px(600), cellHeightPx: cellHeightPx, scale: scale)
+      #expect(l.barHeightPx == px(27) && l.barHeightPx == ChromeLayout.barHeightPx(cellHeightPx: cellHeightPx, scale: scale))
+      #expect(l.progressHeightPx == px(2))
+      #expect(l.pathLeftPx == px(12))
+      #expect(l.pathMaxWidthPx == Int(l.rawSegment.minX) - px(12) - px(12))
+      #expect(l.rawSegment.width == CGFloat(px(64)) && l.previewSegment.width == CGFloat(px(64)))
+      #expect(l.rawSegment.maxX == l.previewSegment.minX)
+      #expect(l.rawSegment.height == CGFloat(px(13)))
+      #expect(l.rawSegment.minY == CGFloat(px(6)), "scale \(scale)")
+      #expect(CGFloat(l.barHeightPx - l.progressHeightPx) - l.rawSegment.maxY == CGFloat(px(6)), "scale \(scale)")
+      #expect(l.rawSegment.minY == l.previewSegment.minY && l.rawSegment.height == l.previewSegment.height)
+    }
+    // Cells taller than 27 pt: the bar is one cell, the segments stay 13 pt and centred.
+    let tall = ChromeLayout(paneWidthPx: 1200, cellHeightPx: 70, scale: 2)
+    #expect(tall.barHeightPx == 70 && tall.rawSegment.height == 26 && tall.rawSegment.minY == 20)
+  }
+
+  /// The toggle answers clicks along the whole height of the bar, which reaches below the first 30 px row.
+  @Test func toggleAnswersAcrossTheTallerBar() {
     let l = ChromeLayout(paneWidthPx: 1200, cellHeightPx: 30, scale: 2)
-    #expect(l.barHeightPx == 30)
-    #expect(l.progressHeightPx == 4)
-    #expect(l.pathLeftPx == 24)
-    #expect(l.pathMaxWidthPx == Int(l.rawSegment.minX) - 24 - 24)
-    #expect(l.rawSegment.width == 128 && l.previewSegment.width == 128)
-    #expect(l.rawSegment.maxX == l.previewSegment.minX)
-    #expect(l.rawSegment.minY > 0 && l.rawSegment.maxY <= CGFloat(30 - 4))
-    #expect(l.rawSegment.minY == l.previewSegment.minY && l.rawSegment.height == l.previewSegment.height)
+    #expect(l.mode(atX: Int(l.rawSegment.midX), y: 0) == .raw)
+    #expect(l.mode(atX: Int(l.rawSegment.midX), y: 53) == .raw)
+    #expect(l.mode(atX: Int(l.rawSegment.midX), y: 54) == nil)
   }
 
   /// A pane too narrow for the toggle and its margins gives the path no room and shrinks the segments, equally, to fit

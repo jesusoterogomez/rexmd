@@ -106,9 +106,10 @@ scripts/e2e.sh
 ```
 
 `scripts/e2e.sh` builds a release and drives the real viewer in Rex: it opens one viewer pane at a time beside the
-pane it runs in, sends it keys, reads its state from `--debug-state`, and closes it. It runs ten checks (open, first
-paint, large file, scroll, toggle, toggle keeps the place, resize, reload, empty file, quit) and then measures
-performance on `Tests/Fixtures/large.md`, failing when a limit is exceeded. Run it from a Rex pane with the Rex window
+pane it runs in, sends it keys, reads its state from `--debug-state`, and closes it. It runs eleven checks (open, first
+paint, first paint from the process start, large file, scroll, toggle, toggle keeps the place, resize, reload, empty
+file, quit) and then measures performance on `Tests/Fixtures/large.md` (time to the end, idle CPU, memory, and the
+work of each frame while paging), failing when a limit is exceeded. Run it from a Rex pane with the Rex window
 visible: a pane that Rex.app is not showing never gets its real size, so the viewer never paints.
 
 ## What comes next

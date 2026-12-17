@@ -8,8 +8,8 @@ import RexmdTerminal
 
 /// `rexmd view FILE`: shows a Markdown file in the terminal pane it runs in, drawn with the kitty graphics protocol.
 ///
-/// Row 1 is the bar (path, `raw | preview` toggle, progress strip); the rows below show the page as tiles, with an
-/// overlay scrollbar. Nothing is painted until the pane has its real size (`StartupGate`). Every 8 ms a frame reads
+/// The bar (path, `raw | preview` toggle, progress strip) runs across the top, `ChromeLayout.barHeightPx` tall; the
+/// page shows below it as tiles, from the bar's bottom (`ViewerGeometry.viewTopPx`), with an overlay scrollbar. Nothing is painted until the pane has its real size (`StartupGate`). Every 8 ms a frame reads
 /// the pane size, does any layout step due (`LayoutScheduler`), steps the scroll model, makes any missing visible tile
 /// and writes one synchronized update, or nothing when nothing changed; idle frames prepare the next tile each way.
 /// No frame lays out much of the page synchronously: tiles far below the laid-out part wait for budgeted layout, and a
@@ -128,7 +128,7 @@ import RexmdTerminal
 
   public init(file: URL, debugStatePath: String?) {
     self.file = file.standardizedFileURL
-    shownPath = displayPath(self.file.path, home: NSHomeDirectory(), maxCharacters: Int.max)
+    shownPath = homeRelativePath(self.file.path, home: NSHomeDirectory())
     debugWriter = debugStatePath.map { DebugStateWriter(path: $0) }
     images = FileImageProvider(baseDirectory: self.file.deletingLastPathComponent())
   }
@@ -224,7 +224,7 @@ import RexmdTerminal
       let waitingForTheme = waitsForTheme(isComplete: themeWatcher.isComplete, queriedAt: themeFirstQueriedAt, at: t)
       guard let opened, !waitingForTheme else {
         // A real size that has not settled yet: build the page for it now, so it is ready if the gate opens on it.
-        if !waitingForTheme, let size, !size.isRexDefault, !ViewerGeometry(pane: size).isTooSmall {
+        if !waitingForTheme, let size, !size.isRexDefault, !ViewerGeometry(pane: size, scale: scale).isTooSmall {
           prepare(for: size, at: t)
         }
         writeDebugState(at: t)
@@ -304,7 +304,7 @@ import RexmdTerminal
 
   /// Lays the viewer out for `size` and the current scale. A new width or scale rebuilds the pages, keeping the place.
   private func apply(_ size: PaneSize) {
-    let newGeometry = ViewerGeometry(pane: size)
+    let newGeometry = ViewerGeometry(pane: size, scale: scale)
     let change = sizeChange(wasTooSmall: tooSmall, to: newGeometry)
     geometry = newGeometry
     tooSmall = newGeometry.isTooSmall
@@ -325,7 +325,7 @@ import RexmdTerminal
     }
     chromeLayout = ChromeLayout(paneWidthPx: size.widthPx, cellHeightPx: newGeometry.cellHeightPx, scale: scale)
     scrollbar.paneWidthPx = size.widthPx
-    scrollbar.trackTopPx = newGeometry.cellHeightPx
+    scrollbar.trackTopPx = newGeometry.viewTopPx
     scrollbar.trackHeightPx = newGeometry.viewHeightPx
     if pagesBuiltFor != PageBuild(widthPx: size.widthPx, scale: scale) { rebuildPages(widthPx: size.widthPx) }
     syncScrollBounds()
@@ -534,7 +534,8 @@ import RexmdTerminal
     // While the reader's place is pending, the view is only at an estimate: no page is drawn there (see below).
     let planned = fileMissing || readerPlace.isPending ? [] : planFrame(
       offsetPx: offset, viewHeightPx: geometry.viewHeightPx, pageHeightPx: page.heightPx,
-      tileHeightPx: TileRasterizer.tileHeightPx, cellHeightPx: geometry.cellHeightPx, firstRow: geometry.firstPageRow)
+      tileHeightPx: TileRasterizer.tileHeightPx, cellHeightPx: geometry.cellHeightPx, firstRow: geometry.pageTop.row,
+      firstRowOffsetPx: geometry.pageTop.offsetPx)
     let visible = Set(planned.map { TileKey(page: pageIndex, index: $0.tileIndex) })
     // A slice shows when its tile can be had: made now, or kept from before (stale pixels beat none).
     var slices: [Slice] = [], tileIDs: [UInt32] = []
@@ -600,7 +601,8 @@ import RexmdTerminal
         slices: slices, tileImage: { ids[$0] ?? 0 }, previouslyPlaced: placedTiles, bar: barID,
         progress: progress.imageID ?? 0, progressWidthPx: progressWidth, paneWidthPx: paneWidth, thumb: thumb.imageID,
         thumbRow: thumbRow, thumbOffsetY: thumbOffsetY, thumbX: scrollbar.thumbLeftPx, lastRow: geometry.pane.rows,
-        cellWidthPx: geometry.cellWidthPx, cellHeightPx: geometry.cellHeightPx, progressHeightPx: layout.progressHeightPx,
+        cellWidthPx: geometry.cellWidthPx, cellHeightPx: geometry.cellHeightPx, barHeightPx: layout.barHeightPx,
+        progressHeightPx: layout.progressHeightPx,
         thumbWidthPx: scrollbar.thumbWidthPx, thumbLengthPx: thumbLength, commands: pending)
       let (output, placed) = encodeFrame(input)
       pending = output

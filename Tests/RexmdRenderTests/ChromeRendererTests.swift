@@ -18,9 +18,14 @@ import Testing
   @Test func barImageHasTheRightSizeAndActiveSegment() {
     let l = ChromeLayout(paneWidthPx: 1200, cellHeightPx: 30, scale: 2)
     let img = ChromeRenderer.bar(layout: l, widthPx: 1200, path: "~/a.md", mode: .raw, theme: .fallbackDark, scale: 2)
-    #expect(img.width == 1200 && img.height == 30)
-    #expect(pixel(img, x: Int(l.rawSegment.minX) + 6, y: 15) == Theme.fallbackDark.chipBackground)
-    #expect(pixel(img, x: Int(l.previewSegment.minX) + 6, y: 15) == Theme.fallbackDark.background)
+    #expect(img.width == 1200 && img.height == l.barHeightPx && l.barHeightPx == 54)
+    let middle = Int(l.rawSegment.midY)
+    #expect(pixel(img, x: Int(l.rawSegment.minX) + 6, y: middle) == Theme.fallbackDark.chipBackground)
+    #expect(pixel(img, x: Int(l.previewSegment.minX) + 6, y: middle) == Theme.fallbackDark.background)
+    // The bar's padding: background above and below the toggle.
+    for y in [Int(l.rawSegment.minY) - 1, Int(l.rawSegment.maxY)] {
+      #expect(pixel(img, x: Int(l.rawSegment.midX), y: y) == Theme.fallbackDark.background, "y \(y)")
+    }
   }
 
   // MARK: the bar
@@ -62,7 +67,7 @@ import Testing
     let long = "~/" + String(repeating: "a-very-long-folder-name/", count: 20) + "file.mdgjpqy"
     for (name, theme) in Self.fallbacks {
       let image = ChromeRenderer.bar(layout: l, widthPx: 1200, path: long, mode: .preview, theme: theme, scale: 2)
-      let rowsAbove = 30 - l.progressHeightPx
+      let rowsAbove = l.barHeightPx - l.progressHeightPx
       let before = CGRect(x: 0, y: 0, width: l.pathLeftPx, height: rowsAbove)
       let gapStart = l.pathLeftPx + l.pathMaxWidthPx
       let gap = CGRect(x: gapStart, y: 0, width: Int(l.rawSegment.minX) - gapStart, height: rowsAbove)
@@ -86,7 +91,7 @@ import Testing
       let theme = Theme.fallbackDark
       func lowest(_ path: String) -> Int {
         let image = ChromeRenderer.bar(layout: l, widthPx: widthPx, path: path, mode: .raw, theme: theme, scale: scale)
-        let rect = CGRect(x: l.pathLeftPx, y: 0, width: l.pathMaxWidthPx, height: cellHeightPx - l.progressHeightPx)
+        let rect = CGRect(x: l.pathLeftPx, y: 0, width: l.pathMaxWidthPx, height: l.barHeightPx - l.progressHeightPx)
         return lowestInkRow(in: rect, of: image, background: theme.background)
       }
       let font = NSFont.systemFont(ofSize: 12 * scale, weight: .medium)
@@ -123,8 +128,9 @@ import Testing
       let l = ChromeLayout(paneWidthPx: widthPx, cellHeightPx: 30, scale: 2)
       let image = ChromeRenderer.bar(
         layout: l, widthPx: widthPx, path: "~/a.md", mode: .raw, theme: theme, scale: 2)
-      #expect(image.width == widthPx && image.height == 30)
-      let left = colors(in: CGRect(x: 0, y: 0, width: Int(l.rawSegment.minX), height: 26), of: image)
+      #expect(image.width == widthPx && image.height == l.barHeightPx)
+      let left = colors(
+        in: CGRect(x: 0, y: 0, width: Int(l.rawSegment.minX), height: l.barHeightPx - l.progressHeightPx), of: image)
       #expect(left.allSatisfy { $0 == theme.background }, "\(widthPt) pt: ink left of the control")
       #expect(pixel(image, x: 20, y: Int(l.rawSegment.midY)) == theme.border, "\(widthPt) pt: no left outline")
       let active = colors(in: l.rawSegment.insetBy(dx: 8, dy: 1), of: image)

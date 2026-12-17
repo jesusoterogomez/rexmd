@@ -11,8 +11,9 @@ public enum ChromeRenderer {
   /// in `border`: an edge under the bar, and the track the viewer places the accent progress strip over.
   ///
   /// `path` is drawn in 12 pt medium system font in `muted`, so it recedes behind the page's text. It is shown as given
-  /// (pass it through `displayPath` for the `~`) and, when wider than the layout's `pathMaxWidthPx`, cut from the left
-  /// after a leading `…` to the most characters that fit; it is clipped only at its sides.
+  /// (pass it through `homeRelativePath` for the `~`) and, when wider than the layout's `pathMaxWidthPx`, shortened by
+  /// `displayPath`: middle directories collapsed into `…` first, the file name cut only as the last resort. It is
+  /// clipped only at its sides.
   ///
   /// The `[raw | preview]` toggle has a 1 px `border` outline with 4 pt corners around both segments. The segment for
   /// `mode` is filled with `chipBackground` and labelled in `foreground`, the other is unfilled and labelled in
@@ -126,21 +127,12 @@ public enum ChromeRenderer {
     return image(of: context)
   }
 
-  /// `text` cut from the left, after a leading `…`, to the most characters whose line fits `maxWidth`; empty when not
-  /// even the `…` fits.
+  /// The path `text` shortened by `displayPath` until its line fits `maxWidth`.
   private static func fitted(_ text: String, font: CTFont, color: CGColor, maxWidth: CGFloat) -> CTLine {
-    func candidate(_ characters: Int) -> CTLine {
-      line(displayPath(text, home: "", maxCharacters: characters), font: font, color: color)
+    let shown = displayPath(text, home: "", maxWidth: Double(maxWidth)) {
+      Double(width(of: line($0, font: font, color: color)))
     }
-    let whole = candidate(text.count)
-    guard width(of: whole) > maxWidth else { return whole }
-    // The widest cut that fits: `low` fits (0 is the empty line), `high` does not.
-    var low = 0, high = text.count
-    while high - low > 1 {
-      let middle = (low + high) / 2
-      if width(of: candidate(middle)) <= maxWidth { low = middle } else { high = middle }
-    }
-    return candidate(low)
+    return line(shown, font: font, color: color)
   }
 
   /// The whole-pixel baseline for a line in `font` in `box`: its line box (ascent over descent) centred down `box`,

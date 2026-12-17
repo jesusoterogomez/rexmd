@@ -4,8 +4,8 @@ import RexmdViewer
 import Testing
 
 @Suite struct ViewerDecisionsTests {
-  private let big = ViewerGeometry(pane: PaneSize(columns: 75, rows: 40, widthPx: 1200, heightPx: 1200))
-  private let small = ViewerGeometry(pane: PaneSize(columns: 75, rows: 3, widthPx: 1200, heightPx: 90))
+  private let big = ViewerGeometry(pane: PaneSize(columns: 75, rows: 40, widthPx: 1200, heightPx: 1200), scale: 2)
+  private let small = ViewerGeometry(pane: PaneSize(columns: 75, rows: 3, widthPx: 1200, heightPx: 90), scale: 2)
 
   @Test func tooSmallEnterAndLeave() {
     let enter = sizeChange(wasTooSmall: false, to: small)

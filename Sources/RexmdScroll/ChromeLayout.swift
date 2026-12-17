@@ -3,36 +3,89 @@ import CoreGraphics
 /// What the viewer shows: the rendered page, or the Markdown source.
 public enum ViewMode: Sendable { case preview, raw }
 
-/// `path` as the bar shows it: the home folder written `~`, and, when longer than `maxCharacters`, cut from the left
-/// to its last `maxCharacters - 1` characters after a leading `…`. Empty when `maxCharacters` is not positive.
+/// `path` with the home folder written `~`: `~/dir/file.md`. A path outside the home folder stays as it is.
 ///
 /// `home` is replaced only when `path` is the home folder or inside it, so `/Users/jx/a.md` keeps its path with a home
-/// of `/Users/j`; a trailing slash on `home` is ignored, and an empty `home` or `/` replaces nothing. Characters are
-/// counted as a reader sees them (grapheme clusters), so a flag or an accented letter is never split.
-public func displayPath(_ path: String, home: String, maxCharacters: Int) -> String {
-  guard maxCharacters > 0 else { return "" }
+/// of `/Users/j`; a trailing slash on `home` is ignored, and an empty `home` or `/` replaces nothing.
+public func homeRelativePath(_ path: String, home: String) -> String {
   var home = Substring(home)
   while home.hasSuffix("/") { home = home.dropLast() }
-  var shown = path
-  if !home.isEmpty {
-    if path == home {
-      shown = "~"
-    } else if path.hasPrefix(home + "/") {
-      shown = "~" + path.dropFirst(home.count)
+  guard !home.isEmpty else { return path }
+  if path == home { return "~" }
+  if path.hasPrefix(home + "/") { return "~" + path.dropFirst(home.count) }
+  return path
+}
+
+/// `path` as the bar shows it in `maxWidth`, as `width` measures text: home-relative (`homeRelativePath`), and when
+/// that is too wide, shortened by the first of these that fits:
+///
+/// 1. Middle directories collapsed into one `…` component, keeping the start (`~` or `/` and the first directory)
+///    and as many directories next to the file as fit: `~/first/…/c/parent/file.md`, then `~/first/…/parent/file.md`.
+/// 2. The start dropped too: `…/parent/file.md`, then `…/file.md`, then the file name alone.
+/// 3. As the last resort, the file name cut at its end: `long-na…`; empty when not even `…` fits.
+///
+/// Characters are kept whole as a reader sees them (grapheme clusters), so a flag or an accented letter is never
+/// split.
+public func displayPath(_ path: String, home: String, maxWidth: Double, width: (String) -> Double) -> String {
+  let shown = homeRelativePath(path, home: home)
+  func fits(_ text: String) -> Bool { width(text) <= maxWidth }
+  if fits(shown) { return shown }
+  let parts = shown.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+  let file = parts.last ?? shown
+  var candidates: [[String]] = []
+  if parts.count >= 2 {
+    // The start (`~`, or "" for the root of an absolute path), the directories, the file.
+    let start = parts[0], directories = Array(parts.dropFirst().dropLast())
+    if directories.count >= 3 {
+      for kept in stride(from: directories.count - 2, through: 1, by: -1) {
+        candidates.append([start, directories[0], "…"] + directories.suffix(kept) + [file])
+      }
     }
+    if let parent = directories.last { candidates.append(["…", parent, file]) }
+    candidates.append(["…", file])
+    candidates.append([file])
   }
-  guard shown.count > maxCharacters else { return shown }
-  return "…" + shown.suffix(maxCharacters - 1)
+  for candidate in candidates.map({ $0.joined(separator: "/") }) where fits(candidate) { return candidate }
+  // The file name cut: the most leading characters that fit before a `…`.
+  let characters = Array(file)
+  func cut(_ count: Int) -> String { String(characters.prefix(count)) + "…" }
+  guard fits(cut(0)) else { return "" }
+  var low = 0, high = characters.count
+  while high - low > 1 {
+    let middle = (low + high) / 2
+    if fits(cut(middle)) { low = middle } else { high = middle }
+  }
+  return cut(low)
+}
+
+/// `displayPath(_:home:maxWidth:width:)` counting characters as a reader sees them; empty when `maxCharacters` is not
+/// positive.
+public func displayPath(_ path: String, home: String, maxCharacters: Int) -> String {
+  guard maxCharacters > 0 else { return "" }
+  return displayPath(path, home: home, maxWidth: Double(maxCharacters)) { Double($0.count) }
 }
 
 /// Where the top bar's parts go, in pane pixels with y growing downward from the pane's top-left corner.
 ///
-/// The bar is one cell tall. The path starts 12 pt from the left and may run to 12 pt before the `[raw | preview]`
-/// toggle, whose two 64 pt segments end 10 pt from the right. The progress strip takes the bottom 2 pt of the bar; the
-/// segments are centred in the rows above it, 1 pt from their top and bottom. In a pane too narrow for the toggle and
-/// its margins, the path gets no width and the segments shrink, equally, to fit between a 10 pt left margin and the
-/// 10 pt right one; no width is ever negative.
+/// The bar is `barHeightPoints` (27 pt) tall, or one cell when cells are taller; the page starts right under it,
+/// wherever that falls in the cell grid (`barHeightPx(cellHeightPx:scale:)`, the one place the height is decided). The
+/// path starts 12 pt from the left and may run to 12 pt before the `[raw | preview]` toggle, whose two 64 pt segments
+/// end 10 pt from the right. The progress strip takes the bottom 2 pt of the bar; the segments are 13 pt tall and
+/// centred in the rows above it, 6 pt from their top and bottom (less only in a bar too short for that). In a pane too
+/// narrow for the toggle and its margins, the path gets no width and the segments shrink, equally, to fit between a
+/// 10 pt left margin and the 10 pt right one; no width is ever negative.
 public struct ChromeLayout: Equatable, Sendable {
+  /// The bar's height in points.
+  public static let barHeightPoints = 27.0
+  /// The toggle's height in points: room for its 10 pt labels, with the bar's padding around it.
+  static let segmentHeightPoints = 13.0
+
+  /// The bar's height in device pixels for cells `cellHeightPx` tall at `scale`: `barHeightPoints`, or one cell when
+  /// that is taller. Everything placed below the bar (the page, the scrollbar's track) starts here.
+  public static func barHeightPx(cellHeightPx: Int, scale: Double) -> Int {
+    max(max(0, cellHeightPx), Int((barHeightPoints * scale).rounded()))
+  }
+
   public let barHeightPx: Int
   /// The `raw` segment (left) and the `preview` segment (right): where each is drawn.
   public let rawSegment, previewSegment: CGRect
@@ -44,14 +97,14 @@ public struct ChromeLayout: Equatable, Sendable {
 
   public init(paneWidthPx: Int, cellHeightPx: Int, scale: Double) {
     func px(_ points: Double) -> Int { Int((points * scale).rounded()) }
-    barHeightPx = max(0, cellHeightPx)
+    barHeightPx = Self.barHeightPx(cellHeightPx: cellHeightPx, scale: scale)
     progressHeightPx = min(barHeightPx, px(2))
     pathLeftPx = px(12)
     let right = max(0, paneWidthPx - px(10))
     let segmentWidth = min(px(64), max(0, right - px(10)) / 2)
     let rowsAbove = barHeightPx - progressHeightPx
-    let inset = min(px(1), rowsAbove / 2)
-    let segmentHeight = rowsAbove - 2 * inset
+    let segmentHeight = min(px(Self.segmentHeightPoints), rowsAbove)
+    let inset = (rowsAbove - segmentHeight) / 2
     previewSegment = CGRect(x: right - segmentWidth, y: inset, width: segmentWidth, height: segmentHeight)
     rawSegment = CGRect(x: right - 2 * segmentWidth, y: inset, width: segmentWidth, height: segmentHeight)
     pathMaxWidthPx = max(0, right - 2 * segmentWidth - px(12) - pathLeftPx)
