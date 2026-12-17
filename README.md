@@ -1,158 +1,41 @@
 # rexmd
 
-rexmd is a Markdown viewer that runs inside a Rex terminal pane, next to the session
-that writes the file. It draws the rendered page with the kitty graphics protocol, scrolls with real trackpad input,
-and waits for the pane's real size before it paints, so a document opens without a flash at the wrong size.
+A Markdown viewer that runs inside a Rex terminal pane, drawn in pixels, with trackpad scrolling.
 
-rexmd is an independent Markdown viewer for Rex. It was inspired by md-viewer and shares no code with it.
-
-What Phase 1 does:
-
-- Renders headings, paragraphs, emphasis, strikethrough, inline code, links (drawn, not yet clickable), lists, task
-  lists, block quotes, GitHub alerts, fenced code with syntax highlighting, tables, horizontal rules, footnotes, front
-  matter and static images (PNG, JPEG, SVG, and the first frame of a GIF).
-- Shows a bar with the file path and a clickable `raw | preview` toggle, a reading-progress strip and a scrollbar
-  that can be dragged.
-- Switches between the rendered preview and the raw source with line numbers, keeping the reader's place.
-- Reloads when the file changes on disk, keeping the reader's place, and follows the pane's Rex theme.
-
-Requirements: macOS 14 or later, a Swift 6 toolchain (the one in Xcode), and Rex.
+<!-- Screenshot still to be captured; then uncomment: ![rexmd beside a Rex session](docs/images/screenshot.png) -->
 
 ## Install
 
-```sh
-scripts/install.sh
-```
-
-`scripts/install.sh` builds a release from source and copies two things into `~/.local/bin`, replacing any earlier
-copies: the `rexmd` command and `rexmd-handler.app`. It changes nothing else: it does not edit your `PATH` (it prints
-a hint when `~/.local/bin` is missing from it), register any app or change which app opens Markdown files.
-
-Then, from a Rex pane:
+Requires macOS 14 or later, Rex, and a Swift 6 toolchain (the one in Xcode) to build.
 
 ```sh
-rexmd setup
+scripts/install.sh   # builds and copies rexmd into ~/.local/bin
+rexmd setup          # run in a Rex pane: cmd+click on a Markdown path opens rexmd in a split
 ```
 
-`rexmd setup` makes cmd+click on a Markdown path in Rex open rexmd in a split beside the pane. It:
+Try it: `rexmd view docs/sample/README.md`. [Usage](docs/usage.md#install-and-setup) lists what setup changes.
 
-- copies the handler app to `~/Library/Application Support/rexmd/rexmd-handler.app` and registers it with macOS;
-- records the app that opened Markdown files until now in `~/Library/Application Support/rexmd/config.json`, together
-  with the paths of `rex` and `rexmd` (when md-viewer was that app, setup records the app md-viewer itself had
-  recorded);
-- makes the handler app the default app for Markdown files.
-
-The handler app sends Markdown files opened from Rex to rexmd, and sends every other open, for example from Finder,
-to the recorded app. If md-viewer was the Markdown handler, setup says so and suggests running `md-viewer uninstall`;
-it does not touch md-viewer or its files.
-
-## Use
-
-- Cmd+click a Markdown path in a Rex pane (after `rexmd setup`).
-- `rexmd open FILE` opens the viewer in a new pane split to the right of the focused pane.
-- `rexmd view FILE` runs the viewer in the current pane.
-
-Keys:
+## Keys
 
 | Key | Action |
 | --- | --- |
-| `j`, Down | Scroll down three rows |
-| `k`, Up | Scroll up three rows |
-| Space, Page Down | Scroll down most of a screen |
-| `b`, Page Up | Scroll up most of a screen |
-| `g`, Home | Jump to the top |
-| `G`, End | Jump to the end |
-| `r` | Switch between preview and raw source |
-| Cmd-= (or Cmd-+), Cmd--, Cmd-0 | Zoom the page in, out, back to 100 % (the bar shows the level) |
-| Ctrl-C | Quit (a pane opened by rexmd closes) |
-
-`q` does nothing, so a stray `q` never closes the viewer. Closing the pane in Rex also quits it.
-
-The trackpad and the mouse wheel scroll the page, the scrollbar thumb can be dragged, and a click on `raw` or
-`preview` in the bar switches the view.
-
-### Selecting and copying
-
-Drag over the text to select it; double-click selects a word, triple-click a paragraph, Shift-click extends the
-selection. Dragging near or past the top or bottom edge scrolls. In raw view line numbers are never selected.
-
-| Key | Action |
-| --- | --- |
-| Cmd-C | Copy the selection as plain text (the bar shows `Copied`) |
-| Shift + arrows | Extend by a character or a line |
-| Shift + Option + arrows | Extend by a word or a paragraph |
-| Shift + Cmd + arrows | Extend to the start or end of the line or the document |
-| Cmd-A | Select everything |
-| Escape | Clear the selection |
-
-Rex keeps Cmd-A (and Cmd-=, Cmd-- and Cmd-0) for its own Select All and font size, and a program cannot ask for
-them. `rexmd setup` therefore adds a marked block to Rex's `init.lua` that sends these keys to the viewer in a rexmd
-pane and runs Rex's own action in every other pane; `rexmd uninstall` removes it. A block left behind does nothing
-outside rexmd panes.
-
-For diagnosis: `REXMD_INPUT_TRACE=1` logs every key the viewer receives to
-`~/Library/Application Support/rexmd/input-trace.log`, and `REXMD_KEY_FLAGS=<n>` asks for kitty keyboard flags `n`
-instead of 1 (for example 9 or 13, "report all keys as escape codes").
-
-## Check the installation
-
-```sh
-rexmd doctor
-```
-
-`rexmd doctor` checks that the handler app is installed, that it is the default app for Markdown files, that the `rex`
-path recorded by setup still works, and that the viewer receives trackpad scroll events (it asks you to scroll on the
-trackpad for a few seconds). Each line says
-`ok`, `FAIL` or `skip`; the command exits non-zero when any line fails.
-
-Errors the viewer meets while running never appear on screen. They are written to
-`~/Library/Application Support/rexmd/viewer.log`.
+| `j` / `k`, arrows | Scroll down or up three rows |
+| Space / `b` | Scroll down or up most of a screen |
+| `g` / `G` | Jump to the top or the end |
+| `r` | Switch between the rendered preview and the raw source |
+| Cmd-C | Copy the selected text |
+| Cmd-A | Select the whole document |
+| Cmd-= / Cmd-- / Cmd-0 | Zoom the page in, out, or back to 100 % |
+| Ctrl-C | Quit the viewer |
 
 ## Uninstall
 
-```sh
-rexmd uninstall
-rm -rf ~/.local/bin/rexmd ~/.local/bin/rexmd-handler.app
-```
+`rexmd uninstall && rm -rf ~/.local/bin/rexmd ~/.local/bin/rexmd-handler.app`
 
-`rexmd uninstall` gives the Markdown default back to the app setup recorded (TextEdit when none was recorded or that
-app is gone), but only while the rexmd handler app is still the default; when another app has become the default, it
-leaves that app in place. It then removes `~/Library/Application Support/rexmd/`, which holds the handler app,
-`config.json` and `viewer.log`. It leaves the two files in `~/.local/bin`, which the `rm` line above removes. To go
-back to md-viewer, run md-viewer's own setup after uninstalling.
+## Docs
 
-## Develop
+- [Usage](docs/usage.md): every key and mouse action, setup, `rexmd doctor`, troubleshooting
+- [How it works](docs/how-it-works.md): layout, tiles, kitty graphics, scrolling
+- [Development](docs/development.md): build, tests, end-to-end checks, repository layout
 
-```sh
-swift build
-swift test
-scripts/e2e.sh
-```
-
-`scripts/e2e.sh` builds a release and drives the real viewer in Rex: it opens one viewer pane at a time beside the
-pane it runs in, sends it keys, reads its state from `--debug-state`, and closes it. It runs eleven checks (open, first
-paint, first paint from the process start, large file, scroll, toggle, toggle keeps the place, resize, reload, empty
-file, quit) and then measures performance on `Tests/Fixtures/large.md` (time to the end, idle CPU, memory, and the
-work of each frame while paging), failing when a limit is exceeded. Run it from a Rex pane with the Rex window
-visible: a pane that Rex.app is not showing never gets its real size, so the viewer never paints.
-
-## What comes next
-
-Phase 1 limits: a code block or table wider than the pane is clipped at its right edge, a link is drawn but does
-nothing when clicked, and an animated GIF shows its first frame only.
-
-Phase 2, reading tools:
-
-- Find: Cmd-F and `/` open a search field in the bar, with matches highlighted and stepped through.
-- Text selection and copy: drag, double-click or triple-click to select; copy as plain text or as Markdown source.
-- Links: a click opens a link; relative Markdown links open in the viewer, with back and forward history.
-- Zoom: `+`, `-` and `0` scale the text.
-- Code blocks and tables wider than the pane scroll sideways.
-- A setting to reuse one viewer pane per tab, and the Rex binding that sends Cmd-F to the viewer.
-
-Phase 3: animated GIFs and Mermaid diagrams.
-
-## Third-party software
-
-The third-party components that rexmd includes, with their licences, are listed in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Third-party software and licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

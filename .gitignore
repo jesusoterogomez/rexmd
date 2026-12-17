@@ -1,6 +1,14 @@
 .build/
 .superpowers/
 .swiftpm/
+.worktrees/
 Tests/Fixtures/large.md
 *.actual.png
 .DS_Store
+
+# Editors
+xcuserdata/
+.vscode/
+.idea/
+*.swp
+*~
