@@ -63,14 +63,21 @@ import Testing
     #expect(l.rawSegment.minY == l.previewSegment.minY && l.rawSegment.height == l.previewSegment.height)
   }
 
-  /// A pane too narrow for the toggle and its margins gives the path no room and shrinks the segments to fit;
-  /// neither ever has a negative width.
+  /// A pane too narrow for the toggle and its margins gives the path no room and shrinks the segments, equally, to fit
+  /// between 10 pt margins; neither ever has a negative width.
   @Test func narrowPane() {
     let narrow = ChromeLayout(paneWidthPx: 200, cellHeightPx: 30, scale: 2)
     #expect(narrow.pathMaxWidthPx == 0)
-    #expect(narrow.rawSegment.minX >= 0)
+    #expect(narrow.rawSegment.minX == 20)
     #expect(narrow.rawSegment.width == narrow.previewSegment.width)
     #expect(narrow.previewSegment.maxX == 180)
+    for widthPt in [60, 120] {
+      let l = ChromeLayout(paneWidthPx: widthPt * 2, cellHeightPx: 30, scale: 2)
+      #expect(l.pathMaxWidthPx == 0, "\(widthPt) pt")
+      #expect(l.rawSegment.minX == 20 && l.previewSegment.maxX == CGFloat(widthPt * 2 - 20), "\(widthPt) pt")
+      #expect(l.rawSegment.width == CGFloat(widthPt * 2 - 40) / 2, "\(widthPt) pt")
+      #expect(l.rawSegment.maxX == l.previewSegment.minX, "\(widthPt) pt")
+    }
     let tiny = ChromeLayout(paneWidthPx: 10, cellHeightPx: 30, scale: 2)
     #expect(tiny.pathMaxWidthPx == 0)
     #expect(tiny.rawSegment.width == 0 && tiny.previewSegment.width == 0)

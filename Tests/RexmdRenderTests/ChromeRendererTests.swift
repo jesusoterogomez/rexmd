@@ -1,4 +1,6 @@
+import AppKit
 import CoreGraphics
+import CoreText
 import RexmdLayout
 import RexmdRender
 import RexmdScroll
@@ -7,63 +9,129 @@ import Testing
 
 @Suite struct ChromeRendererTests {
   static let fallbacks = [("dark", Theme.fallbackDark), ("light", Theme.fallbackLight)]
+  /// The scales and cell heights bars are drawn at: a pane 600 pt wide.
+  static let sizes = [(scale: 1.0, cellHeightPx: 15, widthPx: 600), (scale: 2.0, cellHeightPx: 30, widthPx: 1200)]
 
   // MARK: the brief's tests
 
+  /// The brief expected `border` in the active segment; the active fill is now `chipBackground` (a later ruling).
   @Test func barImageHasTheRightSizeAndActiveSegment() {
     let l = ChromeLayout(paneWidthPx: 1200, cellHeightPx: 30, scale: 2)
     let img = ChromeRenderer.bar(layout: l, widthPx: 1200, path: "~/a.md", mode: .raw, theme: .fallbackDark, scale: 2)
     #expect(img.width == 1200 && img.height == 30)
-    #expect(pixel(img, x: Int(l.rawSegment.minX) + 6, y: 15) == Theme.fallbackDark.border)
+    #expect(pixel(img, x: Int(l.rawSegment.minX) + 6, y: 15) == Theme.fallbackDark.chipBackground)
     #expect(pixel(img, x: Int(l.previewSegment.minX) + 6, y: 15) == Theme.fallbackDark.background)
   }
 
   // MARK: the bar
 
-  /// The active segment is filled with `border` and labelled in `foreground`; the inactive one is unfilled and
-  /// labelled in `muted`. Every pixel inside a segment, away from its rounded ends, lies between its fill and its
-  /// label's colour, and each label leaves some ink.
-  @Test func segmentsAreFilledAndLabelledByMode() {
+  /// The active segment is filled with `chipBackground` and labelled in `foreground`; the inactive one is unfilled and
+  /// labelled in `muted`. Every pixel inside a segment, away from its rounded ends and the outline, lies between its
+  /// fill and its label's colour, and each label leaves some ink. A 1 px `border` outline runs around both segments.
+  @Test func segmentsAreFilledLabelledAndOutlined() {
     let l = ChromeLayout(paneWidthPx: 1200, cellHeightPx: 30, scale: 2)
     for (name, theme) in Self.fallbacks {
       for mode in [ViewMode.raw, .preview] {
         let image = ChromeRenderer.bar(layout: l, widthPx: 1200, path: "~/a.md", mode: mode, theme: theme, scale: 2)
         let (active, inactive) = mode == .raw ? (l.rawSegment, l.previewSegment) : (l.previewSegment, l.rawSegment)
-        let inkInActive = colors(in: active, of: image, inset: 8)
-        let inkInInactive = colors(in: inactive, of: image, inset: 8)
-        #expect(inkInActive.allSatisfy { lies($0, between: theme.border, and: theme.foreground) }, "\(name) \(mode)")
-        #expect(inkInActive.contains { $0 != theme.border }, "\(name) \(mode): no active label")
+        let inkInActive = colors(in: active.insetBy(dx: 8, dy: 1), of: image)
+        let inkInInactive = colors(in: inactive.insetBy(dx: 8, dy: 1), of: image)
+        #expect(
+          inkInActive.allSatisfy { lies($0, between: theme.chipBackground, and: theme.foreground) }, "\(name) \(mode)")
+        #expect(inkInActive.contains { $0 != theme.chipBackground }, "\(name) \(mode): no active label")
         #expect(
           inkInInactive.allSatisfy { lies($0, between: theme.background, and: theme.muted) }, "\(name) \(mode)")
         #expect(inkInInactive.contains { $0 != theme.background }, "\(name) \(mode): no inactive label")
+        let (top, bottom) = (Int(l.rawSegment.minY), Int(l.rawSegment.maxY) - 1)
+        for x in [Int(l.rawSegment.midX), Int(l.previewSegment.midX)] {
+          #expect(pixel(image, x: x, y: top) == theme.border, "\(name) \(mode): no outline at the top, x \(x)")
+          #expect(pixel(image, x: x, y: bottom) == theme.border, "\(name) \(mode): no outline at the bottom, x \(x)")
+        }
+        let middle = Int(l.rawSegment.midY)
+        #expect(pixel(image, x: Int(l.rawSegment.minX), y: middle) == theme.border, "\(name) \(mode): left outline")
+        #expect(
+          pixel(image, x: Int(l.previewSegment.maxX) - 1, y: middle) == theme.border, "\(name) \(mode): right outline")
       }
     }
   }
 
-  /// The path's ink stays between its left edge and its maximum width, however long the path, and the bottom 2 pt,
-  /// where the progress strip goes, is left as background.
-  @Test func pathStaysInItsSpaceAndTheStripRowsAreBackground() {
+  /// The path is drawn in `muted` and its ink stays between its left edge and its maximum width, however long the
+  /// path. The bottom 2 pt is `border` across the whole bar: the bar's edge, which no path ink reaches.
+  @Test func pathStaysInItsSpaceAboveTheEdge() {
     let l = ChromeLayout(paneWidthPx: 1200, cellHeightPx: 30, scale: 2)
-    let long = "~/" + String(repeating: "a-very-long-folder-name/", count: 20) + "file.md"
+    let long = "~/" + String(repeating: "a-very-long-folder-name/", count: 20) + "file.mdgjpqy"
     for (name, theme) in Self.fallbacks {
       let image = ChromeRenderer.bar(layout: l, widthPx: 1200, path: long, mode: .preview, theme: theme, scale: 2)
-      let before = CGRect(x: 0, y: 0, width: l.pathLeftPx, height: 30)
+      let rowsAbove = 30 - l.progressHeightPx
+      let before = CGRect(x: 0, y: 0, width: l.pathLeftPx, height: rowsAbove)
       let gapStart = l.pathLeftPx + l.pathMaxWidthPx
-      let gap = CGRect(x: gapStart, y: 0, width: Int(l.rawSegment.minX) - gapStart, height: 30)
-      let strip = CGRect(x: 0, y: 30 - l.progressHeightPx, width: 1200, height: l.progressHeightPx)
-      for (part, rect) in [("left margin", before), ("gap before the toggle", gap), ("strip rows", strip)] {
+      let gap = CGRect(x: gapStart, y: 0, width: Int(l.rawSegment.minX) - gapStart, height: rowsAbove)
+      for (part, rect) in [("left margin", before), ("gap before the toggle", gap)] {
         #expect(colors(in: rect, of: image).allSatisfy { $0 == theme.background }, "\(name): ink in the \(part)")
       }
-      let path = CGRect(x: l.pathLeftPx, y: 0, width: l.pathMaxWidthPx, height: 30)
-      #expect(colors(in: path, of: image).contains { $0 != theme.background }, "\(name): no path")
+      let edge = CGRect(x: 0, y: rowsAbove, width: 1200, height: l.progressHeightPx)
+      #expect(colors(in: edge, of: image).allSatisfy { $0 == theme.border }, "\(name): the edge is not border")
+      let path = colors(in: CGRect(x: l.pathLeftPx, y: 0, width: l.pathMaxWidthPx, height: rowsAbove), of: image)
+      #expect(path.contains { $0 != theme.background }, "\(name): no path")
+      #expect(path.allSatisfy { lies($0, between: theme.background, and: theme.muted) }, "\(name): path not muted")
     }
   }
 
-  /// A pane narrower than the toggle still gives a bar of its width, with no room for the path.
-  @Test func narrowPaneStillDrawsABar() {
-    let l = ChromeLayout(paneWidthPx: 120, cellHeightPx: 30, scale: 2)
-    let image = ChromeRenderer.bar(layout: l, widthPx: 120, path: "~/a.md", mode: .raw, theme: .fallbackDark, scale: 2)
-    #expect(image.width == 120 && image.height == 30)
+  /// Descenders of the path are whole: below the baseline the path's ink reaches as far as the same text drawn
+  /// unclipped in a tall bitmap, at scales 1 and 2.
+  @Test func pathDescendersAreWhole() {
+    let text = "ÅÉgjpqy", reference = "ÅÉH"
+    for (scale, cellHeightPx, widthPx) in Self.sizes {
+      let l = ChromeLayout(paneWidthPx: widthPx, cellHeightPx: cellHeightPx, scale: scale)
+      let theme = Theme.fallbackDark
+      func lowest(_ path: String) -> Int {
+        let image = ChromeRenderer.bar(layout: l, widthPx: widthPx, path: path, mode: .raw, theme: theme, scale: scale)
+        let rect = CGRect(x: l.pathLeftPx, y: 0, width: l.pathMaxWidthPx, height: cellHeightPx - l.progressHeightPx)
+        return lowestInkRow(in: rect, of: image, background: theme.background)
+      }
+      let font = NSFont.systemFont(ofSize: 12 * scale, weight: .medium)
+      let expected = unclippedLowestInkRow(text, font: font) - unclippedLowestInkRow(reference, font: font)
+      #expect(lowest(text) - lowest(reference) == expected, "scale \(scale)")
+    }
+  }
+
+  /// The descender of `preview` is whole and inside its segment's outline: measured above the outline's bottom row, the
+  /// label reaches as far below the baseline as `preview` drawn unclipped, at scales 1 and 2. A descender reaching
+  /// into the outline row, or one cut short, would measure shorter.
+  @Test func labelDescendersAreWhole() {
+    for (scale, cellHeightPx, widthPx) in Self.sizes {
+      let l = ChromeLayout(paneWidthPx: widthPx, cellHeightPx: cellHeightPx, scale: scale)
+      let theme = Theme.fallbackDark
+      // Each label measured in its inactive segment, which has the bar's background.
+      func lowest(_ segment: CGRect, mode: ViewMode) -> Int {
+        let image = ChromeRenderer.bar(layout: l, widthPx: widthPx, path: "", mode: mode, theme: theme, scale: scale)
+        return lowestInkRow(in: segment.insetBy(dx: 4 * scale, dy: 1), of: image, background: theme.background)
+      }
+      let preview = lowest(l.previewSegment, mode: .raw), raw = lowest(l.rawSegment, mode: .preview)
+      let font = NSFont.systemFont(ofSize: 10 * scale, weight: .medium)
+      let expected = unclippedLowestInkRow("preview", font: font) - unclippedLowestInkRow("raw", font: font)
+      #expect(preview - raw == expected, "scale \(scale)")
+    }
+  }
+
+  /// Panes of 60 pt and 120 pt: no path, the control between 10 pt margins, and a label only where it fits whole
+  /// (none at 60 pt, both at 120 pt).
+  @Test func narrowPanes() {
+    let theme = Theme.fallbackDark
+    for (widthPt, labelled) in [(60, false), (120, true)] {
+      let widthPx = widthPt * 2
+      let l = ChromeLayout(paneWidthPx: widthPx, cellHeightPx: 30, scale: 2)
+      let image = ChromeRenderer.bar(
+        layout: l, widthPx: widthPx, path: "~/a.md", mode: .raw, theme: theme, scale: 2)
+      #expect(image.width == widthPx && image.height == 30)
+      let left = colors(in: CGRect(x: 0, y: 0, width: Int(l.rawSegment.minX), height: 26), of: image)
+      #expect(left.allSatisfy { $0 == theme.background }, "\(widthPt) pt: ink left of the control")
+      #expect(pixel(image, x: 20, y: Int(l.rawSegment.midY)) == theme.border, "\(widthPt) pt: no left outline")
+      let active = colors(in: l.rawSegment.insetBy(dx: 8, dy: 1), of: image)
+      let inactive = colors(in: l.previewSegment.insetBy(dx: 8, dy: 1), of: image)
+      #expect(active.contains { $0 != theme.chipBackground } == labelled, "\(widthPt) pt: raw label")
+      #expect(inactive.contains { $0 != theme.background } == labelled, "\(widthPt) pt: preview label")
+    }
   }
 
   // MARK: the progress strip and the thumb
@@ -88,32 +156,78 @@ import Testing
       #expect(bytes[3] == 0, "step \(step): the top-left corner is not rounded")
       let middle = (50 * 16 + 8) * 4
       let alpha = Int(bytes[middle + 3])
-      if alpha > 0 {
-        // Premultiplied, so the colour is the foreground once divided by the alpha.
-        let channels = (0..<3).map { Int((Double(bytes[middle + $0]) * 255 / Double(alpha)).rounded()) }
-        let expected = [theme.foreground.r, theme.foreground.g, theme.foreground.b].map(Int.init)
-        #expect(zip(channels, expected).allSatisfy { abs($0 - $1) <= 3 }, "step \(step): \(channels)")
-      } else {
-        #expect(bytes.allSatisfy { $0 == 0 }, "step \(step) is not wholly transparent")
-      }
+      if alpha == 0 { #expect(bytes.allSatisfy { $0 == 0 }, "step \(step) is not wholly transparent") }
       return alpha
     }
     #expect(alphas[0] == 0)
     #expect(abs(alphas[1] - 38) <= 1 && abs(alphas[2] - 77) <= 1 && abs(alphas[3] - 115) <= 1, "\(alphas)")
   }
+
+  // MARK: bytes for the terminal
+
+  /// The thumb's transmitted bytes have straight alpha: an interior pixel is the theme's `foreground` at the step's
+  /// opacity. An opaque image's bytes are its pixels unchanged.
+  @Test func straightRGBA() {
+    for (name, theme) in Self.fallbacks {
+      for (step, expectedAlpha) in [(1, 38), (2, 77), (3, 115)] {
+        let thumb = ChromeRenderer.thumb(lengthPx: 100, scale: 2, theme: theme, opacityStep: step)
+        let bytes = ChromeRenderer.straightRGBA(thumb)
+        #expect(bytes.count == 16 * 100 * 4)
+        let middle = (50 * 16 + 8) * 4
+        let expected = [theme.foreground.r, theme.foreground.g, theme.foreground.b]
+        let channels = zip(bytes[middle..<middle + 3], expected).allSatisfy { abs(Int($0) - Int($1)) <= 3 }
+        #expect(channels, "\(name) step \(step): \(Array(bytes[middle..<middle + 4]))")
+        #expect(abs(Int(bytes[middle + 3]) - expectedAlpha) <= 1, "\(name) step \(step)")
+      }
+      let l = ChromeLayout(paneWidthPx: 1200, cellHeightPx: 30, scale: 2)
+      let bar = ChromeRenderer.bar(layout: l, widthPx: 1200, path: "~/a.md", mode: .raw, theme: theme, scale: 2)
+      #expect(ChromeRenderer.straightRGBA(bar) == pixels(of: bar).bytes, "\(name)")
+    }
+  }
 }
 
-/// The colours of the pixels of `rect` in `image`, less `inset` pixels at its left and right ends.
-private func colors(in rect: CGRect, of image: CGImage, inset: Int = 0) -> [RGB] {
+/// The colours of the pixels of `rect` in `image`.
+private func colors(in rect: CGRect, of image: CGImage) -> [RGB] {
   let all = pixels(of: image)
   var result: [RGB] = []
   for y in Int(rect.minY)..<Int(rect.maxY) {
-    for x in (Int(rect.minX) + inset)..<(Int(rect.maxX) - inset) {
+    for x in Int(rect.minX)..<Int(rect.maxX) {
       let offset = (y * all.width + x) * 4
       result.append(RGB(r: all.bytes[offset], g: all.bytes[offset + 1], b: all.bytes[offset + 2]))
     }
   }
   return result
+}
+
+/// The lowest row of `rect` in `image` with a pixel other than `background`, or -1 when there is none.
+private func lowestInkRow(in rect: CGRect, of image: CGImage, background: RGB) -> Int {
+  let all = pixels(of: image)
+  for y in stride(from: Int(rect.maxY) - 1, through: Int(rect.minY), by: -1) {
+    for x in Int(rect.minX)..<Int(rect.maxX) {
+      let offset = (y * all.width + x) * 4
+      if RGB(r: all.bytes[offset], g: all.bytes[offset + 1], b: all.bytes[offset + 2]) != background { return y }
+    }
+  }
+  return -1
+}
+
+/// The lowest ink row of `text` in `font`, drawn black on white with its baseline at row 100 of a bitmap tall enough
+/// that nothing is clipped.
+private func unclippedLowestInkRow(_ text: String, font: NSFont) -> Int {
+  let context = bitmap(width: 600, height: 200)
+  context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+  context.fill(CGRect(x: 0, y: 0, width: 600, height: 200))
+  let attributes: [NSAttributedString.Key: Any] = [
+    NSAttributedString.Key(kCTFontAttributeName as String): font,
+    NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1),
+  ]
+  let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
+  context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+  context.textPosition = CGPoint(x: 10, y: 100)
+  CTLineDraw(line, context)
+  let image = context.makeImage()!
+  return lowestInkRow(
+    in: CGRect(x: 0, y: 0, width: 600, height: 200), of: image, background: RGB(r: 255, g: 255, b: 255))
 }
 
 /// Whether each channel of `color` lies between those of `a` and `b`, give or take 1 for rounding.

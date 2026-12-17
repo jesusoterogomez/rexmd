@@ -30,7 +30,8 @@ public func displayPath(_ path: String, home: String, maxCharacters: Int) -> Str
 /// The bar is one cell tall. The path starts 12 pt from the left and may run to 12 pt before the `[raw | preview]`
 /// toggle, whose two 64 pt segments end 10 pt from the right. The progress strip takes the bottom 2 pt of the bar; the
 /// segments are centred in the rows above it, 1 pt from their top and bottom. In a pane too narrow for the toggle and
-/// its margin, the path gets no width and the segments shrink, equally, to fit; no width is ever negative.
+/// its margins, the path gets no width and the segments shrink, equally, to fit between a 10 pt left margin and the
+/// 10 pt right one; no width is ever negative.
 public struct ChromeLayout: Equatable, Sendable {
   public let barHeightPx: Int
   /// The `raw` segment (left) and the `preview` segment (right): where each is drawn.
@@ -47,7 +48,7 @@ public struct ChromeLayout: Equatable, Sendable {
     progressHeightPx = min(barHeightPx, px(2))
     pathLeftPx = px(12)
     let right = max(0, paneWidthPx - px(10))
-    let segmentWidth = min(px(64), right / 2)
+    let segmentWidth = min(px(64), max(0, right - px(10)) / 2)
     let rowsAbove = barHeightPx - progressHeightPx
     let inset = min(px(1), rowsAbove / 2)
     let segmentHeight = rowsAbove - 2 * inset

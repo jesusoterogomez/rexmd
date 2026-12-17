@@ -7,55 +7,96 @@ import RexmdScroll
 /// Draws the viewer's chrome as images in the pixel format of tiles: the top bar, the progress strip and the scrollbar
 /// thumb. The viewer places them over the page.
 public enum ChromeRenderer {
-  /// The top bar, `widthPx` wide and one cell tall, on the theme's background: `path` in 13 pt medium system font in
-  /// `foreground`, and the `[raw | preview]` toggle with the segment for `mode` filled in `border` and labelled in
-  /// `foreground`, the other labelled in `muted`. Labels are 10 pt medium, so they fit a segment only a little shorter
-  /// than a cell with room around them.
+  /// The top bar, `widthPx` wide and one cell tall, on the theme's background, with its bottom `progressHeightPx` rows
+  /// in `border`: an edge under the bar, and the track the viewer places the accent progress strip over.
   ///
-  /// `path` is shown as given (pass it through `displayPath` for the `~`) and, when wider than the layout's
-  /// `pathMaxWidthPx`, cut from the left after a leading `…` to the most characters that fit. The bottom
-  /// `progressHeightPx` rows are left as background for the progress strip. The path is centred by its capital
-  /// letters' height in the rows above the strip; the labels, all lowercase, by the mean of their x-height and cap
-  /// height in their segments, which leaves equal room above the dot of the `i` and below the descender of the `p` of
-  /// `preview`. Baselines are on whole pixels. `widthPx` and the bar's height must be positive.
+  /// `path` is drawn in 12 pt medium system font in `muted`, so it recedes behind the page's text. It is shown as given
+  /// (pass it through `displayPath` for the `~`) and, when wider than the layout's `pathMaxWidthPx`, cut from the left
+  /// after a leading `…` to the most characters that fit; it is clipped only at its sides.
+  ///
+  /// The `[raw | preview]` toggle has a 1 px `border` outline with 4 pt corners around both segments. The segment for
+  /// `mode` is filled with `chipBackground` and labelled in `foreground`, the other is unfilled and labelled in
+  /// `muted`. Labels are 10 pt medium, centred across their segment; a segment too narrow for its label and a corner
+  /// radius on each side shows no label rather than a cut one.
+  ///
+  /// Text is placed by `baseline(of:in:)`: its line box centred in the rows above the edge (the path) or in its
+  /// segment (a label), raised as needed to keep its descenders whole within them.
+  ///
+  /// The image is premultiplied RGBA; `straightRGBA(_:)` gives the bytes to transmit. `widthPx` and the bar's height
+  /// must be positive.
   public static func bar(
     layout: ChromeLayout, widthPx: Int, path: String, mode: ViewMode, theme: Theme, scale: Double
   ) -> CGImage {
     precondition(widthPx > 0 && layout.barHeightPx > 0, "a bar has a positive width and height")
     let context = topDownContext(data: nil, widthPx: widthPx, heightPx: layout.barHeightPx)
+    let rowsAbove = layout.barHeightPx - layout.progressHeightPx
     context.setFillColor(srgb(theme.background.r, theme.background.g, theme.background.b))
-    context.fill(CGRect(x: 0, y: 0, width: widthPx, height: layout.barHeightPx))
+    context.fill(CGRect(x: 0, y: 0, width: widthPx, height: rowsAbove))
+    context.setFillColor(srgb(theme.border.r, theme.border.g, theme.border.b))
+    context.fill(CGRect(x: 0, y: rowsAbove, width: widthPx, height: layout.progressHeightPx))
 
     if layout.pathMaxWidthPx > 0 {
-      let font = systemFont(points: 13, scale: scale)
-      let color = srgb(theme.foreground.r, theme.foreground.g, theme.foreground.b)
+      let font = systemFont(points: 12, scale: scale)
+      let color = srgb(theme.muted.r, theme.muted.g, theme.muted.b)
       let shown = fitted(path, font: font, color: color, maxWidth: CGFloat(layout.pathMaxWidthPx))
-      let box = CGRect(
-        x: layout.pathLeftPx, y: 0, width: layout.pathMaxWidthPx, height: layout.barHeightPx - layout.progressHeightPx)
-      draw(shown, in: box, centredAcross: false, centredHeight: CTFontGetCapHeight(font), context: context)
+      let box = CGRect(x: layout.pathLeftPx, y: 0, width: layout.pathMaxWidthPx, height: rowsAbove)
+      let clip = CGRect(x: layout.pathLeftPx, y: 0, width: layout.pathMaxWidthPx, height: layout.barHeightPx)
+      draw(shown, at: CGPoint(x: box.minX, y: baseline(of: font, in: box)), clip: clip, context: context)
     }
 
+    let control = layout.rawSegment.union(layout.previewSegment)
+    guard control.width > 0, control.height > 0 else { return image(of: context) }
+    let radius = min(4 * scale, layout.rawSegment.width / 2, control.height / 2)
     let font = systemFont(points: 10, scale: scale)
-    // Between the x-height, where most of a lowercase label is, and the cap height, which the dot of the `i` reaches.
-    let labelHeight = (CTFontGetXHeight(font) + CTFontGetCapHeight(font)) / 2
-    let active = srgb(theme.foreground.r, theme.foreground.g, theme.foreground.b)
-    let inactive = srgb(theme.muted.r, theme.muted.g, theme.muted.b)
     let segments = [(ViewMode.raw, layout.rawSegment, "raw"), (.preview, layout.previewSegment, "preview")]
-    for (segmentMode, segment, label) in segments where segment.width > 0 && segment.height > 0 {
+    for (segmentMode, segment, label) in segments {
       let isActive = segmentMode == mode
       if isActive {
-        let radius = min(4 * scale, segment.width / 2, segment.height / 2)
         context.addPath(CGPath(roundedRect: segment, cornerWidth: radius, cornerHeight: radius, transform: nil))
-        context.setFillColor(srgb(theme.border.r, theme.border.g, theme.border.b))
+        context.setFillColor(srgb(theme.chipBackground.r, theme.chipBackground.g, theme.chipBackground.b))
         context.fillPath()
       }
-      let label = line(label, font: font, color: isActive ? active : inactive)
-      draw(label, in: segment, centredAcross: true, centredHeight: labelHeight, context: context)
+      let color = isActive ? theme.foreground : theme.muted
+      let label = line(label, font: font, color: srgb(color.r, color.g, color.b))
+      let labelWidth = width(of: label)
+      guard labelWidth + 2 * radius <= segment.width else { continue }
+      let origin = CGPoint(x: (segment.midX - labelWidth / 2).rounded(), y: baseline(of: font, in: segment))
+      draw(label, at: origin, clip: segment, context: context)
     }
+    // Stroked on the pixel grid: a 1 px line half a pixel inside the control's edge.
+    let outline = control.insetBy(dx: 0.5, dy: 0.5)
+    let r = max(0, radius - 0.5)
+    context.addPath(CGPath(roundedRect: outline, cornerWidth: r, cornerHeight: r, transform: nil))
+    context.setStrokeColor(srgb(theme.border.r, theme.border.g, theme.border.b))
+    context.setLineWidth(1)
+    context.strokePath()
     return image(of: context)
   }
 
-  /// A strip of solid `accent`, `widthPx` by `heightPx`. The viewer crops it to the progress it shows when placing it.
+  /// The bytes of `image` to transmit to the terminal: RGBA, top row first, four bytes per pixel, with straight (not
+  /// premultiplied) alpha, as kitty's `f=32` expects. Each colour channel is divided by the pixel's alpha with
+  /// rounding; a fully transparent pixel is all zeros.
+  public static func straightRGBA(_ image: CGImage) -> [UInt8] {
+    let context = topDownContext(data: nil, widthPx: image.width, heightPx: image.height)
+    // Undo the flip, so the image's top row lands first in memory.
+    context.concatenate(CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: CGFloat(image.height)))
+    let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+    context.clear(rect)
+    context.draw(image, in: rect)
+    guard let data = context.data else { preconditionFailure("a bitmap context owns its pixels") }
+    var bytes = [UInt8](UnsafeRawBufferPointer(start: data, count: image.width * image.height * 4))
+    for pixel in stride(from: 0, to: bytes.count, by: 4) {
+      let alpha = Int(bytes[pixel + 3])
+      guard alpha > 0, alpha < 255 else { continue }
+      for channel in pixel..<pixel + 3 {
+        bytes[channel] = UInt8(min(255, (Int(bytes[channel]) * 255 + alpha / 2) / alpha))
+      }
+    }
+    return bytes
+  }
+
+  /// A strip of solid `accent`, `widthPx` by `heightPx`. The viewer crops it to the progress it shows when placing it
+  /// over the bar's bottom edge. The image is premultiplied RGBA; `straightRGBA(_:)` gives the bytes to transmit.
   /// Both sizes must be positive.
   public static func progressStrip(widthPx: Int, heightPx: Int, theme: Theme) -> CGImage {
     precondition(widthPx > 0 && heightPx > 0, "a progress strip has a positive width and height")
@@ -67,8 +108,8 @@ public enum ChromeRenderer {
 
   /// The scrollbar thumb, `ScrollbarModel.thumbWidthPx` (8 pt) wide and `lengthPx` long, fully rounded, on
   /// transparency: `foreground` at 45 % opacity at step 3, 30 % at step 2 and 15 % at step 1. Step 0 gives an image
-  /// of the same size that is wholly transparent; steps outside 0...3 are held to that range. Premultiplied alpha, as
-  /// every image here. `lengthPx` must be positive.
+  /// of the same size that is wholly transparent; steps outside 0...3 are held to that range. The image is
+  /// premultiplied RGBA; `straightRGBA(_:)` gives the bytes to transmit. `lengthPx` must be positive.
   public static func thumb(lengthPx: Int, scale: Double, theme: Theme, opacityStep: Int) -> CGImage {
     let widthPx = ScrollbarModel(scale: scale).thumbWidthPx
     precondition(lengthPx > 0 && widthPx > 0, "a thumb has a positive width and length")
@@ -102,18 +143,22 @@ public enum ChromeRenderer {
     return candidate(low)
   }
 
-  /// Draws `line` in `box`, clipped to it: from its left edge, or centred across it when `centredAcross`; with the
-  /// band `centredHeight` tall above the baseline centred down it, on a whole-pixel baseline.
-  private static func draw(
-    _ line: CTLine, in box: CGRect, centredAcross: Bool, centredHeight: CGFloat, context: CGContext
-  ) {
-    let x = centredAcross ? (box.midX - width(of: line) / 2).rounded() : box.minX
-    let baseline = (box.midY + centredHeight / 2).rounded()
+  /// The whole-pixel baseline for a line in `font` in `box`: its line box (ascent over descent) centred down `box`,
+  /// then raised, when the line box is taller than `box`, until its descent ends within `box`, so descenders are
+  /// whole and only the tallest marks (an accent on a capital) can reach past the top.
+  private static func baseline(of font: CTFont, in box: CGRect) -> CGFloat {
+    let ascent = CTFontGetAscent(font), descent = CTFontGetDescent(font)
+    let centred = (box.midY - (ascent + descent) / 2 + ascent).rounded()
+    return min(centred, box.maxY - descent.rounded(.up))
+  }
+
+  /// Draws `line` with its baseline starting at `origin`, clipped to `clip`.
+  private static func draw(_ line: CTLine, at origin: CGPoint, clip: CGRect, context: CGContext) {
     context.saveGState()
-    context.clip(to: box)
+    context.clip(to: clip)
     // The context is flipped, so the text matrix flips glyphs back upright.
     context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-    context.textPosition = CGPoint(x: x, y: baseline)
+    context.textPosition = origin
     CTLineDraw(line, context)
     context.restoreGState()
   }
