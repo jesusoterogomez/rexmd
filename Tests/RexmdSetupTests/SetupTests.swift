@@ -177,7 +177,7 @@ private let mdViewerURL = URL(fileURLWithPath: "/opt/homebrew/md-viewer.app")
   #expect(ls.defaultsSet.map(\.type) == ["net.daringfireball.markdown"])
   let config = try #require(try Config.load(from: paths.configFile))
   #expect(config == Config(previousHandler: cursorID, rexPath: box.rex.path, rexmdPath: box.rexmd.path))
-  #expect(messages.contains("md-viewer was the Markdown handler. Run \"md-viewer uninstall\" to remove it."))
+  #expect(messages.contains("The previous Markdown handler was md-viewer. Run \"md-viewer uninstall\" to remove it."))
 }
 
 @Test func secondSetupKeepsRecordedHandler() throws {

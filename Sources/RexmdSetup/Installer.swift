@@ -11,7 +11,7 @@ public struct SetupError: Error, CustomStringConvertible, Equatable {
 
 /// `rexmd setup` and `rexmd uninstall`: make rexmd-handler.app the Markdown handler, and give the role back.
 public struct Installer {
-  public static let mdViewerMessage = "md-viewer was the Markdown handler. Run \"md-viewer uninstall\" to remove it."
+  public static let mdViewerMessage = "The previous Markdown handler was md-viewer. Run \"md-viewer uninstall\" to remove it."
 
   let paths: SupportPaths
   let launchServices: any LaunchServicesClient
@@ -94,7 +94,7 @@ public struct Installer {
     }
     if mdViewerUnknown {
       messages.append(
-        "md-viewer's config at \(paths.mdViewerConfigFile.path) names no earlier Markdown app; "
+        "The previous handler's config at \(paths.mdViewerConfigFile.path) names no earlier Markdown app; "
           + "\"rexmd uninstall\" will give the role back to \(previous ?? "TextEdit").")
     }
     if mdViewerWasHandler { messages.append(Self.mdViewerMessage) }

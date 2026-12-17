@@ -69,7 +69,7 @@ public struct Doctor {
       return DoctorLine(
         .fail,
         "rexmd's key block is in \(file.path), but Rex does not bind \(keys) to it: run \"rex config reload\", "
-          + "or \"rexmd setup\" if a block after it (md-viewer's) binds the key")
+          + "or \"rexmd setup\" if a later block in the file binds the key")
     }
     return DoctorLine(.ok, "Rex sends Cmd-A, Cmd-F, Cmd-=/-/0, Cmd-[/] to rexmd panes (key block in \(file.path))")
   }
