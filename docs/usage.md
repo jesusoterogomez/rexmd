@@ -4,6 +4,7 @@
 - [Keys](#keys)
 - [Mouse and trackpad](#mouse-and-trackpad)
 - [Selecting and copying](#selecting-and-copying)
+- [Find](#find)
 - [Links and history](#links-and-history)
 - [Preview and raw](#preview-and-raw)
 - [Zoom](#zoom)
@@ -42,18 +43,20 @@ not fetched.
 | `r` | Switch between the rendered preview and the raw source |
 | `[`, Cmd-[ | Go back to where the last link was followed from |
 | `]`, Cmd-] | Go forward again |
+| Cmd-F, `/` | Open [find](#find) in the bar |
+| `n`, `N` | Next or previous match, while find's matches are kept |
 | Cmd-= or Cmd-+ | Zoom the page in one step |
 | Cmd-- | Zoom the page out one step |
 | Cmd-0 | Reset the zoom to 100 % |
 | Cmd-C | Copy the selection as plain text |
 | Cmd-A | Select the whole document |
-| Escape | Clear the selection |
+| Escape | Close find and clear its matches; else clear the selection |
 | Ctrl-C | Quit; a pane opened by rexmd closes with it |
 
 `q` does nothing, so a stray `q` never closes the viewer. Closing the pane in Rex also quits it.
 
-Cmd-A, the three zoom keys and Cmd-[ and Cmd-] reach the viewer only through the [Rex key block](#rex-key-block) that
-`rexmd setup` adds. `[` and `]` need no setup.
+Cmd-A, Cmd-F, the three zoom keys and Cmd-[ and Cmd-] reach the viewer only through the [Rex key block](#rex-key-block)
+that `rexmd setup` adds. After updating rexmd, run `rexmd setup` again to get Cmd-F. `/`, `[` and `]` need no setup.
 
 ## Mouse and trackpad
 
@@ -92,6 +95,31 @@ always holds whole lines, including the parts scrolled out of view.
 
 A copy that reaches past the part of a long document built so far waits for the rest to be built, a few milliseconds
 a frame, while the bar shows `Copying…`.
+
+## Find
+
+Cmd-F or `/` opens a find field in the middle of the bar; the file path shortens to make room. The field shows what you
+type, a caret, and the count at its right end: `3 of 17`, `3 of 17+` while the rest of a long document is still being
+searched, or `No matches`. Every match is highlighted in the page, the current one in the theme's accent colour.
+
+- **Searching:** the page updates as you type. The search ignores case until the query has a capital letter. Matches
+  never cross a line break. Preview is searched as it is shown: `**bold**` is found as `bold`, and text inside tables
+  and image descriptions is not searched. Raw is searched as written, without its line numbers.
+- **Editing the query:** Backspace deletes a character, Option-Backspace a word, Cmd-Backspace or Ctrl-U everything,
+  Cmd-V pastes the first line of the clipboard (find only reads the clipboard). Opening find again over an earlier
+  query shows it selected, so typing replaces it.
+- **Stepping:** Enter goes to the next match and Shift-Enter to the previous, wrapping at the ends. The view scrolls
+  to the match, keeping it a few rows from the edge and putting a far one in the middle. A match in a wide code block
+  also scrolls the block sideways until it shows.
+- **Keeping the matches:** Tab closes the field and keeps the matches highlighted; the bar then shows `3 of 17` at its
+  right. `n` and `N` step through them, and Escape clears them. Escape while the field is open closes it and clears
+  the matches.
+- **Switching views:** `r` types into the field while it is open; click the toggle instead. The query carries over
+  to the other view, which picks the match at the same place in the source.
+- **Changes on disk:** when the file changes, the search runs again on the new text and keeps the match nearest the
+  place it was.
+- **Following a link:** closes find.
+- **Large files:** the search runs a little each frame, so the viewer stays responsive; the count grows meanwhile.
 
 ## Links and history
 
@@ -151,18 +179,24 @@ recorded app.
 
 ## Rex key block
 
-Rex keeps Cmd-A for its own Select All and Cmd-=, Cmd-- and Cmd-0 for its font size, and a program running in a pane
-cannot ask for them. `rexmd setup` therefore adds a block between two marker lines to Rex's `init.lua`
-(`$REX_CONFIG`, else `$XDG_CONFIG_HOME/rex/init.lua`, else `~/.config/rex/init.lua`). For each of those four keys, and
-for Cmd-[ and Cmd-] (back and forward), the block checks whether the pane's foreground process is `rexmd`: in a rexmd
-pane it sends the key to the viewer; in every other pane it runs Rex's own action, and Cmd-[ and Cmd-], which have none,
-do nothing there. A block left behind, for example after rexmd was deleted, changes nothing else outside rexmd panes.
-Setup replaces the block whole, so edits inside the markers are lost; `rexmd uninstall` removes it.
+Rex keeps Cmd-A for its own Select All, Cmd-F for its Find, Cmd-=, Cmd-- and Cmd-0 for its font size, and Cmd-[ and
+Cmd-] for pane focus, and a program running in a pane cannot ask for them. `rexmd setup` therefore adds a block between
+two marker lines to Rex's `init.lua` (`$REX_CONFIG`, else `$XDG_CONFIG_HOME/rex/init.lua`, else
+`~/.config/rex/init.lua`). For each of those keys the block checks whether the pane's foreground process is `rexmd`: in
+a rexmd pane it sends the key to the viewer; in every other pane it runs Rex's own action (Select All, Find, the font
+size, Focus Previous Pane and Focus Next Pane). A block left behind, for example after rexmd was deleted, changes
+nothing outside rexmd panes. Setup replaces the block whole, so edits inside the markers are lost; `rexmd uninstall`
+removes it.
 
+- **Cmd-F and md-viewer:** md-viewer's own block also binds Cmd-F, to an action named `md_viewer_find`. rexmd's block
+  comes after it, so its Cmd-F binding wins; outside rexmd panes it runs `md_viewer_find` when that action exists, which
+  keeps md-viewer's panes working and opens Rex's Find everywhere else, and Rex's Find directly when it does not. The
+  block never edits md-viewer's. If md-viewer's setup runs after rexmd's, its binding wins again and Cmd-F stops
+  reaching rexmd; run `rexmd setup` again.
 - **Reload:** setup and uninstall run `rex config reload` after changing the block, so the running Rex takes the
   change at once. When that fails they print the command to run by hand.
 - **Check:** `rexmd doctor` reports whether the current block is in `init.lua` (a block from an earlier rexmd counts as
-  out of date) and whether Rex binds Cmd-A to it.
+  out of date) and whether Rex binds Cmd-A and Cmd-F to it.
 
 ## Checking the installation
 
@@ -174,7 +208,7 @@ rexmd doctor
 
 - **Handler app:** it is installed, and it is the default app for Markdown files.
 - **Rex path:** the `rex` path recorded by setup still works.
-- **Key block:** the [Rex key block](#rex-key-block) is in Rex's `init.lua`, and `rex keymap` shows Cmd-A bound to it.
+- **Key block:** the [Rex key block](#rex-key-block) is in Rex's `init.lua`, and `rex keymap` shows Cmd-A and Cmd-F bound to it.
   A failed line says to run `rexmd setup`, or `rex config reload` when the block is there but Rex has not read it.
 - **Trackpad:** the viewer receives trackpad scroll events. It asks you to scroll on the trackpad for a few seconds;
   this check is skipped when standard input is not a terminal.
@@ -206,8 +240,9 @@ line removes. To go back to md-viewer, run md-viewer's own setup after uninstall
   scrolls from Rex's wheel ticks alone.
 - **Cmd+click opens another app.** Run `rexmd doctor` to see which app holds the Markdown default, then `rexmd setup`
   again from a Rex pane.
-- **Cmd-A, the zoom keys or Cmd-[ and Cmd-] do nothing, or Rex's action, in a rexmd pane.** Check that the key block is
-  in Rex's `init.lua`, and run `rexmd setup` again to restore it or bring it up to date.
+- **Cmd-A, Cmd-F, the zoom keys or Cmd-[ and Cmd-] do nothing, or Rex's action, in a rexmd pane.** Check that the key
+  block is in Rex's `init.lua`, and run `rexmd setup` again to restore it or bring it up to date. `/` opens find with no
+  setup.
 - **A key or click does nothing.** `REXMD_INPUT_TRACE=1 rexmd view FILE` logs everything the viewer receives to
   `~/Library/Application Support/rexmd/input-trace.log`. [Diagnostics](development.md#diagnostics) lists this and the
   other diagnostic settings.
@@ -218,4 +253,5 @@ line removes. To go back to md-viewer, run md-viewer's own setup after uninstall
 - A link inside a table cell is drawn but does nothing when clicked.
 - Links are not followed in raw view.
 - An animated GIF shows its first frame only.
-- There is no find yet.
+- Find does not look inside tables or image descriptions in preview, and does not search across line breaks.
+- While find counts through a long document, stepping past the last match found stays there instead of wrapping.

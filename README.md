@@ -24,15 +24,20 @@ Try it: `rexmd view docs/sample/README.md`. [Usage](docs/usage.md#install-and-se
 | `g` / `G` | Jump to the top or the end |
 | `r` | Switch between the rendered preview and the raw source |
 | `[` / `]`, Cmd-[ / Cmd-] | Go back or forward through the links followed |
+| Cmd-F, `/` | Find: type to search, Enter or Shift-Enter for the next or previous match, Tab to keep the matches and close the field |
+| `n` / `N` | Next or previous match, while matches are kept |
 | Shift + arrows | Extend the selection; with Option by word or paragraph, with Cmd to the line or document end |
 | Cmd-C | Copy the selected text |
 | Cmd-A | Select the whole document |
 | Cmd-= or Cmd-+ / Cmd-- / Cmd-0 | Zoom the page in, out, or back to 100 % |
-| Escape | Clear the selection |
+| Escape | Close find and clear its matches; else clear the selection |
 | Ctrl-C | Quit the viewer |
 
-- **Key block:** Cmd-A, the zoom keys and Cmd-[ / Cmd-] need the Rex key block that `rexmd setup` adds; setup and
-  uninstall reload Rex so the change takes effect at once.
+- **Key block:** Cmd-A, Cmd-F, the zoom keys and Cmd-[ / Cmd-] need the Rex key block that `rexmd setup` adds; setup
+  and uninstall reload Rex so the change takes effect at once. After updating rexmd, run `rexmd setup` again to get
+  Cmd-F; `/` works without it.
+- **Find:** the bar's centre shows the query and `3 of 17`; every match is highlighted, in preview and in raw. The
+  search ignores case until the query has a capital letter. [Usage](docs/usage.md#find) has the rest.
 - **Mouse:** drag, double-click or triple-click to select; Shift-click extends. A click or Cmd-click on the path in
   the bar reveals the file in Finder.
 - **Links:** a click follows a link: a heading on the page, another Markdown file in the pane (`[` goes back), or a URL
