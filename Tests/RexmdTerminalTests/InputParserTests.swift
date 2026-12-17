@@ -41,6 +41,29 @@ import Testing
     #expect(p.feed(Array("\u{1b}[99;9u".utf8)) == [.key(.command("c"))])
   }
 
+  /// The sequences Rex sent for these keys under the kitty keyboard protocol (mode 1), recorded in a real pane.
+  @Test func selectionKeysAsRexSendsThem() {
+    var p = InputParser()
+    let cases: [(String, Key)] = [
+      ("\u{1b}[D", .left), ("\u{1b}[C", .right),
+      ("\u{1b}[1;2D", .modifiedArrow(.left, shift: true, option: false, command: false)),
+      ("\u{1b}[1;2A", .modifiedArrow(.up, shift: true, option: false, command: false)),
+      ("\u{1b}[1;4C", .modifiedArrow(.right, shift: true, option: true, command: false)),
+      ("\u{1b}[1;10B", .modifiedArrow(.down, shift: true, option: false, command: true)),
+      ("\u{1b}[97;9u", .command("a")),
+    ]
+    for (bytes, key) in cases { #expect(p.feed(Array(bytes.utf8)) == [.key(key)], "\(bytes.debugDescription)") }
+    // Ctrl with an arrow is not a selection key.
+    #expect(p.feed(Array("\u{1b}[1;5D".utf8)) == [])
+  }
+
+  @Test func shiftClickIsReported() {
+    var p = InputParser()
+    #expect(p.feed(Array("\u{1b}[<4;11;21M".utf8)) == [.mouse(MouseEvent(kind: .press, xPx: 10, yPx: 20, shift: true))])
+    #expect(p.feed(Array("\u{1b}[<36;12;21M".utf8)) == [.mouse(MouseEvent(kind: .move, xPx: 11, yPx: 20, shift: true))])
+    #expect(p.feed(Array("\u{1b}[<0;11;21M".utf8)) == [.mouse(MouseEvent(kind: .press, xPx: 10, yPx: 20))])
+  }
+
   @Test func loneEscapeWaitsForNextByteOrFlush() {
     var p = InputParser()
     #expect(p.feed([0x1b]) == [])

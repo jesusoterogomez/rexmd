@@ -49,6 +49,14 @@ public struct DebugState: Codable, Equatable {
   public var longestDragFrameMs: Double = 0
   /// Frames while a selection drag was in progress, and how many of them took over 4 ms.
   public var dragFrames: [Int] = [0, 0]
+  /// What the bar says about copying (`Copying…`, `Copied`); nil for nothing.
+  public var barStatus: String? = nil
+  /// Tiles made by redrawing only their changed rows, and tiles drawn whole.
+  public var tilesPartialWhole: [Int] = [0, 0]
+  /// Milliseconds from the last Cmd-C to its text on the pasteboard.
+  public var lastCopyMs: Double? = nil
+  /// Whether the viewer has asked for the text I-beam pointer.
+  public var pointerIsText: Bool = false
 
   public init(
     mode: String, offset: Double, pageHeightPx: Int, widthPx: Int, tiles: Int, nativeEvents: Int, tooSmall: Bool,

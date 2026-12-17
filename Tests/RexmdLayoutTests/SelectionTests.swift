@@ -125,14 +125,116 @@ import Testing
     #expect(text == "Title\n\n- item one\n- item two")
   }
 
-  @Test func sourceLinesCoverTheInnermostBlocksAtTheEnds() {
-    let page = preview("# Title\n\npara one\nstill one\n\n- a\n- b\n- c\n")
-    let one = range(of: "one", in: page)
-    #expect(page.sourceLines(for: one) == 3...4)
-    let b = range(of: "b", in: page)
-    let c = range(of: "c", in: page)
-    #expect(page.sourceLines(for: NSRange(location: b.location, length: c.upperBound - b.location)) == 7...8)
-    #expect(page.sourceLines(for: NSRange(location: 0, length: 0)) == nil)
+  /// The x where the glyph of character `index` starts, from the text container's left edge.
+  func glyphX(_ index: Int, in page: Page) -> CGFloat {
+    let glyphs = page.layoutManager.glyphRange(forCharacterRange: NSRange(location: index, length: 1), actualCharacterRange: nil)
+    return page.layoutManager.boundingRect(forGlyphRange: glyphs, in: page.container).minX
+  }
+
+  func glyphMaxX(_ index: Int, in page: Page) -> CGFloat {
+    let glyphs = page.layoutManager.glyphRange(forCharacterRange: NSRange(location: index, length: 1), actualCharacterRange: nil)
+    return page.layoutManager.boundingRect(forGlyphRange: glyphs, in: page.container).maxX
+  }
+
+  func allGlyphs(_ page: Page) -> NSRange {
+    page.layoutManager.glyphRange(forCharacterRange: NSRange(location: 0, length: page.storage.length), actualCharacterRange: nil)
+  }
+
+  @Test func theHighlightEndsAtEachLinesLastSelectedGlyph() {
+    let page = preview("Short line.\n\nAnother short one.\n\nEnd here")
+    let start = range(of: "Short", in: page).location
+    let end = range(of: "End", in: page).upperBound
+    page.selection = NSRange(location: start, length: end - start)
+    let rects = page.selectionRects(in: allGlyphs(page))
+    let lastOfFirst = range(of: "line.", in: page).upperBound - 1
+    let lastOfSecond = range(of: "one.", in: page).upperBound - 1
+    // One rect per line: the two text lines end at their last glyph, never at the container's edge.
+    #expect(rects.count == 3)
+    #expect(abs(rects[0].maxX - glyphMaxX(lastOfFirst, in: page)) < 0.5)
+    #expect(abs(rects[1].maxX - glyphMaxX(lastOfSecond, in: page)) < 0.5)
+    #expect(rects.allSatisfy { $0.maxX < page.container.size.width / 2 })
+    #expect(abs(rects[2].maxX - glyphMaxX(end - 1, in: page)) < 0.5)
+  }
+
+  @Test func aBlankLineInsideTheSelectionGetsASmallMark() {
+    let page = raw("first\n\nthird")
+    let start = range(of: "first", in: page).location
+    let end = range(of: "third", in: page).upperBound
+    page.selection = NSRange(location: start, length: end - start)
+    let rects = page.selectionRects(in: allGlyphs(page))
+    #expect(rects.count == 3)
+    #expect(rects[1].width > 0 && rects[1].width <= page.typography.px(4) + 0.5)
+  }
+
+  @Test func rawLineNumbersAreNeverHighlightedNorCopied() {
+    // Long enough lines to wrap at this width, and enough lines for two-digit numbers.
+    let long = String(repeating: "wrapping words ", count: 30)
+    let source = (1...12).map { "line \($0) \($0 == 5 ? long : "")" }.joined(separator: "\n")
+    let page = raw(source)
+    let textX = glyphX(range(of: "line 1 ", in: page).location, in: page)
+    func check(_ selection: NSRange) {
+      page.selection = selection
+      let rects = page.selectionRects(in: allGlyphs(page))
+      #expect(!rects.isEmpty)
+      #expect(rects.allSatisfy { $0.minX >= textX - 0.5 })
+      let text = page.plainText(for: selection)
+      #expect(!text.split(separator: "\n").contains { $0.first?.isNumber == true })
+    }
+    // A drag from the gutter of line 3 to the gutter of line 11, as the hit test gives it.
+    let y3 = center(ofCharacter: range(of: "line 3", in: page).location, in: page).y
+    let y11 = center(ofCharacter: range(of: "line 11", in: page).location, in: page).y
+    let a = page.characterIndex(atX: 0, y: y3), b = page.characterIndex(atX: 0, y: y11)
+    #expect(a == range(of: "line 3", in: page).location)
+    check(NSRange(location: a, length: b - a))
+    // The whole text, as select-all clamps it, numbers and all.
+    check(NSRange(location: 0, length: page.storage.length))
+    // A triple click on the wrapped line.
+    check(page.range(of: .paragraph, at: range(of: "wrapping", in: page).location))
+    #expect(page.plainText(for: NSRange(location: 0, length: page.storage.length)).hasPrefix("line 1 \nline 2"))
+  }
+
+  @Test func keyboardStepsMoveTheFocusLikeATextView() {
+    let page = preview("Hello wonderful world\n\nSecond paragraph here\nwith a second line")
+    var goal: Double?
+    let w = range(of: "wonderful", in: page)
+    #expect(page.moved(w.location, by: .characterForward, goalX: &goal) == w.location + 1)
+    #expect(page.moved(w.location, by: .characterBackward, goalX: &goal) == w.location - 1)
+    #expect(page.moved(w.location, by: .wordForward, goalX: &goal) == w.upperBound)
+    #expect(page.moved(w.upperBound, by: .wordBackward, goalX: &goal) == w.location)
+    #expect(page.moved(w.location + 2, by: .lineStart, goalX: &goal) == 0)
+    #expect(page.moved(w.location + 2, by: .lineEnd, goalX: &goal) == range(of: "world", in: page).upperBound)
+    let second = range(of: "Second", in: page).location
+    #expect(page.moved(second + 3, by: .paragraphStart, goalX: &goal) == second)
+    #expect(page.moved(second, by: .paragraphStart, goalX: &goal) < second)
+    // The soft break joins both source lines into one paragraph.
+    #expect(page.moved(second, by: .paragraphEnd, goalX: &goal) == range(of: "second line", in: page).upperBound)
+    #expect(page.moved(5, by: .documentStart, goalX: &goal) == 0)
+    #expect(page.moved(5, by: .documentEnd, goalX: &goal) == Page.documentEnd)
+    // Down a line and back up keeps the horizontal position.
+    let down = page.moved(w.location + 2, by: .lineDown, goalX: &goal)
+    #expect(goal != nil)
+    #expect(down > w.upperBound)
+    #expect(page.moved(down, by: .lineUp, goalX: &goal) == w.location + 2)
+    _ = page.moved(down, by: .characterForward, goalX: &goal)
+    #expect(goal == nil)
+  }
+
+  @Test func rawKeyboardStepsSkipTheLineNumbers() {
+    let page = raw("ab\ncd")
+    var goal: Double?
+    let c = range(of: "cd", in: page).location
+    // Left from the start of line 2's text goes to the end of line 1, right from there back again.
+    #expect(page.moved(c, by: .characterBackward, goalX: &goal) == range(of: "ab", in: page).upperBound)
+    #expect(page.moved(range(of: "ab", in: page).upperBound, by: .characterForward, goalX: &goal) == c)
+    #expect(page.moved(c + 1, by: .lineStart, goalX: &goal) == c)
+    #expect(page.documentStart == range(of: "ab", in: page).location)
+  }
+
+  @Test func aSelectionToTheDocumentEndIsClampedToTheBuiltText() {
+    let page = preview("one\n\ntwo")
+    page.selection = NSRange(location: 0, length: Page.documentEnd)
+    #expect(page.plainText(for: page.selection!) == "one\ntwo")
+    #expect(!page.selectionRects(in: allGlyphs(page)).isEmpty)
   }
 
   @Test func aDragRedrawsOnlyTheLinesTheHeadCrossed() {

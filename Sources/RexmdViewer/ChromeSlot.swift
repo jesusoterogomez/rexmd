@@ -35,14 +35,19 @@ public struct BarSpec: Equatable, Sendable {
   public var mode: ViewMode
   public var theme: Theme
   public var scale: Double
+  /// A short note shown just left of the toggle, such as `Copied`; nil for none.
+  public var status: String?
 
-  public init(widthPx: Int, heightPx: Int, path: String, mode: ViewMode, theme: Theme, scale: Double) {
+  public init(
+    widthPx: Int, heightPx: Int, path: String, mode: ViewMode, theme: Theme, scale: Double, status: String? = nil
+  ) {
     self.widthPx = widthPx
     self.heightPx = heightPx
     self.path = path
     self.mode = mode
     self.theme = theme
     self.scale = scale
+    self.status = status
   }
 }
 

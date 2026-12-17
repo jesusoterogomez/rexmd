@@ -1,4 +1,6 @@
 import Foundation
+import RexmdLayout
+import RexmdTerminal
 
 /// Counts presses in a run: a press within `interval` seconds and `slopPx` pixels of the previous one adds to its
 /// count, up to 3 (a triple click); a fourth starts again at 1.
@@ -40,6 +42,63 @@ public struct SelectionDrag: Equatable, Sendable {
     let start = min(anchor.location, head.location), end = max(anchor.upperBound, head.upperBound)
     return end > start ? NSRange(location: start, length: end - start) : nil
   }
+
+  /// The selection's fixed end and moving end as boundaries, for the keyboard to carry on from: the far side of the
+  /// pressed unit stays, the pointer's side moves.
+  public var ends: (anchor: Int, focus: Int) {
+    if head.location < anchor.location { return (anchor.upperBound, head.location) }
+    return (anchor.location, max(anchor.upperBound, head.upperBound))
+  }
+}
+
+/// The characters between boundaries `anchor` and `focus`, in either order; nil when they are equal.
+public func selectionRange(anchor: Int, focus: Int) -> NSRange? {
+  let start = min(anchor, focus), end = max(anchor, focus)
+  return end > start ? NSRange(location: start, length: end - start) : nil
+}
+
+/// What a key does to the selection.
+public enum SelectionKeyCommand: Equatable, Sendable {
+  /// Move the focus end, keeping the anchor.
+  case extend(SelectionStep)
+  case selectAll, copy, clear
+}
+
+/// The selection command for `key`, the standard macOS set: Shift with the arrows extends by character or line, with
+/// Option by word or paragraph, with Cmd to the line's or the document's ends; Cmd-A selects all, Cmd-C copies, Escape
+/// clears. Nil for every other key, including the unmodified arrows, which scroll.
+public func selectionKeyCommand(_ key: Key) -> SelectionKeyCommand? {
+  switch key {
+  case .command("a"): return .selectAll
+  case .command("c"): return .copy
+  case .escape: return .clear
+  case .modifiedArrow(let arrow, shift: true, let option, let command):
+    let step: SelectionStep
+    switch (arrow, command, option) {
+    case (.left, true, _): step = .lineStart
+    case (.right, true, _): step = .lineEnd
+    case (.up, true, _): step = .documentStart
+    case (.down, true, _): step = .documentEnd
+    case (.left, false, true): step = .wordBackward
+    case (.right, false, true): step = .wordForward
+    case (.up, false, true): step = .paragraphStart
+    case (.down, false, true): step = .paragraphEnd
+    case (.left, false, false): step = .characterBackward
+    case (.right, false, false): step = .characterForward
+    case (.up, false, false): step = .lineUp
+    case (.down, false, false): step = .lineDown
+    }
+    return .extend(step)
+  default: return nil
+  }
+}
+
+/// The scroll offset that brings a line from page position `top` to `bottom` into a view `viewHeight` tall at
+/// `offset`, with `margin` to spare where it can; nil when the line is in view already.
+public func offsetRevealing(top: Double, bottom: Double, offset: Double, viewHeight: Double, margin: Double) -> Double? {
+  if top < offset { return max(0, top - margin) }
+  if bottom > offset + viewHeight { return bottom + margin - viewHeight }
+  return nil
 }
 
 /// How far the view moves in one frame while a selection drag holds the pointer `pointerY` (pane pixels) outside the
@@ -58,28 +117,10 @@ public func autoscrollStep(pointerY: Int, viewTop: Int, viewBottom: Int, maxStep
   return distance < 0 ? -magnitude : magnitude
 }
 
-/// Lines `lines` (1-based, inclusive) of `source`, joined with `\n`. Lines end at `\n`, `\r\n` or `\r`, as the parser
-/// ends them; lines past the end are left out.
-public func sourceText(lines: ClosedRange<Int>, of source: String) -> String {
-  var result: [Substring] = []
-  var number = 1
-  var start = source.startIndex
-  var index = source.startIndex
-  func endLine(at end: String.Index) {
-    if lines.contains(number) { result.append(source[start..<end]) }
-    number += 1
-  }
-  // `\r\n` is a single `Character` in Swift, so one comparison covers all three endings.
-  while index < source.endIndex, number <= lines.upperBound {
-    let character = source[index]
-    if character == "\n" || character == "\r" || character == "\r\n" {
-      endLine(at: index)
-      index = source.index(after: index)
-      start = index
-    } else {
-      index = source.index(after: index)
-    }
-  }
-  if number <= lines.upperBound, start < source.endIndex { endLine(at: source.endIndex) }
-  return result.joined(separator: "\n")
+/// What the bar says about copying: `Copying…` while a copy waits for the rest of the document to be built, `Copied`
+/// for `shownSeconds` after the last copy that put text on the pasteboard, else nothing.
+public func copyStatus(isCopying: Bool, copiedAt: Double?, now: Double, shownSeconds: Double = 1.5) -> String? {
+  if isCopying { return "Copying…" }
+  if let copiedAt, now >= copiedAt, now - copiedAt < shownSeconds { return "Copied" }
+  return nil
 }

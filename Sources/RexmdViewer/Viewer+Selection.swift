@@ -2,43 +2,82 @@ import AppKit
 import RexmdLayout
 import RexmdTerminal
 
-/// The viewer's selection state: the click run, the drag in progress, and the last copy.
+/// The viewer's selection state: its ends, the click run, the drag in progress, and copying.
 struct SelectionTracker {
+  /// The page the selection is on; it ends when another page is shown.
+  weak var page: Page?
+  /// The selection's fixed end and moving end, as character boundaries (`Page.documentEnd` for the end of the
+  /// document). Equal when nothing is selected.
+  var anchor = 0, focus = 0
+  /// The page x that Shift-Up and Shift-Down keep; nil after any other move.
+  var goalX: Double?
   var clicks = ClickCounter()
   /// The drag in progress, while the left button is held after a press on the page.
   var drag: SelectionDrag?
   /// The unit the drag grows by: characters, words (double click) or paragraphs (triple click).
   var unit = SelectionUnit.character
-  /// The page the drag selects on; a drag ends when another page is shown.
-  weak var page: Page?
   /// Where the pointer last was during the drag, in pane pixels, for scrolling while it is outside the page area.
   var pointer: (x: Int, y: Int)?
+  /// Whether the viewer has set the pointer to the text I-beam.
+  var pointerIsText = false
+  /// A copy waiting for the rest of the document to be built, and the page it is on.
+  var pendingCopy: NSRange?
+  /// Copies whose plain text is being made off the main thread.
+  var copiesInFlight = 0
+  /// When text last went on the pasteboard, for the bar's `Copied`.
+  var copiedAt: Double?
   /// The text of the last copy, for the debug state.
   var lastCopy: String?
-  /// The longest frame while a drag was in progress, in seconds, for the debug state.
+  /// How long the last copy took from the key to the pasteboard, in seconds, for the debug state.
+  var lastCopySeconds: Double?
+  var copyRequestedAt: Double?
+  /// The pasteboard copies go to: the general one, or the one `REXMD_PASTEBOARD` names (for tests).
+  let pasteboard: NSPasteboard = ProcessInfo.processInfo.environment["REXMD_PASTEBOARD"].map {
+    NSPasteboard(name: NSPasteboard.Name($0))
+  } ?? .general
+  /// The longest frame while a drag was in progress, in seconds, and the count of such frames and of those over 4 ms.
   var longestDragFrame = 0.0
-  /// Frames while a drag was in progress, and those of them that took over 4 ms, for the debug state.
   var dragFrames = 0
   var slowDragFrames = 0
 }
 
+/// What a key did to the selection.
+enum SelectionKeyOutcome {
+  /// Not a selection key.
+  case notMine
+  /// Handled.
+  case done
+  /// Handled; then do what this key does, as the selection's focus went to the document's end.
+  case then(Key)
+}
+
 extension DebugState {
-  /// Adds `viewer`'s selection, last copy and longest drag frame.
-  @MainActor mutating func addSelection(_ viewer: Viewer) {
+  /// Adds `viewer`'s selection, copying and drag measurements.
+  @MainActor mutating func addSelection(_ viewer: Viewer, at t: Double) {
     selection = viewer.activePage?.selection.map { [$0.location, $0.length] }
     copiedText = viewer.selecting.lastCopy
     longestDragFrameMs = (viewer.selecting.longestDragFrame * 1000 * 100).rounded() / 100
     dragFrames = [viewer.selecting.dragFrames, viewer.selecting.slowDragFrames]
+    barStatus = viewer.copyStatus(at: t)
+    tilesPartialWhole = [viewer.tilePainter.partialCount, viewer.tilePainter.wholeCount]
+    lastCopyMs = viewer.selecting.lastCopySeconds.map { ($0 * 1000).rounded() }
+    pointerIsText = viewer.selecting.pointerIsText
   }
 }
 
-/// Selecting text with the mouse and copying it.
+/// Selecting text with the mouse and the keyboard, and copying it.
 extension Viewer {
   /// The page area's top and bottom, in pane pixels.
   private var pageArea: (top: Int, bottom: Int)? {
     guard let geometry else { return nil }
     let top = (geometry.firstPageRow - 1) * geometry.cellHeightPx
     return (top, top + geometry.viewHeightPx)
+  }
+
+  /// The shown page's selection ends, or nil when it has none.
+  private var currentEnds: (page: Page, anchor: Int, focus: Int)? {
+    guard let page = activePage, page === selecting.page, page.selection != nil else { return nil }
+    return (page, selecting.anchor, selecting.focus)
   }
 
   /// The character boundary under pane position (`x`, `y`), with `y` kept inside the page area.
@@ -48,13 +87,22 @@ extension Viewer {
     return page.characterIndex(atX: Double(x), y: scroll.offset.rounded() + Double(viewY))
   }
 
+  // MARK: Mouse
+
   /// A press that missed the bar and the scrollbar: starts selecting on the page when it is in the page area. A single
   /// click clears any selection and starts a new one at the pointer; a double click selects the word, a triple click
-  /// the paragraph.
-  func selectionPress(x: Int, y: Int, at t: Double) {
+  /// the paragraph; a Shift-click extends the selection to the pointer.
+  func selectionPress(x: Int, y: Int, shift: Bool, at t: Double) {
     guard let page = activePage, let area = pageArea, y >= area.top, y < area.bottom,
       let index = characterIndex(on: page, x: x, y: y)
     else { return }
+    selecting.goalX = nil
+    if shift, let ends = currentEnds {
+      selecting.unit = .character
+      startDrag(on: page, x: x, y: y, drag: SelectionDrag(
+        anchor: NSRange(location: ends.anchor, length: 0), head: NSRange(location: index, length: 0)))
+      return
+    }
     let unit: SelectionUnit =
       switch selecting.clicks.press(x: x, y: y, at: t) {
       case 1: .character
@@ -63,10 +111,14 @@ extension Viewer {
       }
     let pressed = page.range(of: unit, at: index)
     selecting.unit = unit
-    selecting.page = page
+    startDrag(on: page, x: x, y: y, drag: SelectionDrag(anchor: pressed, head: pressed))
+  }
+
+  private func startDrag(on page: Page, x: Int, y: Int, drag: SelectionDrag) {
     selecting.pointer = (x, y)
-    selecting.drag = SelectionDrag(anchor: pressed, head: pressed)
-    select(selecting.drag?.range, on: page)
+    selecting.drag = drag
+    setPointer(text: true)
+    setSelection(drag, on: page)
   }
 
   /// Moves the drag's head to the pointer. Returns false when no selection drag is in progress.
@@ -77,18 +129,20 @@ extension Viewer {
       return false
     }
     selecting.pointer = (x, y)
-    extendSelection(on: page, x: x, y: y)
+    extendDrag(on: page, x: x, y: y)
     return true
   }
 
   func endSelectionDrag() {
     selecting.drag = nil
     selecting.pointer = nil
+    setPointer(text: false)
   }
 
   /// While a drag holds the pointer above or below the page area, scrolls the view a step and extends the selection to
-  /// the text now at the edge. Called once a frame.
+  /// the text now at the edge; also carries on a copy waiting for the document to be built. Called once a frame.
   func stepSelectionAutoscroll() {
+    stepPendingCopy()
     guard selecting.drag != nil, let pointer = selecting.pointer, let area = pageArea, let page = selecting.page,
       page === activePage
     else { return }
@@ -99,7 +153,7 @@ extension Viewer {
     guard scroll.offset != before else { return }
     // The reader moved the view: it is their place now.
     readerPlace.forget()
-    extendSelection(on: page, x: pointer.x, y: pointer.y)
+    extendDrag(on: page, x: pointer.x, y: pointer.y)
   }
 
   /// Records how long a frame took while a drag was in progress.
@@ -111,64 +165,158 @@ extension Viewer {
     if took > 0.004 { selecting.slowDragFrames += 1 }
   }
 
-  private func extendSelection(on page: Page, x: Int, y: Int) {
+  private func extendDrag(on page: Page, x: Int, y: Int) {
     guard var drag = selecting.drag, let index = characterIndex(on: page, x: x, y: y) else { return }
     let head = page.range(of: selecting.unit, at: index)
     guard head != drag.head else { return }
     drag.head = head
     selecting.drag = drag
-    select(drag.range, on: page)
+    setSelection(drag, on: page)
   }
 
-  /// Keys for the selection: `y` and Cmd-C copy it as plain text, `Y` copies its Markdown source, Escape clears it.
-  /// Returns true when the key was one of these.
-  func handleSelectionKey(_ key: Key) -> Bool {
-    switch key {
-    case .char("y"), .command("c"):
-      copySelection(asSource: false)
-      return true
-    case .char("Y"):
-      copySelection(asSource: true)
-      return true
-    case .escape:
-      guard activePage?.selection != nil else { return false }
+  /// The text I-beam while a selection drag is in progress, the default pointer otherwise (OSC 22).
+  private func setPointer(text: Bool) {
+    guard selecting.pointerIsText != text else { return }
+    selecting.pointerIsText = text
+    terminal.write(TerminalModes.pointerShape(text ? .text : .default))
+  }
+
+  // MARK: Keys
+
+  /// Keys for the selection (`selectionKeyCommand`): Shift with the arrows extends it, Cmd-A selects all, Cmd-C copies,
+  /// Escape clears.
+  func handleSelectionKey(_ key: Key) -> SelectionKeyOutcome {
+    guard let command = selectionKeyCommand(key) else { return .notMine }
+    switch command {
+    case .copy:
+      copySelection()
+    case .clear:
+      guard activePage?.selection != nil else { return .notMine }
       clearSelection()
-      return true
-    default:
-      return false
+    case .selectAll:
+      guard let page = activePage else { return .done }
+      selecting.goalX = nil
+      setEnds(on: page, anchor: page.documentStart, focus: Page.documentEnd)
+    case .extend(let step):
+      guard let page = activePage else { return .done }
+      var ends = currentEnds.map { ($0.anchor, $0.focus) } ?? {
+        // No selection: start from the top-left of the text in view.
+        let origin = characterIndex(on: page, x: 0, y: pageArea?.top ?? 0) ?? 0
+        selecting.goalX = nil
+        return (origin, origin)
+      }()
+      ends.1 = page.moved(ends.1, by: step, goalX: &selecting.goalX)
+      setEnds(on: page, anchor: ends.0, focus: ends.1)
+      if ends.1 >= Page.documentEnd { return .then(.end) }
+      reveal(ends.1, on: page)
     }
+    return .done
+  }
+
+  /// Scrolls the view, animated, to show the line holding boundary `index`.
+  private func reveal(_ index: Int, on page: Page) {
+    guard let geometry, let line = page.lineExtent(at: index),
+      let target = offsetRevealing(
+        top: line.top, bottom: line.bottom, offset: scroll.clampedOffset, viewHeight: Double(geometry.viewHeightPx),
+        margin: Double(geometry.cellHeightPx))
+    else { return }
+    cancelMotion()
+    scroll.jump(to: target, animated: true)
   }
 
   /// Clears the shown page's selection and ends any drag.
   func clearSelection() {
     endSelectionDrag()
+    selecting.pendingCopy = nil
     guard let page = activePage, page.selection != nil else { return }
-    select(nil, on: page)
+    selecting.goalX = nil
+    setEnds(on: page, anchor: selecting.focus, focus: selecting.focus)
   }
 
-  /// Sets `page`'s selection and marks the tiles whose pixels change for redrawing.
-  private func select(_ range: NSRange?, on page: Page) {
+  // MARK: Model
+
+  private func setSelection(_ drag: SelectionDrag, on page: Page) {
+    let ends = drag.ends
+    setEnds(on: page, anchor: ends.anchor, focus: ends.focus)
+  }
+
+  /// Sets the selection's ends on `page` and marks the tiles whose pixels change for redrawing.
+  private func setEnds(on page: Page, anchor: Int, focus: Int) {
+    selecting.page = page
+    selecting.anchor = anchor
+    selecting.focus = focus
     let old = page.selection
-    let new = range.flatMap { $0.length > 0 ? $0 : nil }
+    let new = selectionRange(anchor: anchor, focus: focus)
     guard old != new, let pageIndex = pages.firstIndex(where: { $0 === page }) else { return }
     page.selection = new
     invalidate(page.selectionChangeRects(from: old, to: new), pageIndex: pageIndex)
   }
 
-  /// Writes the selection to the macOS pasteboard: as shown, or as the Markdown source lines it comes from.
-  private func copySelection(asSource: Bool) {
+  // MARK: Copying
+
+  /// What the bar shows about copying at time `t`.
+  func copyStatus(at t: Double) -> String? {
+    RexmdViewer.copyStatus(
+      isCopying: selecting.pendingCopy != nil || selecting.copiesInFlight > 0, copiedAt: selecting.copiedAt, now: t)
+  }
+
+  /// Puts the selection on the pasteboard as plain text. A selection reaching past the built text waits for the rest
+  /// to be built, a few milliseconds a frame (`stepPendingCopy`), while the bar says `Copying…`.
+  private func copySelection() {
     guard let page = activePage, let range = page.selection else { return }
-    let text: String
-    if asSource {
-      guard let lines = page.sourceLines(for: range) else { return }
-      text = sourceText(lines: lines, of: document.source)
-    } else {
-      text = page.plainText(for: range)
+    selecting.copyRequestedAt = monotonicSeconds()
+    if range.upperBound > page.builtCharacters, !page.isFullyBuilt {
+      selecting.page = page
+      selecting.pendingCopy = range
+      return
     }
+    makeCopy(page.plainTextJob(for: range))
+  }
+
+  /// Builds more of the page a copy waits for, and copies once it is whole.
+  private func stepPendingCopy() {
+    guard let range = selecting.pendingCopy else { return }
+    guard let page = selecting.page, page === activePage else {
+      selecting.pendingCopy = nil
+      return
+    }
+    guard page.continueBuilding(budget: Self.copyBuildBudget) else { return }
+    selecting.pendingCopy = nil
+    makeCopy(page.plainTextJob(for: range))
+  }
+
+  /// The building a waiting copy does per frame.
+  static let copyBuildBudget = Duration.milliseconds(4)
+  /// Selections longer than this many characters get their plain text made off the main thread.
+  static let copyOffMainCharacters = 50_000
+
+  /// Makes the plain text of `job` and puts it on the pasteboard: at once for a short selection, off the main thread
+  /// for a long one (the bar says `Copying…` meanwhile).
+  private func makeCopy(_ job: PlainTextJob) {
+    guard job.count > Self.copyOffMainCharacters else {
+      finishCopy(job.run())
+      return
+    }
+    selecting.copiesInFlight += 1
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let text = job.run()
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+          guard let self else { return }
+          self.selecting.copiesInFlight -= 1
+          self.finishCopy(text)
+        }
+      }
+    }
+  }
+
+  private func finishCopy(_ text: String) {
     guard !text.isEmpty else { return }
-    let pasteboard = NSPasteboard.general
-    pasteboard.clearContents()
-    pasteboard.setString(text, forType: .string)
-    selecting.lastCopy = text
+    selecting.pasteboard.clearContents()
+    selecting.pasteboard.setString(text, forType: .string)
+    let now = monotonicSeconds()
+    selecting.copiedAt = now
+    selecting.lastCopy = text.count > 2000 ? "\(text.prefix(200))… (\(text.count) characters)" : text
+    selecting.lastCopySeconds = selecting.copyRequestedAt.map { now - $0 }
   }
 }

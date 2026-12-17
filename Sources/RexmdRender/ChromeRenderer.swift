@@ -26,7 +26,7 @@ public enum ChromeRenderer {
   /// The image is premultiplied RGBA; `straightRGBA(_:)` gives the bytes to transmit. `widthPx` and the bar's height
   /// must be positive.
   public static func bar(
-    layout: ChromeLayout, widthPx: Int, path: String, mode: ViewMode, theme: Theme, scale: Double
+    layout: ChromeLayout, widthPx: Int, path: String, mode: ViewMode, theme: Theme, scale: Double, status: String? = nil
   ) -> CGImage {
     precondition(widthPx > 0 && layout.barHeightPx > 0, "a bar has a positive width and height")
     let context = topDownContext(data: nil, widthPx: widthPx, heightPx: layout.barHeightPx)
@@ -44,6 +44,7 @@ public enum ChromeRenderer {
       let clip = CGRect(x: layout.pathLeftPx, y: 0, width: layout.pathMaxWidthPx, height: layout.barHeightPx)
       draw(shown, at: CGPoint(x: box.minX, y: baseline(of: font, in: box)), clip: clip, context: context)
     }
+    if let status { drawStatus(status, layout: layout, theme: theme, scale: scale, rowsAbove: rowsAbove, context: context) }
 
     let control = layout.rawSegment.union(layout.previewSegment)
     guard control.width > 0, control.height > 0 else { return image(of: context) }
@@ -72,6 +73,23 @@ public enum ChromeRenderer {
     context.setLineWidth(1)
     context.strokePath()
     return image(of: context)
+  }
+
+  /// A bar's status note (`Copied`): 11 pt medium in `accent`, ending 8 pt left of the toggle, on the background, so
+  /// it covers the end of a long path rather than moving anything.
+  private static func drawStatus(
+    _ status: String, layout: ChromeLayout, theme: Theme, scale: Double, rowsAbove: Int, context: CGContext
+  ) {
+    let font = systemFont(points: 11, scale: scale)
+    let label = line(status, font: font, color: srgb(theme.accent.r, theme.accent.g, theme.accent.b))
+    let gap = (8 * scale).rounded()
+    let right = layout.rawSegment.minX - gap
+    let labelWidth = width(of: label)
+    let box = CGRect(x: right - labelWidth, y: 0, width: labelWidth, height: CGFloat(rowsAbove))
+    guard box.minX >= CGFloat(layout.pathLeftPx), box.height > 0 else { return }
+    context.setFillColor(srgb(theme.background.r, theme.background.g, theme.background.b))
+    context.fill(box.insetBy(dx: -gap, dy: 0).intersection(CGRect(x: 0, y: 0, width: layout.rawSegment.minX, height: box.height)))
+    draw(label, at: CGPoint(x: box.minX.rounded(), y: baseline(of: font, in: box)), clip: box.insetBy(dx: -1, dy: 0), context: context)
   }
 
   /// The bytes of `image` to transmit to the terminal: RGBA, top row first, four bytes per pixel, with straight (not

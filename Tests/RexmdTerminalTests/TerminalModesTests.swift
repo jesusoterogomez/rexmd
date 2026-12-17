@@ -9,6 +9,13 @@ import Testing
     #expect(sgr.upperBound <= pixels.lowerBound)
   }
 
+  @Test func shiftClickReachesTheViewerAndThePointerIsResetOnLeaving() {
+    #expect(TerminalModes.enter.contains("\u{1b}[>1s"))
+    #expect(TerminalModes.leave.contains("\u{1b}[>0s"))
+    #expect(TerminalModes.pointerShape(.text) == "\u{1b}]22;text\u{1b}\\")
+    #expect(TerminalModes.leave.contains(TerminalModes.pointerShape(.default)))
+  }
+
   @Test func bracketedPasteIsOnWhileTheViewerRuns() {
     #expect(TerminalModes.enter.contains("\u{1b}[?2004h"))
     #expect(TerminalModes.leave.contains("\u{1b}[?2004l"))

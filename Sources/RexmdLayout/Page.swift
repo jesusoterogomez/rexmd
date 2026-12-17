@@ -187,8 +187,20 @@ public final class Page {
     isFullyBuilt && laidCharacters >= storage.length
   }
 
-  /// Whether every unit is built and in the text.
-  private var isFullyBuilt: Bool { builder.nextUnitFirstLine == nil && pendingThroughLine == nil }
+  /// Whether every unit is built and in the text, so the text is whole though perhaps not laid out.
+  public var isFullyBuilt: Bool { builder.nextUnitFirstLine == nil && pendingThroughLine == nil }
+
+  /// Builds more of the text, without laying it out, for about `budget`: units are built until the budget is spent and
+  /// added to the text once `appendLines` source lines of them wait or none is left. Returns true once the text is whole.
+  /// For copying a selection that runs past the built text without blocking the run loop.
+  @discardableResult public func continueBuilding(budget: Duration) -> Bool {
+    let deadline = ContinuousClock().now.advanced(by: budget)
+    if builder.nextUnitFirstLine != nil { buildUnits(startingAtOrBefore: nil, until: deadline) }
+    if let pending = pendingThroughLine, builder.nextUnitFirstLine == nil || pending - builtThroughLine >= Self.appendLines {
+      appendBuiltUnits()
+    }
+    return isFullyBuilt
+  }
 
   /// Lays out the page from the top until the text reaches page position `y`, or to the end for `.infinity`.
   /// Runs synchronously with no time bound; a target far below the laid-out part costs layout of everything

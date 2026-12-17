@@ -9,8 +9,12 @@ public struct RGB: Equatable, Sendable {
   }
 }
 
+public enum Arrow: Equatable, Sendable { case up, down, left, right }
+
 public enum Key: Equatable, Sendable {
-  case char(Character), up, down, pageUp, pageDown, home, end, escape, enter
+  case char(Character), up, down, left, right, pageUp, pageDown, home, end, escape, enter
+  /// An arrow key pressed with Shift, Option or Cmd, or several of them, and not Ctrl.
+  case modifiedArrow(Arrow, shift: Bool, option: Bool, command: Bool)
   /// A key pressed with Cmd and no other modifier.
   case command(Character)
   /// A letter pressed with Ctrl and no other modifier, as its lowercase letter. Under the kitty keyboard protocol any
@@ -25,11 +29,14 @@ public struct MouseEvent: Equatable, Sendable {
   /// 0-based pixel position, never negative. During a drag it can go past the
   /// pane's right or bottom edge, so callers must bounds-check.
   public var xPx, yPx: Int
+  /// Whether Shift was held, for a press, release or move.
+  public var shift: Bool
 
-  public init(kind: MouseKind, xPx: Int, yPx: Int) {
+  public init(kind: MouseKind, xPx: Int, yPx: Int, shift: Bool = false) {
     self.kind = kind
     self.xPx = xPx
     self.yPx = yPx
+    self.shift = shift
   }
 }
 
@@ -251,10 +258,22 @@ public struct InputParser {
     return (.key(.char(Character(scalar))), length)
   }
 
+  private static func arrow(_ final: UInt8) -> Arrow? {
+    switch final {
+    case UInt8(ascii: "A"): .up
+    case UInt8(ascii: "B"): .down
+    case UInt8(ascii: "C"): .right
+    case UInt8(ascii: "D"): .left
+    default: nil
+    }
+  }
+
   private static func cursorKey(_ final: UInt8) -> Key? {
     switch final {
     case UInt8(ascii: "A"): .up
     case UInt8(ascii: "B"): .down
+    case UInt8(ascii: "C"): .right
+    case UInt8(ascii: "D"): .left
     case UInt8(ascii: "H"): .home
     case UInt8(ascii: "F"): .end
     default: nil
@@ -312,8 +331,11 @@ public struct InputParser {
       default: return nil
       }
     case (nil, _):
-      guard param(0, 1) == 1, modifiers() == 0 else { return nil }
-      return cursorKey(final).map { .key($0) }
+      guard param(0, 1) == 1, let mods = modifiers() else { return nil }
+      if mods == 0 { return cursorKey(final).map { .key($0) } }
+      // Shift 1, alt 2, ctrl 4, super 8: arrows with any of shift, alt and super, without ctrl.
+      guard mods & 4 == 0, let arrow = arrow(final) else { return nil }
+      return .key(.modifiedArrow(arrow, shift: mods & 1 != 0, option: mods & 2 != 0, command: mods & 8 != 0))
     default:
       return nil
     }
@@ -340,7 +362,8 @@ public struct InputParser {
       guard button & 3 == 0 else { return nil }
       kind = released ? .release : .press
     }
-    return MouseEvent(kind: kind, xPx: max(0, x - 1), yPx: max(0, y - 1))
+    let shift = button & 64 == 0 && button & 4 != 0
+    return MouseEvent(kind: kind, xPx: max(0, x - 1), yPx: max(0, y - 1), shift: shift)
   }
 
   /// A kitty keyboard protocol `CSI code ; modifiers u` key.

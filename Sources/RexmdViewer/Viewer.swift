@@ -54,6 +54,8 @@ import RexmdTerminal
   private var drag = ScrollbarDrag()
   /// Selecting text and copying it (Viewer+Selection.swift).
   var selecting = SelectionTracker()
+  /// Makes tiles, redrawing only their changed rows when it can (TilePainter.swift).
+  let tilePainter = TilePainter()
 
   // What the terminal holds.
   private var cache = TileCache(budgetBytes: Viewer.tileBudgetBytes, tileBytes: 1)
@@ -405,7 +407,7 @@ import RexmdTerminal
 
   /// Ends what moves the view on its own (following the end, a pending place): the reader scrolled, so the view is
   /// their place now.
-  private func cancelMotion() {
+  func cancelMotion() {
     scheduler.follower.cancel()
     readerPlace.forget()
     inputSinceLastTick = true
@@ -422,6 +424,7 @@ import RexmdTerminal
   /// Deletes every tile image and forgets what the terminal shows of the page.
   func deleteAllTiles() {
     for id in cache.removeAll() { pending += Kitty.deleteImage(id: id) }
+    tilePainter.removeAll()
     placedTiles = []
     staleTiles = []
     tileRetry.removeAll()
@@ -514,6 +517,7 @@ import RexmdTerminal
   }
 
   func invalidate(_ rects: [CGRect], pageIndex: Int) {
+    tilePainter.markChanged(rects, pageIndex: pageIndex)
     let (stale, deleted) = invalidateTiles(covering: rects, pageIndex: pageIndex, cache: &cache, placed: placedTiles)
     staleTiles.formUnion(stale)
     for id in deleted { pending += Kitty.deleteImage(id: id) }
@@ -591,8 +595,8 @@ import RexmdTerminal
 
     // Chrome.
     let paneWidth = geometry.pane.widthPx
-    show(&bar, .bar, BarSpec(widthPx: paneWidth, heightPx: layout.barHeightPx, path: shownPath, mode: mode, theme: theme, scale: scale), at: t) {
-      ChromeRenderer.bar(layout: layout, widthPx: $0.widthPx, path: $0.path, mode: $0.mode, theme: $0.theme, scale: $0.scale)
+    show(&bar, .bar, BarSpec(widthPx: paneWidth, heightPx: layout.barHeightPx, path: shownPath, mode: mode, theme: theme, scale: scale, status: copyStatus(at: t)), at: t) {
+      ChromeRenderer.bar(layout: layout, widthPx: $0.widthPx, path: $0.path, mode: $0.mode, theme: $0.theme, scale: $0.scale, status: $0.status)
     }
     let progressSpec = layout.progressHeightPx > 0
       ? ProgressSpec(widthPx: paneWidth, heightPx: layout.progressHeightPx, theme: theme) : nil
@@ -678,7 +682,7 @@ import RexmdTerminal
     // counts as a loss so a failing system is not asked every frame.
     guard
       let name = terminal.share(widthPx: widthPx, heightPx: TileRasterizer.tileHeightPx, at: t, fill: { buffer in
-        TileRasterizer.draw(page: page, index: key.index, widthPx: widthPx, into: buffer)
+        tilePainter.paint(page: page, key: key, widthPx: widthPx, into: buffer)
       })
     else {
       if tileRetry.failed(key, at: t) {
@@ -749,7 +753,14 @@ import RexmdTerminal
   }
 
   private func handle(_ key: Key) {
-    if isShowingPage, handleSelectionKey(key) { return }
+    var key = key
+    if isShowingPage {
+      switch handleSelectionKey(key) {
+      case .notMine: break
+      case .done: return
+      case .then(let next): key = next
+      }
+    }
     let rowHeight = Double(geometry?.cellHeightPx ?? 0), viewHeight = Double(geometry?.viewHeightPx ?? 0)
     guard let action = keyAction(key, rowHeightPx: rowHeight, viewHeightPx: viewHeight) else { return }
     if action == .quit { terminal.leaveAndExit() }
@@ -794,7 +805,7 @@ import RexmdTerminal
       case .grabbedThumb:
         cancelMotion()
         scrollbar.noteScroll(at: t)
-      case .missed: selectionPress(x: mouse.xPx, y: mouse.yPx, at: t)
+      case .missed: selectionPress(x: mouse.xPx, y: mouse.yPx, shift: mouse.shift, at: t)
       }
     case .move:
       if let offset = drag.offset(
@@ -855,7 +866,7 @@ import RexmdTerminal
       frameWork: frameWork.summary,
       pane: lastPaneRead.map { "\($0.columns)x\($0.rows) \($0.widthPx)x\($0.heightPx)px" } ?? "",
       waitingFor: waitingFor)
-    state.addSelection(self)
+    state.addSelection(self, at: t)
     debugWriter?.update(state, at: t)
   }
 }

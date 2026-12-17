@@ -1,5 +1,7 @@
 import Foundation
-import RexmdViewer
+import RexmdLayout
+import RexmdTerminal
+@testable import RexmdViewer
 import Testing
 
 @Suite struct SelectionModelTests {
@@ -20,13 +22,54 @@ import Testing
     #expect(drag.range == word)
     drag.head = NSRange(location: 30, length: 4)
     #expect(drag.range == NSRange(location: 10, length: 24))
-    // Backwards: the pressed word stays selected.
+    #expect(drag.ends == (anchor: 10, focus: 34))
+    // Backwards: the pressed word stays selected, and the focus is the pointer's side.
     drag.head = NSRange(location: 2, length: 3)
     #expect(drag.range == NSRange(location: 2, length: 13))
+    #expect(drag.ends == (anchor: 15, focus: 2))
     // A plain click selects nothing.
     let click = NSRange(location: 7, length: 0)
     #expect(SelectionDrag(anchor: click, head: click).range == nil)
     #expect(SelectionDrag(anchor: click, head: NSRange(location: 3, length: 0)).range == NSRange(location: 3, length: 4))
+    #expect(selectionRange(anchor: 9, focus: 4) == NSRange(location: 4, length: 5))
+    #expect(selectionRange(anchor: 4, focus: 4) == nil)
+  }
+
+  @Test func shiftedArrowsCmdAAndCmdCAreSelectionKeys() {
+    func arrow(_ a: Arrow, option: Bool = false, command: Bool = false, shift: Bool = true) -> SelectionKeyCommand? {
+      selectionKeyCommand(.modifiedArrow(a, shift: shift, option: option, command: command))
+    }
+    #expect(arrow(.left) == .extend(.characterBackward) && arrow(.right) == .extend(.characterForward))
+    #expect(arrow(.up) == .extend(.lineUp) && arrow(.down) == .extend(.lineDown))
+    #expect(arrow(.left, option: true) == .extend(.wordBackward) && arrow(.right, option: true) == .extend(.wordForward))
+    #expect(arrow(.up, option: true) == .extend(.paragraphStart) && arrow(.down, option: true) == .extend(.paragraphEnd))
+    #expect(arrow(.left, command: true) == .extend(.lineStart) && arrow(.right, command: true) == .extend(.lineEnd))
+    #expect(arrow(.up, command: true) == .extend(.documentStart) && arrow(.down, command: true) == .extend(.documentEnd))
+    #expect(arrow(.left, command: true, shift: false) == nil)
+    #expect(selectionKeyCommand(.command("a")) == .selectAll)
+    #expect(selectionKeyCommand(.command("c")) == .copy)
+    #expect(selectionKeyCommand(.escape) == .clear)
+    // Plain keys scroll as before; y no longer copies.
+    for key: Key in [.up, .down, .left, .right, .char("j"), .char("G"), .char(" "), .char("y"), .char("Y")] {
+      #expect(selectionKeyCommand(key) == nil)
+    }
+  }
+
+  @Test func theViewScrollsOnlyToBringTheFocusLineIntoView() {
+    #expect(offsetRevealing(top: 100, bottom: 130, offset: 0, viewHeight: 600, margin: 30) == nil)
+    #expect(offsetRevealing(top: 700, bottom: 730, offset: 0, viewHeight: 600, margin: 30) == 160)
+    #expect(offsetRevealing(top: 50, bottom: 80, offset: 200, viewHeight: 600, margin: 30) == 20)
+    #expect(offsetRevealing(top: 10, bottom: 40, offset: 200, viewHeight: 600, margin: 30) == 0)
+  }
+
+  @Test func theBarSaysCopiedForASecondAndAHalf() {
+    #expect(copyStatus(isCopying: false, copiedAt: nil, now: 5) == nil)
+    #expect(copyStatus(isCopying: true, copiedAt: nil, now: 5) == "Copying…")
+    #expect(copyStatus(isCopying: false, copiedAt: 5, now: 5) == "Copied")
+    #expect(copyStatus(isCopying: false, copiedAt: 5, now: 6.49) == "Copied")
+    #expect(copyStatus(isCopying: false, copiedAt: 5, now: 6.5) == nil)
+    // A second copy restarts it.
+    #expect(copyStatus(isCopying: false, copiedAt: 6.4, now: 7.5) == "Copied")
   }
 
   @Test func autoscrollMovesOnlyOutsideThePageArea() {
@@ -37,11 +80,7 @@ import Testing
     #expect(autoscrollStep(pointerY: 5000, viewTop: 30, viewBottom: 600) == 160)
   }
 
-  @Test func sourceTextTakesWholeLinesWhateverTheEndings() {
-    let source = "one\ntwo\r\nthree\rfour"
-    #expect(sourceText(lines: 2...3, of: source) == "two\nthree")
-    #expect(sourceText(lines: 4...9, of: source) == "four")
-    #expect(sourceText(lines: 1...1, of: source) == "one")
-    #expect(sourceText(lines: 2...2, of: "a\n\nb") == "")
+  @Test func changedRowsAreMergedBeforeRedrawing() {
+    #expect(TilePainter.merged([10..<20, 0..<5, 18..<30, 30..<31, 40..<40]) == [0..<5, 10..<31])
   }
 }
