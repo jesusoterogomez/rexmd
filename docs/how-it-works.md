@@ -1,0 +1,79 @@
+# How rexmd works
+
+A Rex pane is always a terminal: there is no web view and no API for a pane's position on screen. rexmd therefore
+draws the page itself, as pixels, and shows them with the kitty graphics protocol.
+
+## From Markdown to pixels
+
+1. **Parse.** `RexmdDocument` runs cmark-gfm (swift-cmark) on the file and turns its tree into blocks, with front matter
+   split off and every block's source lines kept, so a place in the page maps back to a source line.
+2. **Lay out.** `RexmdLayout` builds an attributed string from the blocks and lays it out with TextKit 1
+   (`NSLayoutManager`), in device pixels. The first 2,000 source lines are built when the page is made; the rest is
+   built and laid out in steps of about 1.5 ms between frames, so a large file paints at once and finishes in the
+   background. Positions below the laid-out part are estimates until layout reaches them. Code blocks are highlighted
+   by a vendored highlight.js running in JavaScriptCore on a background queue. The raw view is a second page built
+   from the source lines, with a line-number gutter.
+3. **Rasterize.** `RexmdRender` draws the page as tiles: bands 512 px tall and as wide as the page.
+
+## Tiles in shared memory
+
+Each tile is drawn into a POSIX shared memory object (`/rexmd-<pid>-<n>`) and handed to the terminal with a kitty
+graphics transmit command (`t=s`); the terminal reads the pixels and unlinks the object. A crash handler unlinks any
+object the terminal has not read yet. Uploaded tiles stay in the terminal under their image ids, in a cache of about
+64 MB that evicts the least recently used tile. A tile that changes (a selection, a finished highlight, a decoded
+image) is redrawn from a kept copy of its pixels, drawing only the rows that changed.
+
+## Frames and placements
+
+A timer runs a frame every 8 ms. A frame reads the pane size, runs any layout step that is due, steps the scroll model,
+makes any missing visible tile, and writes one synchronized update (mode 2026), or nothing when nothing changed. The
+view is a set of kitty placements: each one shows a slice of a tile at a row of the pane, shifted by a pixel offset
+inside the cell, so scrolling moves placements and uploads nothing new. Idle frames prepare the next tile above and
+below the view.
+
+The bar (file path, `raw | preview` toggle, progress strip) and the scrollbar are drawn the same way, as separate
+images placed over the page.
+
+Nothing is painted until the pane has its real size: a new Rex pane reports 80x24 cells at first, and the viewer waits
+until a different size has held steady, so a document never flashes at the wrong size.
+
+## Scrolling
+
+The terminal reports the wheel as ticks, one per text row, with no distance and no gesture phase. rexmd also installs a
+global `NSEvent` scroll monitor, which needs no permission and receives every precise trackpad event on the system,
+with its distance, gesture phase and momentum phase. The two are matched: a wheel tick from the terminal within 0.15 s
+of trackpad events claims that gesture for this pane, and from then on the trackpad distances move the page one to
+one, with the system's momentum and a rubber band at the edges. A tick with no trackpad event behind it, from a plain
+mouse wheel, moves the page one row through a spring. When the monitor cannot be installed, the viewer scrolls from the
+ticks alone.
+
+## Theme and live reload
+
+- **Theme.** The viewer asks the terminal for its foreground, background and 16 ANSI colours (OSC 10, 11 and 4) when it
+  starts and again once a second, and builds its theme from the answers.
+- **Live reload.** A file watcher follows the file and the directories that lead to it, so an editor that writes a new
+  file and renames it over the old one is followed; it also checks the path once a second.
+- **Swapping pages.** A new theme or a changed file makes new pages, laid out in steps while the current page stays on
+  screen, then swapped in with the reader's place kept, in one synchronized update.
+
+## Opening from Rex
+
+`rexmd setup` makes `rexmd-handler.app` the default app for Markdown files. When macOS asks it to open a file, the
+handler looks up the app that sent the request: a request from Rex becomes `rexmd open`, which runs `rex run --split
+right` with `rexmd view FILE` in the new pane; any other request goes to the app that handled Markdown before.
+
+## Performance limits
+
+`scripts/e2e.sh` checks these limits on the real viewer in Rex, on a generated 50,000-line document for the large-file
+rows:
+
+| Measure | Limit |
+| --- | --- |
+| First paint after the pane has its real size | under 150 ms |
+| First paint from the process start, in a pane that already has its size | under 150 ms |
+| `G` on the large file, from the key to resting at the true end | under 6 s |
+| Longest main-thread gap between frames while `G` runs on the large file | under 60 ms |
+| Idle CPU over 10 s after the large file is laid out | under 5 % |
+| Resident memory after paging through the large file from top to end | under 400 MB |
+| Median work per frame while paging through the large file | under 2 ms |
+| 99th-percentile work per frame while paging through the large file | under 4 ms |
