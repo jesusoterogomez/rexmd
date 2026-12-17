@@ -101,20 +101,25 @@ public func offsetRevealing(top: Double, bottom: Double, offset: Double, viewHei
   return nil
 }
 
-/// How far the view moves in one frame while a selection drag holds the pointer `pointerY` (pane pixels) outside the
-/// page area `viewTop ..< viewBottom`: negative above it, positive below it, 0 inside it. Faster the further out the
-/// pointer is, from 4 px a frame up to `maxStepPx`.
-public func autoscrollStep(pointerY: Int, viewTop: Int, viewBottom: Int, maxStepPx: Double = 160) -> Double {
-  let distance: Int
-  if pointerY < viewTop {
-    distance = pointerY - viewTop
-  } else if pointerY >= viewBottom {
-    distance = pointerY - viewBottom + 1
+/// How far the view moves in one frame while a selection drag holds the pointer at `pointerY` (pane pixels) within
+/// `margin` of the top or bottom edge of the page area `viewTop ..< viewBottom`, or beyond it: negative near the top,
+/// positive near the bottom, 0 elsewhere. The terminal may stop reporting the pointer once it leaves the pane, so the
+/// margin inside the edge is enough to start scrolling. Faster the deeper the pointer is, from 2 px a frame at the
+/// margin's inner side up to `maxStepPx`.
+public func autoscrollStep(
+  pointerY: Int, viewTop: Int, viewBottom: Int, margin: Int, maxStepPx: Double = 160
+) -> Double {
+  let margin = max(0, min(margin, (viewBottom - viewTop) / 3))
+  let depth: Int
+  if pointerY < viewTop + margin {
+    depth = -(viewTop + margin - pointerY)
+  } else if pointerY >= viewBottom - margin {
+    depth = pointerY - (viewBottom - margin) + 1
   } else {
     return 0
   }
-  let magnitude = min(maxStepPx, max(4, Double(abs(distance)) / 2))
-  return distance < 0 ? -magnitude : magnitude
+  let magnitude = min(maxStepPx, 2 + Double(abs(depth)) / 3)
+  return depth < 0 ? -magnitude : magnitude
 }
 
 /// What the bar says about copying: `Copying…` while a copy waits for the rest of the document to be built, `Copied`

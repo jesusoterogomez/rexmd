@@ -230,6 +230,72 @@ import Testing
     #expect(page.documentStart == range(of: "ab", in: page).location)
   }
 
+  @Test func selectAllHighlightsTheWholeLongPageTopToBottom() {
+    let page = preview((1...400).map { "Paragraph \($0) of the long page." }.joined(separator: "\n\n"))
+    page.selection = NSRange(location: 0, length: Page.documentEnd)
+    let height = CGFloat(page.heightPx)
+    // Every band of the page down to its last line has highlighted lines.
+    for top in stride(from: CGFloat(0), to: height - 200, by: 512) {
+      let glyphs = page.layoutManager.glyphRange(
+        forBoundingRectWithoutAdditionalLayout: CGRect(x: 0, y: top, width: 2000, height: 512), in: page.container)
+      #expect(!page.selectionRects(in: glyphs).isEmpty, "band at \(top)")
+    }
+    let last = range(of: "Paragraph 400", in: page)
+    let lastGlyphs = page.layoutManager.glyphRange(forCharacterRange: last, actualCharacterRange: nil)
+    #expect(!page.selectionRects(in: lastGlyphs).isEmpty)
+  }
+
+  @Test func rawShiftUpUndoesShiftDownAndExtendsUpward() {
+    let long = String(repeating: "wrapping words ", count: 30)
+    let page = raw((1...30).map { "line \($0) \($0 == 12 ? long : "")" }.joined(separator: "\n"))
+    func start(_ n: Int) -> Int { range(of: "line \(n) ", in: page).location }
+    var goal: Double?
+    // From the start of line 5: down three lines, then up two, leaves one line selected.
+    let anchor = start(5)
+    var focus = anchor
+    for _ in 0..<3 { focus = page.moved(focus, by: .lineDown, goalX: &goal) }
+    #expect(focus == start(8))
+    for _ in 0..<2 { focus = page.moved(focus, by: .lineUp, goalX: &goal) }
+    #expect(focus == start(6))
+    // Up from a fresh origin extends upward, line by line.
+    goal = nil
+    focus = page.moved(start(5), by: .lineUp, goalX: &goal)
+    #expect(focus == start(4))
+    focus = page.moved(focus, by: .lineUp, goalX: &goal)
+    #expect(focus == start(3))
+    // Across the wrapped line 12: up from line 13 lands on 12's last row, then on its earlier rows, then on line 11.
+    goal = nil
+    focus = start(13)
+    var seen: [Int] = []
+    for _ in 0..<12 {
+      focus = page.moved(focus, by: .lineUp, goalX: &goal)
+      seen.append(focus)
+      if focus <= start(11) { break }
+    }
+    #expect(seen.last == start(11))
+    #expect(seen.count > 3)
+    #expect(seen.dropLast().allSatisfy { $0 >= start(12) && $0 < start(13) })
+    // Up and down through empty lines, which have only their break: a common case, as raw Markdown is full of them.
+    let gaps = raw("one\n\n\nfour")
+    let one = gaps.storage.mutableString.range(of: "one").location
+    let four = gaps.storage.mutableString.range(of: "four").location
+    goal = nil
+    var at = four
+    var ups: [Int] = []
+    for _ in 0..<3 {
+      at = gaps.moved(at, by: .lineUp, goalX: &goal)
+      ups.append(at)
+    }
+    #expect(ups.count == Set(ups).count && ups.last == one)
+    for _ in 0..<3 { at = gaps.moved(at, by: .lineDown, goalX: &goal) }
+    #expect(at == four)
+    // Option-Up and Cmd-Up go up too.
+    goal = nil
+    #expect(page.moved(start(8) + 3, by: .paragraphStart, goalX: &goal) == start(8))
+    #expect(page.moved(start(8), by: .paragraphStart, goalX: &goal) == start(7))
+    #expect(page.moved(start(8), by: .documentStart, goalX: &goal) == start(1))
+  }
+
   @Test func aSelectionToTheDocumentEndIsClampedToTheBuiltText() {
     let page = preview("one\n\ntwo")
     page.selection = NSRange(location: 0, length: Page.documentEnd)

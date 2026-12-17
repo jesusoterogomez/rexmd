@@ -72,12 +72,17 @@ import Testing
     #expect(copyStatus(isCopying: false, copiedAt: 6.4, now: 7.5) == "Copied")
   }
 
-  @Test func autoscrollMovesOnlyOutsideThePageArea() {
-    #expect(autoscrollStep(pointerY: 50, viewTop: 30, viewBottom: 600) == 0)
-    #expect(autoscrollStep(pointerY: 0, viewTop: 30, viewBottom: 600) == -15)
-    #expect(autoscrollStep(pointerY: 29, viewTop: 30, viewBottom: 600) == -4)
-    #expect(autoscrollStep(pointerY: 600, viewTop: 30, viewBottom: 600) == 4)
-    #expect(autoscrollStep(pointerY: 5000, viewTop: 30, viewBottom: 600) == 160)
+  @Test func autoscrollStartsWithinALineOfTheEdgeAndSpeedsUpFurtherOut() {
+    func step(_ y: Int) -> Double { autoscrollStep(pointerY: y, viewTop: 30, viewBottom: 600, margin: 30) }
+    // Inside, clear of the margins: no scrolling.
+    #expect(step(60) == 0 && step(300) == 0 && step(569) == 0)
+    // Within a line of the edge, as the last report before the pointer leaves the pane may be.
+    #expect(step(59) < 0 && step(570) > 0)
+    #expect(abs(step(59)) < 3 && step(570) < 3)
+    // Beyond the edge, faster the further out, up to the cap.
+    #expect(step(0) < step(30) && step(30) < step(59))
+    #expect(step(700) > step(600) && step(600) > step(570))
+    #expect(step(5000) == 160)
   }
 
   @Test func changedRowsAreMergedBeforeRedrawing() {

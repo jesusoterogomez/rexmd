@@ -53,6 +53,8 @@ public struct DebugState: Codable, Equatable {
   public var barStatus: String? = nil
   /// Tiles made by redrawing only their changed rows, and tiles drawn whole.
   public var tilesPartialWhole: [Int] = [0, 0]
+  /// Bytes of tile pixels kept for redrawing only changed rows.
+  public var keptTileBytes: Int = 0
   /// Milliseconds from the last Cmd-C to its text on the pasteboard.
   public var lastCopyMs: Double? = nil
   /// Whether the viewer has asked for the text I-beam pointer.

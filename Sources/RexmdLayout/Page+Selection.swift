@@ -70,7 +70,10 @@ extension Page {
     var fraction: CGFloat = 0
     let character = layoutManager.characterIndex(
       for: point, in: container, fractionOfDistanceBetweenInsertionPoints: &fraction)
-    let boundary = min(character + (fraction > 0.5 ? 1 : 0), storage.length)
+    // Past the middle of a glyph is the boundary after it, except after a line's break, which would be the next line:
+    // on an empty line (a raw page has many) the break is all the line has.
+    let isBreak = character < storage.length && Self.isLineBreak(storage.mutableString.character(at: character))
+    let boundary = min(character + (fraction > 0.5 && !isBreak ? 1 : 0), storage.length)
     return clampedToText(boundary)
   }
 

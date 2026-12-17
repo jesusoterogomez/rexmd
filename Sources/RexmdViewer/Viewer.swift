@@ -35,7 +35,7 @@ import RexmdTerminal
 
   // Geometry: nil until the gate opens.
   var geometry: ViewerGeometry?
-  private var scale = DisplayScale.fallback
+  private(set) var scale = DisplayScale.fallback
   private var lastScaleCheck = -Double.infinity
   private var isMeasuringScale = false
   /// A scale check finished off the main thread, for the next frame: `.some(nil)` when it found no Rex window.
@@ -56,6 +56,8 @@ import RexmdTerminal
   var selecting = SelectionTracker()
   /// Makes tiles, redrawing only their changed rows when it can (TilePainter.swift).
   let tilePainter = TilePainter()
+  /// Input logged for diagnosis when `REXMD_INPUT_TRACE=1` (InputTrace.swift).
+  private let inputTrace = InputTrace.fromEnvironment()
 
   // What the terminal holds.
   private var cache = TileCache(budgetBytes: Viewer.tileBudgetBytes, tileBytes: 1)
@@ -213,7 +215,9 @@ import RexmdTerminal
     let count = inputBuffer.withUnsafeMutableBytes { read(STDIN_FILENO, $0.baseAddress, $0.count) }
     if count < 0, errno == EINTR || errno == EAGAIN { return }
     guard count > 0 else { terminal.leaveAndExit() }
-    for event in parser.feed(Array(inputBuffer[0..<count]), at: monotonicSeconds()) { handle(event) }
+    let events = parser.feed(Array(inputBuffer[0..<count]), at: monotonicSeconds())
+    inputTrace?.record(inputBuffer[0..<count], events: events)
+    for event in events { handle(event) }
     if framesAfterInput(now: monotonicSeconds(), lastFrameAt: lastTickAt) { tick() }
   }
 
@@ -558,6 +562,7 @@ import RexmdTerminal
       tileHeightPx: TileRasterizer.tileHeightPx, cellHeightPx: geometry.cellHeightPx, firstRow: geometry.pageTop.row,
       firstRowOffsetPx: geometry.pageTop.offsetPx)
     let visible = Set(planned.map { TileKey(page: pageIndex, index: $0.tileIndex) })
+    tilePainter.keepOnly(visible)
     // A slice shows when its tile can be had: made now, or kept from before (stale pixels beat none).
     var slices: [Slice] = [], tileIDs: [UInt32] = []
     needsCatchUp = false

@@ -18,6 +18,12 @@ struct SelectionTracker {
   var unit = SelectionUnit.character
   /// Where the pointer last was during the drag, in pane pixels, for scrolling while it is outside the page area.
   var pointer: (x: Int, y: Int)?
+  /// The system pointer's height on screen (points, up positive) when `pointer` was reported. The terminal may stop
+  /// reporting once the pointer leaves the pane; the system pointer's movement since then extends `pointer`.
+  var pointerScreenY: Double?
+  /// Whether the left button was down, by the system's account, when the drag started. Only then does the system's
+  /// button state end the drag, for a release outside the pane that the terminal never reports.
+  var buttonSeenDown = false
   /// Whether the viewer has set the pointer to the text I-beam.
   var pointerIsText = false
   /// A copy waiting for the rest of the document to be built, and the page it is on.
@@ -60,6 +66,7 @@ extension DebugState {
     dragFrames = [viewer.selecting.dragFrames, viewer.selecting.slowDragFrames]
     barStatus = viewer.copyStatus(at: t)
     tilesPartialWhole = [viewer.tilePainter.partialCount, viewer.tilePainter.wholeCount]
+    keptTileBytes = viewer.tilePainter.keptBytes
     lastCopyMs = viewer.selecting.lastCopySeconds.map { ($0 * 1000).rounded() }
     pointerIsText = viewer.selecting.pointerIsText
   }
@@ -115,7 +122,8 @@ extension Viewer {
   }
 
   private func startDrag(on page: Page, x: Int, y: Int, drag: SelectionDrag) {
-    selecting.pointer = (x, y)
+    notePointer(x: x, y: y)
+    selecting.buttonSeenDown = NSEvent.pressedMouseButtons & 1 != 0
     selecting.drag = drag
     setPointer(text: true)
     setSelection(drag, on: page)
@@ -128,32 +136,48 @@ extension Viewer {
       endSelectionDrag()
       return false
     }
-    selecting.pointer = (x, y)
+    notePointer(x: x, y: y)
     extendDrag(on: page, x: x, y: y)
     return true
+  }
+
+  private func notePointer(x: Int, y: Int) {
+    selecting.pointer = (x, y)
+    selecting.pointerScreenY = Double(NSEvent.mouseLocation.y)
   }
 
   func endSelectionDrag() {
     selecting.drag = nil
     selecting.pointer = nil
+    selecting.pointerScreenY = nil
+    selecting.buttonSeenDown = false
     setPointer(text: false)
   }
 
-  /// While a drag holds the pointer above or below the page area, scrolls the view a step and extends the selection to
-  /// the text now at the edge; also carries on a copy waiting for the document to be built. Called once a frame.
+  /// While a drag holds the pointer within a line of the page area's top or bottom edge, or beyond it, scrolls the view
+  /// a step and extends the selection to the text now at the edge. Runs on the frame timer, so scrolling goes on with
+  /// no further reports from the terminal; the system pointer's movement since the last report says how far out it is.
+  /// A release outside the pane, which the terminal does not report, ends the drag. Also carries on a copy waiting for
+  /// the document to be built. Called once a frame.
   func stepSelectionAutoscroll() {
     stepPendingCopy()
-    guard selecting.drag != nil, let pointer = selecting.pointer, let area = pageArea, let page = selecting.page,
-      page === activePage
+    guard selecting.drag != nil, let pointer = selecting.pointer, let area = pageArea, let geometry,
+      let page = selecting.page, page === activePage
     else { return }
-    let step = autoscrollStep(pointerY: pointer.y, viewTop: area.top, viewBottom: area.bottom)
+    if selecting.buttonSeenDown, NSEvent.pressedMouseButtons & 1 == 0 {
+      endSelectionDrag()
+      return
+    }
+    let moved = selecting.pointerScreenY.map { ($0 - Double(NSEvent.mouseLocation.y)) * scale } ?? 0
+    let y = pointer.y + Int(moved.rounded())
+    let step = autoscrollStep(pointerY: y, viewTop: area.top, viewBottom: area.bottom, margin: geometry.cellHeightPx)
     guard step != 0 else { return }
     let before = scroll.offset
     scroll.jump(to: scroll.clampedOffset + step, animated: false)
     guard scroll.offset != before else { return }
     // The reader moved the view: it is their place now.
     readerPlace.forget()
-    extendDrag(on: page, x: pointer.x, y: pointer.y)
+    extendDrag(on: page, x: pointer.x, y: y)
   }
 
   /// Records how long a frame took while a drag was in progress.

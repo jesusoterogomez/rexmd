@@ -61,6 +61,18 @@ import RexmdRender
     keep(buffer, bytes: bytes, key: key, page: page, widthPx: widthPx)
   }
 
+  /// Forgets the kept pixels of every tile not in `visible`. Pixels change (selection, highlighting, images) almost
+  /// only where the reader looks, so tiles on screen are the ones worth keeping; this keeps the copies to a few tiles.
+  func keepOnly(_ visible: Set<TileKey>) {
+    for key in kept.keys where !visible.contains(key) {
+      kept[key]?.pixels.deallocate()
+      kept[key] = nil
+    }
+  }
+
+  /// The bytes of tile pixels kept, for the debug state.
+  var keptBytes: Int { kept.values.reduce(0) { $0 + $1.widthPx * TileRasterizer.tileHeightPx * 4 } }
+
   /// Forgets every kept tile, as when every tile is deleted.
   func removeAll() {
     for entry in kept.values { entry.pixels.deallocate() }
