@@ -2,7 +2,7 @@
 public enum TerminalModes {
   /// Alternate screen, hide cursor, line wrap off, mouse press/release, all mouse
   /// motion, SGR mouse encoding, SGR pixel coordinates, kitty keyboard
-  /// disambiguation, colour scheme change notifications.
+  /// disambiguation, colour scheme change notifications, bracketed paste.
   public static let enter =
     "\u{1b}[?1049h"
     + "\u{1b}[?25l"
@@ -13,10 +13,12 @@ public enum TerminalModes {
     + "\u{1b}[?1016h"
     + "\u{1b}[>1u"
     + "\u{1b}[?2031h"
+    + "\u{1b}[?2004h"
 
   /// Deletes every image, then undoes each mode of `enter` in reverse order.
   public static let leave =
     Kitty.deleteEverything()
+    + "\u{1b}[?2004l"
     + "\u{1b}[?2031l"
     + "\u{1b}[<u"
     + "\u{1b}[?1016l"

@@ -15,11 +15,24 @@ public struct DebugState: Codable, Equatable {
   public var tooSmall: Bool
   /// Milliseconds from the process starting to the first painted frame; nil before it.
   public var firstPaintMs: Double?
+  /// Whether the shown page is laid out whole.
+  public var layoutComplete: Bool
+  /// Whether `G`/End is still heading for the end.
+  public var followingEnd: Bool
+  /// The longest time between the starts of two frames since the first paint: how long the main thread stalled.
+  public var longestFrameGapMs: Double
+  /// Milliseconds from the latest `G`/End to the view resting at the true end; nil before one completes.
+  public var lastEndFollowMs: Double?
 
   public init(
     mode: String, offset: Double, pageHeightPx: Int, widthPx: Int, tiles: Int, nativeEvents: Int, tooSmall: Bool,
-    firstPaintMs: Double?
+    firstPaintMs: Double?, layoutComplete: Bool = false, followingEnd: Bool = false, longestFrameGapMs: Double = 0,
+    lastEndFollowMs: Double? = nil
   ) {
+    self.layoutComplete = layoutComplete
+    self.followingEnd = followingEnd
+    self.longestFrameGapMs = longestFrameGapMs
+    self.lastEndFollowMs = lastEndFollowMs
     self.mode = mode
     self.offset = offset
     self.pageHeightPx = pageHeightPx

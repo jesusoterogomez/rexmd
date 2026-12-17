@@ -53,7 +53,7 @@ public func unlinkSharedTile(_ name: String) {
 /// The terminal unlinks an object once it reads it, within milliseconds. Names older than `keepFor` seconds are
 /// returned by `record` for unlinking, as a terminal that has not read one by then never will; `takeAll` returns the
 /// rest for unlinking on exit. Unlinking a name the terminal already removed does nothing.
-public struct SharedMemoryLedger {
+public struct SharedMemoryLedger: Sendable {
   private let keepFor: Double
   private var names: [(name: String, time: Double)] = []
 

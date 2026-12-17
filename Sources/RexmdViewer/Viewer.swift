@@ -10,14 +10,17 @@ import RexmdTerminal
 ///
 /// Row 1 is the bar (path, `raw | preview` toggle, progress strip); the rows below show the page as tiles, with an
 /// overlay scrollbar. Nothing is painted until the pane has its real size (`StartupGate`). Every 8 ms a frame reads
-/// the pane size, steps the scroll model, makes any missing visible tile and writes one synchronized update, or
-/// nothing when nothing changed; idle frames prepare the next tile each way and lay out more of the page.
+/// the pane size, does any layout step due (`LayoutScheduler`), steps the scroll model, makes any missing visible tile
+/// and writes one synchronized update, or nothing when nothing changed; idle frames prepare the next tile each way.
+/// No frame lays out more than a little of the page synchronously: tiles far below the laid-out part wait for
+/// budgeted layout.
 @MainActor public final class Viewer {
   private let file: URL
   private let shownPath: String
   private var debugWriter: DebugStateWriter?
   private let terminal = TerminalSession()
   private var parser = InputParser()
+  private var inputBuffer = [UInt8](repeating: 0, count: 65_536)
   private var gate = StartupGate()
   private let theme = Theme.fallbackDark
   private let highlights = HighlightStore()
@@ -29,13 +32,17 @@ import RexmdTerminal
   private var geometry: ViewerGeometry?
   private var scale = DisplayScale.fallback
   private var lastScaleCheck = -Double.infinity
+  private var isMeasuringScale = false
+  /// A scale measured off the main thread, applied by the next frame.
+  private var measuredScale: Double?
   private var tooSmall = false
 
   // Pages, by `ViewMode.pageIndex`; built when first shown, for `pagesBuiltFor`.
   private var pages: [Page?] = [nil, nil]
-  private var pagesBuiltFor: (widthPx: Int, scale: Double)?
+  private var pagesBuiltFor: PageBuild?
   private var mode = ViewMode.preview
   private var scroll = ScrollModel()
+  private var scheduler = LayoutScheduler(clock: monotonicSeconds)
   private var scrollbar = ScrollbarModel(scale: DisplayScale.fallback)
   private var scrollbarScale = DisplayScale.fallback
   private var chromeLayout: ChromeLayout?
@@ -47,28 +54,35 @@ import RexmdTerminal
   private var placedTiles: Set<UInt32> = []
   /// Cached tiles on screen whose pixels changed (highlighting, images): made again under a new id when next placed.
   private var staleTiles: Set<TileKey> = []
+  private var tileRetry = TileRetry()
   private var bar = ChromeSlot<BarSpec>()
   private var progress = ChromeSlot<ProgressSpec>()
   private var thumb = ChromeSlot<ThumbSpec>()
   private var nextImageID: UInt32 = 1
-  private var sharedMemory = SharedMemoryLedger()
   /// Commands for the terminal not written yet: transmissions and deletes.
   private var pending = ""
   /// What the last frame placed; nil forces the next frame to place everything again.
   private var lastFrame: FrameKey?
   private var lastDrawnOffset: Int?
-  /// When the last frame was written.
-  private var lastFrameAt = -Double.infinity
+  /// When the last tick started.
+  private var lastTickAt = -Double.infinity
+  /// Whether the last tick started after the first paint, so the gap after it counts as a stall.
+  private var lastTickWasPainted = false
+  /// The display scale measured at launch, off the main thread, while the file is parsed.
+  private let launchScale = LaunchScale()
+  /// What the last tick found: a visible tile waiting for layout, and nothing to do but spare-time work.
+  private var needsCatchUp = false
+  private var lastTickWasIdle = false
 
   // Input and diagnostics.
   private var monitor: NativeScrollMonitor?
   private var sources: [any DispatchSourceProtocol] = []
   private var nativeEventCount = 0
   private var firstPaintMs: Double?
+  private var longestFrameGap = 0.0
   private var loggedHighlightError = false
 
   static let tileBudgetBytes = 64_000_000
-  static let layoutBudget = Duration.microseconds(1_500)
 
   public init(file: URL, debugStatePath: String?) {
     self.file = file.standardizedFileURL
@@ -88,7 +102,9 @@ import RexmdTerminal
       FileHandle.standardError.write(Data("rexmd: cannot read \(file.path): \(error.localizedDescription)\n".utf8))
       exit(1)
     }
+    launchScale.start()
     terminal.enter()
+    startSignalSources()
     // The gate's wait starts now: the file is parsed, and the page built, while it waits for a stable size.
     _ = gate.observe(PaneSize.read(fd: STDOUT_FILENO), at: monotonicSeconds())
     document = parseMarkdown(data)
@@ -105,10 +121,24 @@ import RexmdTerminal
     startSources()
     tick()
     app.run()
-    shutdown()
+    terminal.leaveAndExit()
   }
 
   // MARK: Run loop
+
+  /// SIGINT, SIGTERM and SIGHUP are handled off the main thread, so they restore the terminal even while the main
+  /// thread is busy.
+  private func startSignalSources() {
+    let terminal = terminal
+    let queue = DispatchQueue(label: "rexmd.signals", qos: .userInteractive)
+    for signalNumber in [SIGINT, SIGTERM, SIGHUP] {
+      signal(signalNumber, SIG_IGN)
+      let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: queue)
+      source.setEventHandler { terminal.leaveAndExit() }
+      source.resume()
+      sources.append(source)
+    }
+  }
 
   private func startSources() {
     let input = DispatchSource.makeReadSource(fileDescriptor: STDIN_FILENO, queue: .main)
@@ -118,36 +148,23 @@ import RexmdTerminal
     timer.schedule(deadline: .now(), repeating: .milliseconds(8), leeway: .milliseconds(1))
     timer.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.tick() } }
     timer.resume()
-    sources = [input, timer]
-    for signalNumber in [SIGINT, SIGTERM, SIGHUP] {
-      signal(signalNumber, SIG_IGN)
-      let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .main)
-      source.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.shutdown() } }
-      source.resume()
-      sources.append(source)
-    }
-  }
-
-  /// Leaves the terminal as it was, unlinks shared memory the terminal has not read, and exits.
-  private func shutdown() -> Never {
-    monitor?.stop()
-    terminal.leave()
-    for name in sharedMemory.takeAll() { unlinkSharedTile(name) }
-    exit(0)
+    sources += [input, timer]
   }
 
   private func readInput() {
-    var buffer = [UInt8](repeating: 0, count: 65_536)
-    let count = read(STDIN_FILENO, &buffer, buffer.count)
+    let count = inputBuffer.withUnsafeMutableBytes { read(STDIN_FILENO, $0.baseAddress, $0.count) }
     if count < 0, errno == EINTR || errno == EAGAIN { return }
-    guard count > 0 else { shutdown() }
-    for event in parser.feed(Array(buffer[0..<count])) { handle(event) }
-    tick()
+    guard count > 0 else { terminal.leaveAndExit() }
+    for event in parser.feed(Array(inputBuffer[0..<count])) { handle(event) }
+    if framesAfterInput(now: monotonicSeconds(), lastFrameAt: lastTickAt) { tick() }
   }
 
   /// One frame.
   private func tick() {
     let t = monotonicSeconds()
+    if lastTickWasPainted { longestFrameGap = max(longestFrameGap, t - lastTickAt) }
+    lastTickAt = t
+    lastTickWasPainted = firstPaintMs != nil
     if geometry == nil {
       let size = PaneSize.read(fd: STDOUT_FILENO)
       guard let opened = gate.observe(size, at: t) else {
@@ -156,44 +173,57 @@ import RexmdTerminal
         writeDebugState(at: t)
         return
       }
-      if lastScaleCheck == -.infinity {
-        scale = DisplayScale.current()
-        lastScaleCheck = t
-      }
+      useLaunchScale(at: t)
       apply(opened)
     } else {
-      var scaleChanged = false
-      // `DisplayScale.current()` takes about 0.7 ms, so it waits for a pause in drawing.
-      if t - lastScaleCheck >= 1, t - lastFrameAt >= 0.1 {
+      // The display scale is measured off the main thread, as it can take tens of milliseconds, once a second.
+      if t - lastScaleCheck >= 1, !isMeasuringScale {
         lastScaleCheck = t
-        let current = DisplayScale.current()
-        scaleChanged = current != scale
-        scale = current
+        isMeasuringScale = true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+          let measured = DisplayScale.measure()
+          DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+              self?.isMeasuringScale = false
+              self?.measuredScale = measured
+            }
+          }
+        }
+      }
+      var scaleChanged = false
+      if let measuredScale {
+        self.measuredScale = nil
+        scaleChanged = measuredScale != scale
+        scale = measuredScale
       }
       // A changed scale is handled exactly like a changed pane size.
       if let size = PaneSize.read(fd: STDOUT_FILENO), scaleChanged || size != geometry?.pane {
         apply(size)
       }
     }
-    if !tooSmall { draw(at: t) }
-    flush()
-    writeDebugState(at: t)
-  }
-
-  private func flush() {
+    if !tooSmall, let geometry, let page = activePage {
+      syncScrollBounds()
+      scheduler.frame(
+        page: page, other: pages[1 - mode.pageIndex], scroll: &scroll, viewHeightPx: geometry.viewHeightPx,
+        needsCatchUp: needsCatchUp, isIdle: lastTickWasIdle && !scroll.isAnimating, at: t)
+      draw(at: t)
+    }
     terminal.write(pending)
     pending = ""
+    writeDebugState(at: t)
   }
 
   /// Builds the page for `size` before the gate opens. Nothing is drawn.
   private func prepare(for size: PaneSize, at t: Double) {
-    if lastScaleCheck == -.infinity {
-      scale = DisplayScale.current()
-      lastScaleCheck = t
-    }
-    if pagesBuiltFor.map({ $0.widthPx != size.widthPx || $0.scale != scale }) ?? true {
-      rebuildPages(widthPx: size.widthPx)
-    }
+    useLaunchScale(at: t)
+    if pagesBuiltFor != PageBuild(widthPx: size.widthPx, scale: scale) { rebuildPages(widthPx: size.widthPx) }
+  }
+
+  /// Takes the scale measured at launch, the first time one is needed.
+  private func useLaunchScale(at t: Double) {
+    guard lastScaleCheck == -.infinity else { return }
+    scale = launchScale.value()
+    lastScaleCheck = t
   }
 
   // MARK: Size and pages
@@ -201,20 +231,18 @@ import RexmdTerminal
   /// Lays the viewer out for `size` and the current scale. A new width or scale rebuilds the pages, keeping the place.
   private func apply(_ size: PaneSize) {
     let newGeometry = ViewerGeometry(pane: size)
-    let wasTooSmall = tooSmall
+    let change = sizeChange(wasTooSmall: tooSmall, to: newGeometry)
     geometry = newGeometry
     tooSmall = newGeometry.isTooSmall
-    if tooSmall {
-      // Every placement goes; images stay for when the pane grows again.
-      pending += tooSmallScreen(columns: size.columns)
+    pending += change.commands
+    if change.placementsGone {
       placedTiles = []
       lastFrame = nil
+    }
+    if tooSmall {
+      // Images stay for when the pane grows again.
       drag.release()
       return
-    }
-    if wasTooSmall {
-      pending += "\u{1b}[2J"
-      lastFrame = nil
     }
     if scrollbarScale != scale {
       scrollbar = ScrollbarModel(scale: scale)
@@ -224,9 +252,7 @@ import RexmdTerminal
     scrollbar.paneWidthPx = size.widthPx
     scrollbar.trackTopPx = newGeometry.cellHeightPx
     scrollbar.trackHeightPx = newGeometry.viewHeightPx
-    if pagesBuiltFor.map({ $0.widthPx != size.widthPx || $0.scale != scale }) ?? true {
-      rebuildPages(widthPx: size.widthPx)
-    }
+    if pagesBuiltFor != PageBuild(widthPx: size.widthPx, scale: scale) { rebuildPages(widthPx: size.widthPx) }
     syncScrollBounds()
   }
 
@@ -236,11 +262,12 @@ import RexmdTerminal
     for id in cache.removeAll() { pending += Kitty.deleteImage(id: id) }
     placedTiles = []
     staleTiles = []
+    tileRetry.removeAll()
     lastFrame = nil
+    needsCatchUp = false
     pages = [nil, nil]
-    pagesBuiltFor = (widthPx, scale)
-    cache = TileCache(
-      budgetBytes: Self.tileBudgetBytes, tileBytes: widthPx * TileRasterizer.tileHeightPx * 4)
+    pagesBuiltFor = PageBuild(widthPx: widthPx, scale: scale)
+    cache = TileCache(budgetBytes: Self.tileBudgetBytes, tileBytes: widthPx * TileRasterizer.tileHeightPx * 4)
     let page = page(for: mode)
     guard let anchor else { return }
     let y = anchor.y(in: page)
@@ -284,12 +311,14 @@ import RexmdTerminal
 
   private func switchMode(to target: ViewMode) {
     guard target != mode, let from = activePage else { return }
+    scheduler.follower.cancel()
     let anchor = SourceAnchor.capture(in: from, atY: scroll.clampedOffset)
     mode = target
     let y = anchor.y(in: page(for: target))
     syncScrollBounds()
     scroll.jump(to: y, animated: false)
     drag.release()
+    needsCatchUp = false
   }
 
   // MARK: Late content
@@ -308,20 +337,10 @@ import RexmdTerminal
     invalidate(page.takeReadyImageRects(), pageIndex: index)
   }
 
-  /// Tiles covering `rects` have new pixels. One on screen is made again when next placed; any other is dropped.
   private func invalidate(_ rects: [CGRect], pageIndex: Int) {
-    for rect in rects {
-      for index in TileRasterizer.tileIndexes(intersecting: rect) {
-        let key = TileKey(page: pageIndex, index: index)
-        guard let id = cache.imageID(for: key) else { continue }
-        if placedTiles.contains(id) {
-          staleTiles.insert(key)
-        } else {
-          _ = cache.forget(imageID: id)
-          pending += Kitty.deleteImage(id: id)
-        }
-      }
-    }
+    let (stale, deleted) = invalidateTiles(covering: rects, pageIndex: pageIndex, cache: &cache, placed: placedTiles)
+    staleTiles.formUnion(stale)
+    for id in deleted { pending += Kitty.deleteImage(id: id) }
   }
 
   // MARK: Drawing
@@ -338,7 +357,6 @@ import RexmdTerminal
 
   private func draw(at t: Double) {
     guard let geometry, let layout = chromeLayout, let page = activePage else { return }
-    syncScrollBounds()
     _ = scroll.step(to: t)
     // The page at `clampedOffset`, shifted by `overscroll`.
     let offset = Int((scroll.clampedOffset + scroll.overscroll).rounded())
@@ -346,15 +364,28 @@ import RexmdTerminal
     lastDrawnOffset = offset
 
     let pageIndex = mode.pageIndex
-    let slices = planFrame(
+    let planned = planFrame(
       offsetPx: offset, viewHeightPx: geometry.viewHeightPx, pageHeightPx: page.heightPx,
       tileHeightPx: TileRasterizer.tileHeightPx, cellHeightPx: geometry.cellHeightPx, firstRow: geometry.firstPageRow)
-    let visible = Set(slices.map { TileKey(page: pageIndex, index: $0.tileIndex) })
-    for slice in slices {
+    let visible = Set(planned.map { TileKey(page: pageIndex, index: $0.tileIndex) })
+    // A slice shows when its tile can be had: made now, or kept from before (stale pixels beat none).
+    var slices: [Slice] = [], tileIDs: [UInt32] = []
+    needsCatchUp = false
+    for slice in planned {
       let key = TileKey(page: pageIndex, index: slice.tileIndex)
-      if needsTile(key) { makeTile(key, protecting: visible, at: t) } else { cache.touch(key, at: t) }
+      if needsTile(key) {
+        if !canDrawTile(index: key.index, laidOutHeightPx: page.laidOutHeightPx, isLayoutComplete: page.isLayoutComplete) {
+          needsCatchUp = true
+        } else if tileRetry.mayMake(key, at: t) {
+          makeTile(key, protecting: visible, at: t)
+        }
+      } else {
+        cache.touch(key, at: t)
+      }
+      guard let id = cache.imageID(for: key) else { continue }
+      slices.append(slice)
+      tileIDs.append(id)
     }
-    let tileIDs = slices.map { cache.imageID(for: TileKey(page: pageIndex, index: $0.tileIndex)) ?? 0 }
 
     // Chrome.
     let paneWidth = geometry.pane.widthPx
@@ -379,7 +410,10 @@ import RexmdTerminal
     let key = FrameKey(
       geometry: geometry, slices: slices, tiles: tileIDs, bar: barID, progress: progress.imageID ?? 0,
       progressWidthPx: progressWidth, thumb: thumb.imageID, thumbTopPx: thumbTop)
-    if key != lastFrame {
+    let work = tickWork(frameChanged: key != lastFrame, hasPending: !pending.isEmpty, isAnimating: scroll.isAnimating)
+    lastTickWasIdle = work == .spareTime
+    switch work {
+    case .writeFrame:
       let (thumbRow, thumbOffsetY) = cellPosition(ofPx: thumbTop, cellPx: geometry.cellHeightPx)
       let ids = Dictionary(zip(slices.map(\.tileIndex), tileIDs), uniquingKeysWith: { first, _ in first })
       let input = FrameInput(
@@ -392,12 +426,11 @@ import RexmdTerminal
       pending = output
       placedTiles = placed
       lastFrame = key
-      lastFrameAt = t
       if firstPaintMs == nil, !slices.isEmpty, let startTime {
         firstPaintMs = (Date().timeIntervalSince1970 - startTime) * 1000
       }
-    } else if pending.isEmpty, !scroll.isAnimating {
-      useSpareTime(page: page, slices: slices, visible: visible, at: t)
+    case .flushOnly: break
+    case .spareTime: prepareNeighbours(page: page, planned: planned, visible: visible, at: t)
     }
   }
 
@@ -406,23 +439,16 @@ import RexmdTerminal
     return scrollbar.thumbLengthPx(viewHeight: Double(geometry.viewHeightPx), pageHeight: Double(page.heightPx))
   }
 
-  /// Nothing moved: make the next tile beyond the view in each direction, or else lay out more of the pages.
-  private func useSpareTime(page: Page, slices: [Slice], visible: Set<TileKey>, at t: Double) {
-    if let first = slices.first?.tileIndex, let last = slices.last?.tileIndex {
-      let count = TileRasterizer.tileCount(pageHeightPx: page.heightPx)
-      var made = false
-      for index in [last + 1, first - 1] where index >= 0 && index < count {
-        let key = TileKey(page: mode.pageIndex, index: index)
-        guard needsTile(key) else { continue }
-        makeTile(key, protecting: visible.union([key]), at: t)
-        made = true
-      }
-      if made { return }
-    }
-    if !page.isLayoutComplete {
-      page.continueLayout(budget: Self.layoutBudget)
-    } else if let other = pages[1 - mode.pageIndex], !other.isLayoutComplete {
-      other.continueLayout(budget: Self.layoutBudget)
+  /// Nothing moved: make the next tile beyond the view in each direction, when it can be drawn without much layout.
+  private func prepareNeighbours(page: Page, planned: [Slice], visible: Set<TileKey>, at t: Double) {
+    guard let first = planned.first?.tileIndex, let last = planned.last?.tileIndex else { return }
+    let count = TileRasterizer.tileCount(pageHeightPx: page.heightPx)
+    for index in [last + 1, first - 1] where index >= 0 && index < count {
+      let key = TileKey(page: mode.pageIndex, index: index)
+      guard needsTile(key), tileRetry.mayMake(key, at: t),
+        canDrawTile(index: index, laidOutHeightPx: page.laidOutHeightPx, isLayoutComplete: page.isLayoutComplete)
+      else { continue }
+      makeTile(key, protecting: visible.union([key]), at: t)
     }
   }
 
@@ -437,7 +463,7 @@ import RexmdTerminal
     let name = makeSharedTile(widthPx: widthPx, heightPx: TileRasterizer.tileHeightPx) { buffer in
       TileRasterizer.draw(page: page, index: key.index, widthPx: widthPx, into: buffer)
     }
-    recordShared(name, at: t)
+    terminal.recordShared(name, at: t)
     pending += Kitty.transmitShared(id: id, width: widthPx, height: TileRasterizer.tileHeightPx, shmName: name)
     staleTiles.remove(key)
     for old in cache.insert(key, imageID: id, protected: protected, at: t) {
@@ -456,17 +482,13 @@ import RexmdTerminal
     let name = makeSharedTile(widthPx: image.width, heightPx: image.height) { buffer in
       bytes.withUnsafeBytes { buffer.copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
     }
-    recordShared(name, at: monotonicSeconds())
+    terminal.recordShared(name, at: monotonicSeconds())
     pending += Kitty.transmitShared(id: upload, width: image.width, height: image.height, shmName: name)
   }
 
   private func newImageID() -> UInt32 {
     defer { nextImageID &+= 1 }
     return nextImageID
-  }
-
-  private func recordShared(_ name: String, at t: Double) {
-    for expired in sharedMemory.record(name, at: t) { unlinkSharedTile(expired) }
   }
 
   // MARK: Input
@@ -485,16 +507,18 @@ import RexmdTerminal
   private func handle(_ key: Key) {
     let rowHeight = Double(geometry?.cellHeightPx ?? 0), viewHeight = Double(geometry?.viewHeightPx ?? 0)
     guard let action = keyAction(key, rowHeightPx: rowHeight, viewHeightPx: viewHeight) else { return }
-    if action == .quit { shutdown() }
+    if action == .quit { terminal.leaveAndExit() }
     guard isShowingPage else { return }
     switch action {
-    case .scroll(let px): scroll.scroll(byPx: px)
-    case .jumpToTop: scroll.jump(to: 0, animated: true)
+    case .scroll(let px):
+      scheduler.follower.cancel()
+      scroll.scroll(byPx: px)
+    case .jumpToTop:
+      scheduler.follower.cancel()
+      scroll.jump(to: 0, animated: true)
     case .jumpToEnd:
-      // The end is an estimate until the page is laid out whole.
-      activePage?.ensureLayout(throughY: .infinity)
-      syncScrollBounds()
-      scroll.jump(to: scroll.maxOffset, animated: true)
+      // The end is an estimate until the page is laid out whole: the scheduler keeps heading for it.
+      scheduler.follower.start(at: monotonicSeconds())
     case .toggleMode: switchMode(to: mode == .preview ? .raw : .preview)
     case .quit: break
     }
@@ -504,8 +528,9 @@ import RexmdTerminal
     guard isShowingPage, let page = activePage else { return }
     let t = monotonicSeconds()
     switch mouse.kind {
-    case .wheelUp: scroll.wheelTick(direction: -1, at: t)
-    case .wheelDown: scroll.wheelTick(direction: 1, at: t)
+    case .wheelUp, .wheelDown:
+      scheduler.follower.cancel()
+      scroll.wheelTick(direction: mouse.kind == .wheelUp ? -1 : 1, at: t)
     case .press:
       if let target = chromeLayout?.mode(atX: mouse.xPx, y: mouse.yPx) {
         switchMode(to: target)
@@ -517,9 +542,12 @@ import RexmdTerminal
         x: mouse.xPx, y: mouse.yPx, scrollbar: scrollbar, thumbTop: top, thumbLength: length, maxOffset: scroll.maxOffset)
       {
       case .jumped(let offset):
+        scheduler.follower.cancel()
         scroll.jump(to: offset, animated: false)
         scrollbar.noteScroll(at: t)
-      case .grabbedThumb: scrollbar.noteScroll(at: t)
+      case .grabbedThumb:
+        scheduler.follower.cancel()
+        scrollbar.noteScroll(at: t)
       case .missed: break
       }
     case .move:
@@ -535,25 +563,30 @@ import RexmdTerminal
     }
   }
 
-  /// An `ENOENT` reply means the terminal dropped an image: forget it so it is made again, and repaint. Other errors
-  /// are logged.
   private func handleReply(id: UInt32, ok: Bool, message: String) {
-    guard !ok else { return }
-    guard message.hasPrefix("ENOENT") else {
-      ViewerLog.write("graphics reply for image \(id): \(message)")
-      return
-    }
-    if cache.forget(imageID: id) != nil {
+    let chromeIDs = Set([bar.imageID, progress.imageID, thumb.imageID].compactMap { $0 })
+    switch routeReply(id: id, ok: ok, message: message, cache: &cache, chromeImageIDs: chromeIDs) {
+    case .none: return
+    case .error(let line): ViewerLog.write(line)
+    case .tileGone(let key):
       placedTiles.remove(id)
-    } else if !bar.forget(imageID: id), !progress.forget(imageID: id) {
-      _ = thumb.forget(imageID: id)
+      if tileRetry.failed(key, at: monotonicSeconds()) {
+        ViewerLog.write("tile \(key.index) of page \(key.page) keeps being lost (\(message)); retrying it every 2 s")
+      }
+      lastFrame = nil
+    case .chromeGone:
+      _ = bar.forget(imageID: id) || progress.forget(imageID: id) || thumb.forget(imageID: id)
+      lastFrame = nil
+    case .unknownGone: lastFrame = nil
     }
-    lastFrame = nil
   }
 
   private func receive(_ event: NativeScrollEvent) {
     nativeEventCount += 1
+    let before = scroll.offset
     scroll.nativeScroll(deltaPx: event.deltaPx, phase: event.phase, momentum: event.momentum, at: monotonicSeconds())
+    // A gesture that moved this page is scroll input.
+    if scroll.offset != before { scheduler.follower.cancel() }
   }
 
   // MARK: Debug state
@@ -563,7 +596,9 @@ import RexmdTerminal
     let state = DebugState(
       mode: mode == .preview ? "preview" : "raw", offset: scroll.offset, pageHeightPx: activePage?.heightPx ?? 0,
       widthPx: geometry?.pane.widthPx ?? 0, tiles: cache.count, nativeEvents: nativeEventCount, tooSmall: tooSmall,
-      firstPaintMs: firstPaintMs)
+      firstPaintMs: firstPaintMs, layoutComplete: activePage?.isLayoutComplete ?? false,
+      followingEnd: scheduler.follower.isFollowing, longestFrameGapMs: (longestFrameGap * 1000).rounded(),
+      lastEndFollowMs: scheduler.follower.lastDuration.map { ($0 * 1000).rounded() })
     debugWriter?.update(state, at: t)
   }
 }

@@ -48,6 +48,7 @@ public enum InputEvent: Equatable, Sendable {
 /// Understands UTF-8 text, Enter, cursor and paging keys, kitty keyboard
 /// protocol keys (mode 1), SGR mouse reports with pixel coordinates, kitty
 /// graphics replies, OSC 4/10/11 colour replies and colour scheme reports.
+/// Text pasted with bracketed paste (mode 2004) is dropped, markers included.
 /// An incomplete sequence is kept for the next `feed`; a complete sequence it
 /// does not understand is dropped. A sequence that grows past its length limit
 /// without ending (4 KiB, or 64 KiB for a graphics reply) is dropped, and
@@ -71,12 +72,43 @@ public struct InputParser {
     pending += bytes
     var events: [InputEvent] = []
     var i = 0
-    while i < pending.count, let (event, length) = Self.step(pending, at: i) {
+    while i < pending.count {
+      if isPasting {
+        guard let end = Self.find(Self.pasteEnd, in: pending, from: i) else {
+          // Drop the pasted bytes, keeping any start of the end marker for the next `feed`.
+          i = max(i, pending.count - (Self.pasteEnd.count - 1))
+          break
+        }
+        isPasting = false
+        i = end + Self.pasteEnd.count
+        continue
+      }
+      if pending.count - i >= Self.pasteStart.count, pending[i..<(i + Self.pasteStart.count)].elementsEqual(Self.pasteStart) {
+        isPasting = true
+        i += Self.pasteStart.count
+        continue
+      }
+      guard let (event, length) = Self.step(pending, at: i) else { break }
       if let event { events.append(event) }
       i += length
     }
     pending.removeFirst(i)
     return events
+  }
+
+  /// Bracketed paste (mode 2004) wraps pasted text in these markers. The text between them is dropped, so a paste
+  /// is never taken for keys.
+  private static let pasteStart = Array("\u{1b}[200~".utf8), pasteEnd = Array("\u{1b}[201~".utf8)
+  private var isPasting = false
+
+  /// The index of the first occurrence of `needle` in `haystack` at or after `start`.
+  private static func find(_ needle: [UInt8], in haystack: [UInt8], from start: Int) -> Int? {
+    guard haystack.count - start >= needle.count else { return nil }
+    for index in start...(haystack.count - needle.count)
+    where haystack[index] == needle[0] && haystack[index..<(index + needle.count)].elementsEqual(needle) {
+      return index
+    }
+    return nil
   }
 
   /// A lone ESC cannot be told apart from the start of a sequence until more
@@ -258,6 +290,8 @@ public struct InputParser {
   /// Press and release are reported for the left button only.
   private static func mouse(button: Int, x: Int, y: Int, released: Bool) -> MouseEvent? {
     let kind: MouseKind
+    // Buttons 8 to 11 (back, forward and others) set bit 128; none of them is the left button.
+    guard button & 128 == 0 else { return nil }
     if button & 64 != 0 {
       guard !released else { return nil }
       switch button & 3 {

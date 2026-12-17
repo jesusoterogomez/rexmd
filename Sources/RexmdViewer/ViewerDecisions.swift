@@ -1,0 +1,134 @@
+import CoreGraphics
+import RexmdRender
+import RexmdTerminal
+
+/// What the pages were built for. They are built again only when this changes: a new height or column count alone
+/// reuses them.
+public struct PageBuild: Equatable, Sendable {
+  public var widthPx: Int
+  public var scale: Double
+
+  public init(widthPx: Int, scale: Double) {
+    self.widthPx = widthPx
+    self.scale = scale
+  }
+}
+
+/// What a new pane size writes, and whether every placement is gone afterwards so the next frame must place everything.
+public struct SizeChange: Equatable, Sendable {
+  public var commands: String
+  public var placementsGone: Bool
+
+  public init(commands: String, placementsGone: Bool) {
+    self.commands = commands
+    self.placementsGone = placementsGone
+  }
+}
+
+/// Entering a too-small pane deletes every placement and writes the message; leaving it clears the message. A size
+/// change between two drawable sizes writes nothing here.
+public func sizeChange(wasTooSmall: Bool, to geometry: ViewerGeometry) -> SizeChange {
+  if geometry.isTooSmall { return SizeChange(commands: tooSmallScreen(columns: geometry.pane.columns), placementsGone: true) }
+  if wasTooSmall { return SizeChange(commands: "\u{1b}[2J", placementsGone: true) }
+  return SizeChange(commands: "", placementsGone: false)
+}
+
+/// What a frame does after planning: write a new frame, only write commands already queued, or use the spare time.
+public enum TickWork: Equatable, Sendable { case writeFrame, flushOnly, spareTime }
+
+/// A frame is written only when what it places changed. Spare time (preparing tiles, idle layout) is for frames where
+/// nothing changed, nothing is queued and nothing animates.
+public func tickWork(frameChanged: Bool, hasPending: Bool, isAnimating: Bool) -> TickWork {
+  if frameChanged { return .writeFrame }
+  return hasPending || isAnimating ? .flushOnly : .spareTime
+}
+
+/// Whether input read at `now` runs a frame at once. The 8 ms timer runs one soon anyway, so a frame that ran less
+/// than one period ago leaves the input to it: input still reaches the screen within one period.
+public func framesAfterInput(now: Double, lastFrameAt: Double, period: Double = 0.008) -> Bool {
+  now - lastFrameAt >= period
+}
+
+/// What a graphics reply means.
+public enum ReplyRoute: Equatable, Sendable {
+  /// `OK`, or nothing to do.
+  case none
+  /// The terminal lost this tile; the cache has forgotten it, so it is made again.
+  case tileGone(TileKey)
+  /// The terminal lost this chrome image; it is uploaded again.
+  case chromeGone(UInt32)
+  /// An image the viewer no longer holds; a repaint is enough.
+  case unknownGone
+  /// Any other failure, for the log.
+  case error(String)
+}
+
+/// Routes a reply. `ENOENT` (the terminal dropped the image) forgets a cached tile and is never logged; other errors
+/// are.
+public func routeReply(
+  id: UInt32, ok: Bool, message: String, cache: inout TileCache, chromeImageIDs: Set<UInt32>
+) -> ReplyRoute {
+  guard !ok else { return .none }
+  guard message.hasPrefix("ENOENT") else { return .error("graphics reply for image \(id): \(message)") }
+  if let key = cache.forget(imageID: id) { return .tileGone(key) }
+  return chromeImageIDs.contains(id) ? .chromeGone(id) : .unknownGone
+}
+
+/// Tiles of page `pageIndex` covering `rects` have new pixels. A cached tile that is placed becomes stale (made again
+/// under a new id when next placed, so its old pixels stay up until then); any other is forgotten and its image
+/// returned for deleting.
+public func invalidateTiles(
+  covering rects: [CGRect], pageIndex: Int, cache: inout TileCache, placed: Set<UInt32>
+) -> (stale: Set<TileKey>, deleted: [UInt32]) {
+  var stale: Set<TileKey> = [], deleted: [UInt32] = []
+  for rect in rects {
+    for index in TileRasterizer.tileIndexes(intersecting: rect) {
+      let key = TileKey(page: pageIndex, index: index)
+      guard let id = cache.imageID(for: key) else { continue }
+      if placed.contains(id) {
+        stale.insert(key)
+      } else {
+        _ = cache.forget(imageID: id)
+        deleted.append(id)
+      }
+    }
+  }
+  return (stale, deleted)
+}
+
+/// Stops remaking a tile the terminal keeps losing. Three `ENOENT`s for one tile, each within 2 s of the one before,
+/// pause it for 2 s; the first pause of each tile is reported for logging.
+public struct TileRetry: Sendable {
+  public static let failuresBeforePause = 3
+  public static let pauseSeconds = 2.0
+
+  private var failures: [TileKey: (count: Int, last: Double)] = [:]
+  private var pausedUntil: [TileKey: Double] = [:]
+  private var logged: Set<TileKey> = []
+
+  public init() {}
+
+  /// Records a loss of `key` at `t`. Returns true when it starts the tile's first pause, which should be logged.
+  public mutating func failed(_ key: TileKey, at t: Double) -> Bool {
+    var record = failures[key] ?? (0, -Double.infinity)
+    record.count = t - record.last <= Self.pauseSeconds ? record.count + 1 : 1
+    record.last = t
+    guard record.count >= Self.failuresBeforePause else {
+      failures[key] = record
+      return false
+    }
+    failures[key] = nil
+    pausedUntil[key] = t + Self.pauseSeconds
+    return logged.insert(key).inserted
+  }
+
+  public func mayMake(_ key: TileKey, at t: Double) -> Bool {
+    pausedUntil[key].map { t >= $0 } ?? true
+  }
+
+  /// Forgets every tile, as when the pages are rebuilt.
+  public mutating func removeAll() {
+    failures.removeAll()
+    pausedUntil.removeAll()
+  }
+}
