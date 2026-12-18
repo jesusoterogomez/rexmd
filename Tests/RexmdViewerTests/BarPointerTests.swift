@@ -21,10 +21,13 @@ import Testing
   }
 
   @Test func theHandShowsOverWhatAClickActsOn() {
-    func shape(page: Bool = true, bar: Bool = false, copy: Bool = false, drag: Bool = false, link: Bool = false)
-      -> TerminalModes.PointerShape
-    {
-      pointerShape(overPage: page, overBarControl: bar, overCopyButton: copy, dragging: drag, overLink: link)
+    func shape(
+      page: Bool = true, bar: Bool = false, copy: Bool = false, drag: Bool = false, link: Bool = false,
+      grabbable: Bool = false, grabbing: Bool = false
+    ) -> TerminalModes.PointerShape {
+      pointerShape(
+        overPage: page, overBarControl: bar, overCopyButton: copy, dragging: drag, overLink: link,
+        overGrabbable: grabbable, grabbing: grabbing)
     }
     #expect(shape(page: false, bar: true) == .pointer)
     #expect(shape(page: false) == .default)
@@ -33,6 +36,13 @@ import Testing
     #expect(shape(copy: true) == .default)
     #expect(shape(drag: true, link: true) == .text)
     #expect(shape(page: false, bar: true, drag: true) == .default)
+    // A wide diagram (or the diagram viewer's picture) can be grabbed; while it is held, the hand is closed wherever the
+    // pointer goes.
+    #expect(shape(grabbable: true) == .grab)
+    #expect(shape(copy: true, grabbable: true) == .default)
+    #expect(shape(drag: true, grabbable: true) == .text)
+    #expect(shape(grabbable: true, grabbing: true) == .grabbing)
+    #expect(shape(page: false, bar: true, grabbing: true) == .grabbing)
   }
 
   @Test func thePathLightsUpOnlyWhileCmdIsHeld() {

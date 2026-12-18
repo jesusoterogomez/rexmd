@@ -153,3 +153,22 @@ extension ChromeRenderer {
     context.strokePath()
   }
 }
+
+extension ChromeRenderer {
+  /// Composes `slide` into `memory`, `slide.widthPx` by `slide.heightPx` pixels, four bytes a pixel, red first, top row
+  /// first, opaque: each row's background across the whole width, then the picture over it, pixel for pixel, as the
+  /// page's tiles draw it.
+  public static func diagramSlide(_ slide: DiagramSlideSource, into memory: UnsafeMutableRawPointer) {
+    let width = slide.widthPx, height = slide.heightPx
+    guard
+      let context = CGContext(
+        data: memory, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: sRGB,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { return }
+    // Unflipped: an image drawn into the whole rect lands upright, its top row first in memory.
+    let rect = CGRect(x: 0, y: 0, width: width, height: height)
+    context.interpolationQuality = .none
+    context.draw(slide.background, in: rect)
+    context.draw(slide.picture, in: rect)
+  }
+}

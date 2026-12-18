@@ -186,3 +186,18 @@ public struct ThumbSpec: Equatable, Sendable {
     self.scale = scale
   }
 }
+
+/// What a sliding diagram's sideways indicator image shows.
+public struct SlideThumbSpec: Equatable, Sendable {
+  public var widthPx, heightPx, opacityStep: Int
+  public var theme: Theme
+
+  /// Nil, meaning no indicator, for an empty size or an opacity step of 0.
+  public init?(widthPx: Int, heightPx: Int, opacityStep: Int, theme: Theme) {
+    guard widthPx > 0, heightPx > 0, opacityStep > 0 else { return nil }
+    self.widthPx = widthPx
+    self.heightPx = heightPx
+    self.opacityStep = min(opacityStep, 3)
+    self.theme = theme
+  }
+}

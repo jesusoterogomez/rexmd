@@ -14,6 +14,9 @@ import Testing
     #expect(TerminalModes.leave.contains("\u{1b}[>0s"))
     #expect(TerminalModes.pointerShape(.text) == "\u{1b}]22;text\u{1b}\\")
     #expect(TerminalModes.leave.contains(TerminalModes.pointerShape(.default)))
+    // The open and closed hand, by their CSS names, as Ghostty's mouse shapes have them.
+    #expect(TerminalModes.pointerShape(.grab) == "\u{1b}]22;grab\u{1b}\\")
+    #expect(TerminalModes.pointerShape(.grabbing) == "\u{1b}]22;grabbing\u{1b}\\")
   }
 
   @Test func keyboardDisambiguationIsPushedAndPopped() {

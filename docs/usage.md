@@ -32,20 +32,23 @@ and local images (PNG, JPEG, SVG, and the first frame of a GIF). Images are read
 
 A fenced block whose language is `mermaid` is drawn as its diagram, at its natural size, in the pane's theme colours. A
 diagram that fits the column is centred in it; a wider one starts at the column's left edge and scrolls sideways like a
-wide code block (see [Mouse and trackpad](#mouse-and-trackpad)), so its text stays readable. A click on a diagram opens
-it in the [diagram viewer](#diagram-viewer). While the diagram is being drawn, and in raw mode, the block shows its
+wide code block (see [Mouse and trackpad](#mouse-and-trackpad)), so its text stays readable, and can also be dragged
+sideways with the mouse: the pointer shows an open hand over it and a closed hand while you drag, and a quick drag
+coasts a little after you let go. A click on a diagram opens it in the [diagram viewer](#diagram-viewer). While the diagram is being drawn, and in raw mode, the block shows its
 source. A diagram Mermaid cannot read stays as code with its error on one line under it. If the Mermaid library is
 missing from the install, the block stays as code with the note "Mermaid diagram: renderer not installed"; run
 `scripts/install.sh` again (and `rexmd setup` for the copy in Application Support) to put it back.
 
 ### Diagram viewer
 
-A click on a diagram (press and release without dragging; a drag selects as usual), or on the expand button in its
-top-right corner, shows the diagram over the whole page area at 100 %, the size the page draws it at: centred when it
-fits, otherwise from its top-left corner. The bar stays. The page waits behind it, exactly where you left it.
+A click on a diagram (press and release without dragging; a drag on a diagram that fits the column selects as usual, and
+on a wider one moves it sideways), or on the expand button in its top-right corner, shows the diagram over the whole
+page area at 100 %, the size the page draws it at: centred when it fits, otherwise from its top-left corner. The bar
+stays. The page waits behind it, exactly where you left it.
 
-- **Pan:** swipe on the trackpad in any direction, with momentum, or drag with the mouse. The mouse wheel moves it a
-  step, sideways with Shift. The diagram stops a small margin past its edges, so it can't be lost.
+- **Pan:** swipe on the trackpad in any direction, with momentum, or drag with the mouse (the pointer is an open hand
+  over the diagram, and a closed hand while you drag). The mouse wheel moves it a step, sideways with Shift. The diagram
+  stops a small margin past its edges, so it can't be lost.
 - **Zoom:** Cmd-= and Cmd-- zoom in and out by steps, from 25 % to 400 %, keeping the middle of the view in place; Cmd-0
   fits the whole diagram in the view (never past 100 %). A very large diagram may stop short of 400 %. The `−` and `+`
   buttons in the pill at the bottom right, and the fit button beside them, do the same; the pill shows the zoom. Right
@@ -91,6 +94,12 @@ that `rexmd setup` adds.
   with the pointer over the block. A swipe that starts mostly up or down scrolls the page as usual. A thin bar near the
   bottom of the block shows where it is while it scrolls, then fades. Each block keeps its place through zoom, resize
   and reload; a block whose code a reload changed starts again at its left edge.
+- **Dragging a wide diagram:** a diagram wider than the column also moves with a mouse drag: press on it and drag left
+  or right, and it follows the pointer; moving up or down does nothing, and the page stays put. Let go while still
+  moving and it coasts a little further. The pointer is an open hand over such a diagram and a closed hand while you
+  drag. A drag that starts on it never selects text; a drag that starts elsewhere selects as usual, across the diagram
+  too. A click (press and release without moving) opens the [diagram viewer](#diagram-viewer). A diagram that fits the
+  column selects like the text around it.
 - **Copy button:** with the pointer over a code block, a small copy button shows in the block's top-right corner. A
   click copies the whole block, every line in full, without the fences, and the button reads `Copied` for a moment.
   The button stays at the corner of what you can see: it does not scroll sideways with the code, and a block that

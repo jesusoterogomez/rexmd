@@ -79,6 +79,12 @@ import RexmdTerminal
   /// (Viewer+DiagramViewer.swift).
   var diagramViewer: DiagramViewerState?
   var diagramPress: DiagramPress?
+  /// A wide diagram sliding sideways as a picture of its own, and a mouse drag or a fling moving one
+  /// (Viewer+DiagramSlide.swift).
+  var diagramSlide: DiagramSlideState?
+  var diagramSlideJobs = 0
+  var diagramGrab: DiagramGrab?
+  var diagramFling: DiagramFlingState?
   /// Input logged for diagnosis when `REXMD_INPUT_TRACE=1` (InputTrace.swift).
   let inputTrace = InputTrace.fromEnvironment()
 
@@ -106,6 +112,8 @@ import RexmdTerminal
   /// The diagram viewer's zoom pill and close button while it is open.
   private var diagramControls = ChromeSlot<DiagramControlsSpec>()
   private var diagramClose = ChromeSlot<DiagramCloseSpec>()
+  /// A sliding diagram's sideways indicator.
+  private var diagramSlideThumbSlot = ChromeSlot<SlideThumbSpec>()
   private var nextImageID: UInt32 = 1
   /// Commands for the terminal not written yet: transmissions and deletes.
   private var pending = ""
@@ -339,6 +347,7 @@ import RexmdTerminal
       stepSelectionAutoscroll()
       // The page stays where it is behind the diagram viewer: no search moves it meanwhile.
       if diagramViewer == nil { stepFind(at: t) }
+      stepDiagramSlide(at: t)
       stepCodeIndicator(at: t)
       stepDiagramViewer(at: t)
       if terminal.isWriting {
@@ -644,6 +653,7 @@ import RexmdTerminal
     var codeCopy: UInt32?
     var codeCopyX, codeCopyY: Int
     var diagram, diagramControls, diagramClose: FrameImage?
+    var diagramSlide, diagramSlideThumb: FrameImage?
   }
 
   private func draw(at t: Double) {
@@ -823,6 +833,26 @@ import RexmdTerminal
     let closeImage = viewerLayout.flatMap { layout in
       diagramClose.imageID.map { wholeImage(id: $0, box: layout.closeButton) }
     }
+    // A wide diagram sliding sideways, over the tiles, and its indicator over it: placed again for each step.
+    let slideImage =
+      isViewingDiagram || notice != nil || readerPlace.isPending
+      ? nil
+      : diagramSlideFrameImage(pageIndex: pageIndex, offsetPx: offset, visible: visible, needsTile: needsTile)
+    let slideThumb = slideImage == nil ? nil : diagramSlideThumb(at: t)
+    let slideThumbSpec = slideThumb.flatMap {
+      SlideThumbSpec(
+        widthPx: Int($0.rect.width), heightPx: Int($0.rect.height), opacityStep: $0.step, theme: theme)
+    }
+    show(&diagramSlideThumbSlot, .diagramSlideThumb, slideThumbSpec, at: t) {
+      ChromeRenderer.sidewaysThumb(widthPx: $0.widthPx, heightPx: $0.heightPx, theme: $0.theme, opacityStep: $0.opacityStep)
+    }
+    let slideThumbImage = slideThumb.flatMap { thumb in
+      diagramSlideThumbSlot.imageID.flatMap {
+        pagePlacement(
+          id: $0, rect: thumb.rect, sourceX: 0, pageOffsetPx: offset, viewTopPx: geometry.viewTopPx,
+          viewHeightPx: geometry.viewHeightPx)
+      }
+    }
     guard let barID = bar.imageID else {
       if firstPaintMs == nil { waitingFor = "the bar image" }
       return
@@ -837,7 +867,8 @@ import RexmdTerminal
       backdropBottomHeightPx: gaps.bottomPx, footer: footerID, footerX: footerPlace.x, footerY: footerPlace.y,
       findPanel: panelID, findPanelX: Int(panelLayout?.box.minX ?? 0), findPanelY: Int(panelLayout?.box.minY ?? 0),
       codeCopy: copyID, codeCopyX: copyPlace.x, codeCopyY: copyPlace.y, diagram: diagramImage,
-      diagramControls: controlsImage, diagramClose: closeImage)
+      diagramControls: controlsImage, diagramClose: closeImage, diagramSlide: slideImage,
+      diagramSlideThumb: slideThumbImage)
     let work = tickWork(frameChanged: key != lastFrame, hasPending: !pending.isEmpty, isAnimating: scroll.isAnimating)
     lastTickWasIdle = work == .spareTime
     switch work {
@@ -864,7 +895,7 @@ import RexmdTerminal
         findPanelX: Int(panelLayout?.box.minX ?? 0), findPanelY: Int(panelLayout?.box.minY ?? 0), codeCopy: copyID,
         codeCopyWidthPx: codeCopySize?.widthPx ?? 0, codeCopyHeightPx: codeCopySize?.heightPx ?? 0,
         codeCopyX: copyPlace.x, codeCopyY: copyPlace.y, diagram: diagramImage, diagramControls: controlsImage,
-        diagramClose: closeImage)
+        diagramClose: closeImage, diagramSlide: slideImage, diagramSlideThumb: slideThumbImage)
       let (output, placed) = encodeFrame(input)
       pending = output
       placedTiles = placed
@@ -1054,11 +1085,14 @@ import RexmdTerminal
     if diagramViewer != nil { return handleDiagramViewerMouse(mouse, at: t) }
     switch mouse.kind {
     case .wheelUp, .wheelDown, .wheelLeft, .wheelRight:
+      // A diagram held by the mouse stays where the pointer has it.
+      if diagramGrab != nil { return }
       if codeWheelTick(mouse.kind, x: mouse.xPx, y: mouse.yPx, shift: mouse.shift, at: t) { return }
       noteRelativeScroll()
       scroll.wheelTick(direction: mouse.kind == .wheelUp ? -1 : 1, at: t)
     case .press:
       links.press = nil
+      diagramFling = nil
       noteCodePointer(x: mouse.xPx, y: mouse.yPx)
       if pressPath(x: mouse.xPx, y: mouse.yPx) { return }
       if let target = chromeLayout?.mode(atX: mouse.xPx, y: mouse.yPx) {
@@ -1084,10 +1118,13 @@ import RexmdTerminal
       case .missed:
         // A click on a drawn diagram, released without a drag, opens it in the diagram viewer.
         beginDiagramPress(x: mouse.xPx, y: mouse.yPx, shift: mouse.shift)
+        // A drag from a diagram wider than its column moves it sideways instead of selecting.
+        if beginDiagramGrab(x: mouse.xPx, y: mouse.yPx, shift: mouse.shift, at: t) { return }
         selectionPress(x: mouse.xPx, y: mouse.yPx, shift: mouse.shift, at: t)
       }
     case .move:
       noteCodePointer(x: mouse.xPx, y: mouse.yPx)
+      if moveDiagramGrab(x: mouse.xPx, y: mouse.yPx, at: t) { return }
       if let offset = drag.offset(
         pointerY: mouse.yPx, scrollbar: scrollbar, thumbLength: thumbLengthPx(of: page), maxOffset: scroll.maxOffset)
       {
@@ -1105,6 +1142,7 @@ import RexmdTerminal
     case .release:
       drag.release()
       finishLinkPress(x: mouse.xPx, y: mouse.yPx)
+      releaseDiagramGrab(at: t)
       endSelectionDrag()
       finishDiagramPress(x: mouse.xPx, y: mouse.yPx)
     }
@@ -1115,6 +1153,7 @@ import RexmdTerminal
       [
         bar.imageID, progress.imageID, thumb.imageID, backdrop.imageID, footer.imageID, findPanel.imageID,
         codeCopyButton.imageID, diagramControls.imageID, diagramClose.imageID, diagramViewer?.shown?.id,
+        diagramSlide?.imageID, diagramSlideThumbSlot.imageID,
       ]
       .compactMap { $0 })
     switch routeReply(id: id, ok: ok, message: message, cache: &cache, chromeImageIDs: chromeIDs) {
@@ -1133,7 +1172,8 @@ import RexmdTerminal
         : thumb.forget(imageID: id) ? .thumb : backdrop.forget(imageID: id) ? .backdrop
         : footer.forget(imageID: id) ? .footer : findPanel.forget(imageID: id) ? .findPanel
         : codeCopyButton.forget(imageID: id) ? .codeCopy : diagramControls.forget(imageID: id) ? .diagramControls
-        : diagramClose.forget(imageID: id) ? .diagramClose : diagramPictureLost(id) ? .diagramPicture : nil
+        : diagramClose.forget(imageID: id) ? .diagramClose : diagramPictureLost(id) ? .diagramPicture
+        : diagramSlideThumbSlot.forget(imageID: id) ? .diagramSlideThumb : diagramSlideLost(id) ? .diagramSlide : nil
       if let part { chromeLost(part, at: monotonicSeconds(), reason: "keeps being lost (\(message))") }
       lastFrame = nil
     case .unknownGone: lastFrame = nil

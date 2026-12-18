@@ -112,6 +112,8 @@ public enum ChromePart: Hashable, Sendable {
   case bar, progress, thumb, backdrop, footer, findPanel, codeCopy
   /// The diagram viewer's picture, zoom pill and close button.
   case diagramPicture, diagramControls, diagramClose
+  /// A wide diagram's picture while it slides sideways, and its indicator.
+  case diagramSlide, diagramSlideThumb
 }
 
 /// Stops remaking an image the terminal keeps losing, or that cannot be made (no shared memory). Three losses of one

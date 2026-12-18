@@ -172,6 +172,21 @@ import Testing
     #expect(abs(alphas[1] - 38) <= 1 && abs(alphas[2] - 77) <= 1 && abs(alphas[3] - 115) <= 1, "\(alphas)")
   }
 
+  /// A sliding diagram's sideways indicator, as its own image: the size it is asked for, fully rounded, and the page's
+  /// indicator colour (`foreground` at 45 % when solid, fainter by thirds).
+  @Test func theSidewaysThumbIsARoundedBarOfItsSizeInTheIndicatorsColour() {
+    let theme = Theme.fallbackDark
+    let alphas = (1...3).map { step in
+      let thumb = ChromeRenderer.sidewaysThumb(widthPx: 120, heightPx: 6, theme: theme, opacityStep: step)
+      #expect(thumb.width == 120 && thumb.height == 6)
+      let bytes = pixels(of: thumb).bytes
+      let middle = Int(bytes[(3 * 120 + 60) * 4 + 3])
+      #expect(Int(bytes[3]) * 3 < middle, "step \(step): the top-left corner is not rounded")
+      return middle
+    }
+    #expect(abs(alphas[0] - 38) <= 1 && abs(alphas[1] - 77) <= 1 && abs(alphas[2] - 115) <= 1, "\(alphas)")
+  }
+
   // MARK: the find panel
 
   private func panel(

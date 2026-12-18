@@ -71,9 +71,11 @@ extension Viewer {
     codeCopy.page = block == nil ? nil : page
     codeCopy.block = block
     let isOver = pointer.flatMap { point in codeCopyButtonRect()?.contains(CGPoint(x: point.x, y: point.y)) } ?? false
-    guard isOver != codeCopy.isOverButton else { return }
+    let overWide = block.flatMap { block in page.map { $0.isWideDiagram(block) } } ?? false
+    guard isOver != codeCopy.isOverButton || overWide != codeScroll.overWideDiagram else { return }
     codeCopy.isOverButton = isOver
-    // The pointer is the default arrow over the button.
+    codeScroll.overWideDiagram = overWide
+    // The pointer is the default arrow over the button, and the open hand over a wide diagram.
     setPointer(text: barPointer.overPage)
   }
 

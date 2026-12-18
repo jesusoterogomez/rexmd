@@ -28,7 +28,11 @@ reload or a new width draws nothing again, while a zoom or theme change does. Th
 after its last diagram, or as soon as the file no longer has one.
 
 A diagram is drawn at its natural size; one wider than the column gets a box in the same sideways-scrolling machinery
-as a wide code block. The full-pane diagram viewer holds one image of the diagram at the current zoom, made off the
+as a wide code block. Scrolling a code block sideways draws its tiles again and hands them to the terminal; a diagram is
+often several tiles tall, so once one starts moving its whole picture is made once, off the main thread, straight into
+shared memory, and placed over its box above the tiles, with its sideways indicator as a small image over it. Each step,
+from the trackpad, the wheel or a mouse drag, only places the picture again from another x. Once it rests and the
+indicator has faded, the tiles under it are drawn again at the new offset and the picture is deleted in the same update. The full-pane diagram viewer holds one image of the diagram at the current zoom, made off the
 main thread straight into shared memory on the page's background, and panning only moves its placement. A zoom step
 first shows the drawing in hand scaled to the new size, then, once the zoom rests, Mermaid draws the diagram at that
 scale; those drawings are kept apart from the page's, the latest four only. No image passes 10,000 px a side or 16

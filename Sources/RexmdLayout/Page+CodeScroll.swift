@@ -47,6 +47,13 @@ extension Page {
     return rects
   }
 
+  /// The page rect of code block `index`'s sideways indicator thumb at its current offset, as the page draws it when the
+  /// indicator shows; nil while the box's end is not laid out.
+  public func codeIndicatorThumbRect(_ index: Int) -> CGRect? {
+    guard codeBoxes.indices.contains(index), let track = codeIndicatorTrack(index) else { return nil }
+    return codeIndicatorThumb(index, in: track)
+  }
+
   /// Every scrolled code block's sideways offset, by the block's code, for a page of the same file at another width,
   /// zoom or theme, or of its text after a reload (`restoreCodeScrollPositions`). Keyed by the code rather than the
   /// block's number, so a block added or removed above another leaves that one's offset where it was; offsets carried
@@ -286,13 +293,14 @@ extension Page {
       if boxGlyphs.location > next {
         layoutManager.drawGlyphs(forGlyphRange: NSRange(location: next, length: boxGlyphs.location - next), at: origin)
       }
+      next = boxGlyphs.upperBound
+      if index == hiddenCodeBox { continue }
       let clip = codeClip(of: box)
       context.saveGState()
       context.clip(to: CGRect(x: origin.x + clip.minX, y: rect.minY, width: clip.maxX - clip.minX, height: rect.height))
       context.translateBy(x: -codeOffsetPx(index), y: 0)
       layoutManager.drawGlyphs(forGlyphRange: boxGlyphs, at: origin)
       context.restoreGState()
-      next = boxGlyphs.upperBound
     }
     if next < glyphs.upperBound {
       layoutManager.drawGlyphs(forGlyphRange: NSRange(location: next, length: glyphs.upperBound - next), at: origin)
@@ -303,7 +311,9 @@ extension Page {
   /// The shown sideways indicator, where it meets `rect`: a rounded thumb in the foreground colour at 45 % when solid,
   /// as the page's scrollbar thumb is drawn.
   private func drawCodeIndicator(in rect: CGRect, context: CGContext) {
-    guard let shown = codeIndicator, let track = codeIndicatorTrack(shown.box), track.intersects(rect) else { return }
+    guard let shown = codeIndicator, shown.box != hiddenCodeBox, let track = codeIndicatorTrack(shown.box),
+      track.intersects(rect)
+    else { return }
     let thumb = codeIndicatorThumb(shown.box, in: track)
     let alpha = 0.45 * CGFloat(shown.step) / 3
     let radius = thumb.height / 2

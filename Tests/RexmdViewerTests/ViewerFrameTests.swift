@@ -131,9 +131,23 @@ import Testing
 
   @Test func theFooterIsPlacedAtItsSpotAboveThePageAndNotPlacedWithoutAnImage() {
     let (out, _) = encodeFrame(input(footer: 9))
-    // x 40 is column 3, 8 px in; y 1000 is row 34, 10 px down.
+    // x 40 is column 3, 8 px in; y 1000 is row 34, 10 px down. Above a sliding diagram (z 1).
     #expect(out.contains(Kitty.place(
-      id: 9, placement: 3, row: 34, column: 3, srcX: 0, srcY: 0, srcW: 300, srcH: 40, offsetX: 8, offsetY: 10, z: 1)))
+      id: 9, placement: 3, row: 34, column: 3, srcX: 0, srcY: 0, srcW: 300, srcH: 40, offsetX: 8, offsetY: 10, z: 2)))
     #expect(!encodeFrame(input(footer: nil)).output.contains("p=3"))
+  }
+
+  @Test func aSlidingDiagramGoesOverTheTilesAndItsIndicatorOverIt() {
+    var frame = input(footer: nil)
+    frame.diagramSlide = FrameImage(id: 20, sourceX: 517, sourceY: 0, widthPx: 1_088, heightPx: 200, x: 56, y: 360)
+    frame.diagramSlideThumb = FrameImage(id: 21, widthPx: 300, heightPx: 6, x: 200, y: 551)
+    let (out, placed) = encodeFrame(frame)
+    // x 56 is column 4, 8 px in; y 360 is row 13, 0 px down; y 551 is row 19, 11 px down.
+    #expect(out.contains(Kitty.place(
+      id: 20, placement: 1, row: 13, column: 4, srcX: 517, srcY: 0, srcW: 1_088, srcH: 200, offsetX: 8, offsetY: 0, z: 1)))
+    #expect(out.contains(Kitty.place(
+      id: 21, placement: 1, row: 19, column: 13, srcX: 0, srcY: 0, srcW: 300, srcH: 6, offsetX: 8, offsetY: 11, z: 2)))
+    // Not tiles: never deleted as a tile placement no longer shown.
+    #expect(!placed.contains(20) && !placed.contains(21))
   }
 }

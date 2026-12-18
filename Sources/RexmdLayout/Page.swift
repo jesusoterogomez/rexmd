@@ -108,6 +108,9 @@ public final class Page {
   var carriedCodeOffsets: [String: Double] = [:]
   /// The code block whose sideways indicator shows, and how visible it is (1 to 3, as `FadeTimer` steps it).
   var codeIndicator: (box: Int, step: Int)?
+  /// A code box left out of drawing, with its indicator: set only while a diagram's slide background is drawn
+  /// (`diagramSlideSource`).
+  var hiddenCodeBox: Int?
   /// Every built image's cell, in page order.
   private var imageCells: [ImageAttachmentCell] = []
   /// Characters of images whose decode finished since the last `takeReadyImageRects()`.

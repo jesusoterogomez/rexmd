@@ -41,6 +41,10 @@ public enum TerminalModes {
     case text
     /// The pointing hand, over a link.
     case pointer
+    /// The open hand, over what a drag moves (a wide diagram, the diagram viewer's picture).
+    case grab
+    /// The closed hand, while such a drag holds it.
+    case grabbing
   }
 
   /// Sets the mouse pointer's shape over the pane (OSC 22). A terminal that does not know it ignores it.

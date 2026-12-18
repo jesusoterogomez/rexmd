@@ -17,6 +17,8 @@ struct CodeScrollTracker {
   var fade = FadeTimer()
   /// Offsets of code blocks, by their code, carried from pages that were replaced, for the next preview page made.
   var carried: [String: Double] = [:]
+  /// Whether the pointer is over a diagram wider than its column, which a drag moves (the open hand shows).
+  var overWideDiagram = false
 
   /// How far a gesture over a wide block moves before it is taken as sideways or vertical: 4 pt at scale 2.
   static let decisionDistancePx = 8.0
@@ -73,6 +75,7 @@ extension Viewer {
       deltaXPx: event.deltaXPx, deltaYPx: event.deltaPx, phase: event.phase, momentum: event.momentum,
       canGoSideways: canGoSideways, at: t)
     if routed.horizontal != 0, let (page, block) = codeBlockUnderPointer(requireClaim: true) {
+      diagramFling = nil
       scrollCode(block, on: page, byPx: routed.horizontal, at: t)
     }
     return routed.vertical
@@ -116,10 +119,16 @@ extension Viewer {
     return (page, block)
   }
 
-  /// Scrolls `block` on `page` sideways, redraws its tiles and shows its indicator.
-  private func scrollCode(_ block: Int, on page: Page, byPx delta: Double, at t: Double) {
+  /// Scrolls `block` on `page` sideways, redraws its tiles (or, for a diagram, slides its picture: `slideDiagram`) and
+  /// shows its indicator.
+  func scrollCode(_ block: Int, on page: Page, byPx delta: Double, at t: Double) {
     if let index = pages.firstIndex(where: { $0 === page }) {
-      invalidate(page.scrollCodeBlock(block, byPx: delta), pageIndex: index)
+      let rects = page.scrollCodeBlock(block, byPx: delta)
+      if page.isDiagram(block) {
+        slideDiagram(block, on: page, changed: rects, pageIndex: index, at: t)
+      } else {
+        invalidate(rects, pageIndex: index)
+      }
     }
     showCodeIndicatorAfterScroll(of: block, on: page, at: t)
   }
@@ -142,13 +151,16 @@ extension Viewer {
       return
     }
     if let index = pages.firstIndex(where: { $0 === page }) {
-      invalidate(page.showCodeIndicator(block, step: step), pageIndex: index)
+      invalidateCode(page.showCodeIndicator(block, step: step), block: block, on: page, pageIndex: index)
     }
   }
 
   private func hideCodeIndicator(on page: Page) {
+    let block = codeScroll.indicatorBlock
     let rects = page.showCodeIndicator(nil, step: 0)
-    if let index = pages.firstIndex(where: { $0 === page }) { invalidate(rects, pageIndex: index) }
+    if let index = pages.firstIndex(where: { $0 === page }) {
+      if let block { invalidateCode(rects, block: block, on: page, pageIndex: index) } else { invalidate(rects, pageIndex: index) }
+    }
     codeScroll.indicatorPage = nil
     codeScroll.indicatorBlock = nil
   }

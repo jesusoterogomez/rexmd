@@ -52,7 +52,7 @@ extension Viewer {
   func finishLinkPress(x: Int, y: Int) {
     guard let press = links.press else { return }
     links.press = nil
-    let slop = max(2, Int((3 * scale).rounded()))
+    let slop = clickSlopPx
     guard isLinkClick(press: press, releaseX: x, releaseY: y, releasedOn: pageLink(atX: x, y: y), slopPx: slop) else {
       return
     }

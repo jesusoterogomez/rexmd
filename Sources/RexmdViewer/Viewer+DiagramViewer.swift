@@ -42,6 +42,8 @@ struct DiagramViewerState {
   var dragFrom: (x: Int, y: Int)?
   /// The control under the pointer.
   var hover: DiagramViewerTarget?
+  /// Whether the pointer is over the page area and on no control: a drag there pans (the open hand shows).
+  var overView = false
 
   /// How long the zoom rests before Mermaid draws the diagram again at it.
   static let settleSeconds = 0.25
@@ -63,7 +65,8 @@ public struct DiagramPress: Equatable, Sendable {
 }
 
 /// Whether a release at (`x`, `y`) over diagram block `releasedOn` completes a click on the pressed diagram: the button
-/// came up on the same diagram within `slopPx` of where it went down. A drag selects instead.
+/// came up on the same diagram within `slopPx` of where it went down. A drag selects instead, or moves a diagram wider
+/// than its column sideways.
 public func isDiagramClick(press: DiagramPress?, releaseX x: Int, releaseY y: Int, releasedOn: Int?, slopPx: Int) -> Bool {
   guard let press, let releasedOn, releasedOn == press.block else { return false }
   return abs(x - press.x) <= slopPx && abs(y - press.y) <= slopPx
@@ -125,8 +128,11 @@ extension Viewer {
       source: picture.source, ordinal: picture.ordinal, count: MermaidDiagram.sources(in: document.blocks).count,
       naturalSize: picture.naturalSize, scale: picture.scale, viewport: viewport, wantedZoom: viewport.zoom,
       sharp: picture.image, sharpZoom: 1, sharpTheme: theme)
-    // The pointer is the default arrow over the viewer.
+    diagramGrab = nil
+    diagramFling = nil
+    // The click that opened it was in the page area, where a drag now pans: the open hand.
     barPointer.overPage = false
+    diagramViewer?.overView = true
     setPointer(text: false)
     noteCodeInput()
     // The page's own drawing is the 100 % picture.
@@ -138,6 +144,7 @@ extension Viewer {
     guard let state = diagramViewer else { return }
     if let id = state.shown?.id { appendPending(Kitty.deleteImage(id: id)) }
     diagramViewer = nil
+    setPointer(text: barPointer.overPage)
     noteCodeInput()
   }
 
@@ -186,16 +193,21 @@ extension Viewer {
       guard y >= geometry.viewTopPx else { return }
       diagramViewer?.viewport.beginDrag()
       diagramViewer?.dragFrom = (x, y)
+      setPointer(text: false)
     case .move:
       if let from = diagramViewer?.dragFrom {
         diagramViewer?.viewport.drag(byX: Double(x - from.x), y: Double(y - from.y))
       } else {
         pointerMovedOverBar(x: x, y: y)
-        diagramViewer?.hover = diagramViewerLayout?.target(atX: x, y: y)
+        let hover = diagramViewerLayout?.target(atX: x, y: y)
+        diagramViewer?.hover = hover
+        diagramViewer?.overView = hover == nil && y >= geometry.viewTopPx
+        setPointer(text: false)
       }
     case .release:
       diagramViewer?.viewport.endDrag()
       diagramViewer?.dragFrom = nil
+      setPointer(text: false)
     }
   }
 
@@ -253,7 +265,8 @@ extension Viewer {
     }
     state.viewport.resize(viewWidthPx: Double(geometry.pane.widthPx), viewHeightPx: Double(geometry.viewHeightPx))
     _ = state.viewport.step(to: t)
-    if state.dragFrom != nil, NSEvent.pressedMouseButtons & 1 == 0 {
+    let dragDropped = state.dragFrom != nil && NSEvent.pressedMouseButtons & 1 == 0
+    if dragDropped {
       state.viewport.endDrag()
       state.dragFrom = nil
     }
@@ -271,6 +284,7 @@ extension Viewer {
       }
     }
     diagramViewer = state
+    if dragDropped { setPointer(text: false) }
     if state.shown == nil, !state.isMaking, mayMakeChrome(.diagramPicture, at: t) {
       makeDiagramPicture(
         from: state.sharp, zoom: state.wantedZoom, isSharp: state.isSharp(atZoom: state.wantedZoom, theme: theme))
@@ -451,7 +465,7 @@ extension Viewer {
     diagramPress = nil
     guard let page = activePage else { return }
     let releasedOn = pagePoint(x: x, y: y).flatMap { page.diagramBlock(atX: $0.x, y: $0.y) }
-    let slop = max(2, Int((3 * scale).rounded()))
+    let slop = clickSlopPx
     guard isDiagramClick(press: press, releaseX: x, releaseY: y, releasedOn: releasedOn, slopPx: slop) else { return }
     openDiagramViewer(on: page, block: press.block)
   }

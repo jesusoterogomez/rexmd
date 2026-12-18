@@ -97,6 +97,9 @@ public struct FrameInput {
   public var diagram: FrameImage?
   public var diagramControls: FrameImage?
   public var diagramClose: FrameImage?
+  /// A wide diagram sliding sideways: the part of its picture over its box, and its sideways indicator.
+  public var diagramSlide: FrameImage?
+  public var diagramSlideThumb: FrameImage?
 
   public init(
     slices: [Slice], tileImage: @escaping (Int) -> UInt32, previouslyPlaced: Set<UInt32>, bar: UInt32, progress: UInt32,
@@ -108,8 +111,10 @@ public struct FrameInput {
     footerX: Int = 0, footerY: Int = 0, findPanel: UInt32? = nil, findPanelWidthPx: Int = 0, findPanelHeightPx: Int = 0,
     findPanelX: Int = 0, findPanelY: Int = 0, codeCopy: UInt32? = nil, codeCopyWidthPx: Int = 0, codeCopyHeightPx: Int = 0,
     codeCopyX: Int = 0, codeCopyY: Int = 0, diagram: FrameImage? = nil, diagramControls: FrameImage? = nil,
-    diagramClose: FrameImage? = nil
+    diagramClose: FrameImage? = nil, diagramSlide: FrameImage? = nil, diagramSlideThumb: FrameImage? = nil
   ) {
+    self.diagramSlide = diagramSlide
+    self.diagramSlideThumb = diagramSlideThumb
     self.diagram = diagram
     self.diagramControls = diagramControls
     self.diagramClose = diagramClose
@@ -164,9 +169,10 @@ public struct FrameInput {
 /// deleted when the gap is 0); the bar at row 1, `barHeightPx` tall, `z=1`; the progress strip over the bar's bottom rows (from the row and
 /// offset holding them, as a placement offset must stay inside its cell), cropped to `progressWidthPx`, `z=2`
 /// (its placement is deleted when that is 0 or less, since a zero width means the whole image to the terminal); the
-/// thumb, when there is one, `z=2`; the link footer, when there is one, placement 3 at `z=1`; the find panel, when find
+/// thumb, when there is one, `z=2`; the link footer, when there is one, placement 3 at `z=2`; the find panel, when find
 /// is open, placement 4 at `z=3`, above them all; the code block copy button, when a block is hovered, placement 5 at `z=2`, under
-/// the find panel (an image deleted takes its placements with it); while the diagram viewer is open, the shown part of its
+/// the find panel (an image deleted takes its placements with it); a wide diagram sliding sideways, the shown part of its
+/// picture over the tiles at `z=1` and its sideways indicator at `z=2`; while the diagram viewer is open, the shown part of its
 /// picture at `z=1` (over the backdrop, which then covers the page area) and its zoom pill and close button at `z=3`. Tile
 /// images placed before and not now lose their placement. Returns the output
 /// and the tile images placed.
@@ -218,7 +224,7 @@ public func encodeFrame(_ input: FrameInput) -> (output: String, placed: Set<UIn
     let (column, offsetX) = cellPosition(ofPx: input.footerX, cellPx: input.cellWidthPx)
     out += Kitty.place(
       id: footer, placement: 3, row: row, column: column, srcX: 0, srcY: 0, srcW: input.footerWidthPx,
-      srcH: input.footerHeightPx, offsetX: offsetX, offsetY: offsetY, z: 1)
+      srcH: input.footerHeightPx, offsetX: offsetX, offsetY: offsetY, z: 2)
   }
   if let panel = input.findPanel, input.findPanelWidthPx > 0, input.findPanelHeightPx > 0 {
     let (row, offsetY) = cellPosition(ofPx: input.findPanelY, cellPx: input.cellHeightPx)
@@ -234,7 +240,10 @@ public func encodeFrame(_ input: FrameInput) -> (output: String, placed: Set<UIn
       id: button, placement: 5, row: row, column: column, srcX: 0, srcY: 0, srcW: input.codeCopyWidthPx,
       srcH: input.codeCopyHeightPx, offsetX: offsetX, offsetY: offsetY, z: 2)
   }
-  for (image, z) in [(input.diagram, 1), (input.diagramControls, 3), (input.diagramClose, 3)] {
+  for (image, z) in [
+    (input.diagramSlide, 1), (input.diagramSlideThumb, 2), (input.diagram, 1), (input.diagramControls, 3),
+    (input.diagramClose, 3),
+  ] {
     guard let image, image.widthPx > 0, image.heightPx > 0 else { continue }
     let (row, offsetY) = cellPosition(ofPx: image.y, cellPx: input.cellHeightPx)
     let (column, offsetX) = cellPosition(ofPx: image.x, cellPx: input.cellWidthPx)

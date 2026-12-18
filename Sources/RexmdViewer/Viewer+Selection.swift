@@ -175,9 +175,18 @@ extension Viewer {
   /// The pointer's shape (OSC 22), as `pointerShape` picks it. `force` sends it again even when unchanged, as on every
   /// motion report of a drag, in case the terminal reset it.
   func setPointer(text: Bool, force: Bool = false) {
-    let shape = pointerShape(
-      overPage: text, overBarControl: barPointer.hover != nil, overCopyButton: codeCopy.isOverButton,
-      dragging: selecting.drag != nil, overLink: links.hovered != nil)
+    let shape: TerminalModes.PointerShape
+    if let viewer = diagramViewer {
+      // The diagram viewer: its page area pans with a drag, but for its controls.
+      shape = pointerShape(
+        overPage: viewer.overView, overBarControl: barPointer.hover != nil, overCopyButton: false, dragging: false,
+        overLink: false, overGrabbable: viewer.overView, grabbing: viewer.dragFrom != nil)
+    } else {
+      shape = pointerShape(
+        overPage: text, overBarControl: barPointer.hover != nil, overCopyButton: codeCopy.isOverButton,
+        dragging: selecting.drag != nil, overLink: links.hovered != nil, overGrabbable: codeScroll.overWideDiagram,
+        grabbing: diagramGrab != nil)
+    }
     guard force || selecting.pointerShape != shape else { return }
     selecting.pointerShape = shape
     terminal.write(TerminalModes.pointerShape(shape))
@@ -346,13 +355,18 @@ extension Viewer {
   }
 }
 
-/// The pointer's shape: the pointing hand over what a click acts on (a bar control: the view toggle or the file path;
-/// a link on the page), the text I-beam elsewhere over the page and over links throughout a selection drag, and the
-/// default arrow over the rest (the bar's empty part, the find panel, a code block's copy button, the diagram viewer).
+/// The pointer's shape: the closed hand wherever it goes while a drag moves a diagram (`grabbing`); the pointing hand
+/// over what a click acts on (a bar control: the view toggle or the file path; a link on the page); the open hand over
+/// what a drag moves (`overGrabbable`: a diagram wider than its column, the diagram viewer's picture); the text I-beam
+/// elsewhere over the page and over links and diagrams throughout a selection drag; and the default arrow over the rest
+/// (the bar's empty part, the find panel, a code block's copy button, the diagram viewer's controls).
 func pointerShape(
-  overPage: Bool, overBarControl: Bool, overCopyButton: Bool, dragging: Bool, overLink: Bool
+  overPage: Bool, overBarControl: Bool, overCopyButton: Bool, dragging: Bool, overLink: Bool,
+  overGrabbable: Bool = false, grabbing: Bool = false
 ) -> TerminalModes.PointerShape {
+  if grabbing { return .grabbing }
   if overBarControl && !dragging { return .pointer }
   guard overPage, !overCopyButton else { return .default }
-  return overLink && !dragging ? .pointer : .text
+  if overLink && !dragging { return .pointer }
+  return overGrabbable && !dragging ? .grab : .text
 }

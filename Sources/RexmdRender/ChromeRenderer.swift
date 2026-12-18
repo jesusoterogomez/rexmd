@@ -331,12 +331,23 @@ public enum ChromeRenderer {
   public static func thumb(lengthPx: Int, scale: Double, theme: Theme, opacityStep: Int) -> CGImage {
     let widthPx = ScrollbarModel(scale: scale).thumbWidthPx
     precondition(lengthPx > 0 && widthPx > 0, "a thumb has a positive width and length")
-    let context = topDownContext(data: nil, widthPx: widthPx, heightPx: lengthPx)
-    let rect = CGRect(x: 0, y: 0, width: widthPx, height: lengthPx)
+    return roundedBar(widthPx: widthPx, heightPx: lengthPx, theme: theme, opacityStep: opacityStep)
+  }
+
+  /// The sideways indicator of a diagram sliding over the page, as an image of its own: a fully rounded bar `widthPx`
+  /// by `heightPx`, as the page draws a code block's indicator, `foreground` at 45 % at step 3 and fainter by thirds.
+  public static func sidewaysThumb(widthPx: Int, heightPx: Int, theme: Theme, opacityStep: Int) -> CGImage {
+    precondition(widthPx > 0 && heightPx > 0, "a thumb has a positive width and length")
+    return roundedBar(widthPx: widthPx, heightPx: heightPx, theme: theme, opacityStep: opacityStep)
+  }
+
+  private static func roundedBar(widthPx: Int, heightPx: Int, theme: Theme, opacityStep: Int) -> CGImage {
+    let context = topDownContext(data: nil, widthPx: widthPx, heightPx: heightPx)
+    let rect = CGRect(x: 0, y: 0, width: widthPx, height: heightPx)
     context.clear(rect)
     let alpha = 0.45 * Double(min(max(opacityStep, 0), 3)) / 3
     if alpha > 0 {
-      let radius = CGFloat(min(widthPx, lengthPx)) / 2
+      let radius = CGFloat(min(widthPx, heightPx)) / 2
       context.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
       context.setFillColor(srgb(theme.foreground.r, theme.foreground.g, theme.foreground.b, alpha: alpha))
       context.fillPath()
