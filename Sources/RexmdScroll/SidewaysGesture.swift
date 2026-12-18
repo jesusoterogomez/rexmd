@@ -24,6 +24,9 @@ public struct SidewaysGesture: Sendable {
   public private(set) var axis: Axis?
   /// Whether a terminal wheel tick said the current gesture is over this pane.
   public private(set) var isClaimed = false
+  /// Whether the latest routed event belongs to a sideways gesture or its momentum, even one that moved nothing (the
+  /// fingers lifting, the momentum ending), so the block's motion sees every phase. False while the axis is open.
+  public private(set) var routesSideways = false
 
   private let decisionDistancePx: Double
   /// What the current gesture moved before its axis was decided.
@@ -72,9 +75,11 @@ public struct SidewaysGesture: Sendable {
       // No gesture: each event on its own, claimed only by a tick right before it.
       axis = nil
       isClaimed = now - lastTick < Self.claimWindow
-      return canGoSideways && Self.isSideways(dx: dx, dy: dy) ? (0, dx) : (dy, 0)
+      routesSideways = canGoSideways && Self.isSideways(dx: dx, dy: dy)
+      return routesSideways ? (0, dx) : (dy, 0)
     case (.none, _):
-      return momentumAxis == .horizontal ? (0, dx) : (dy, 0)
+      routesSideways = momentumAxis == .horizontal
+      return routesSideways ? (0, dx) : (dy, 0)
     default:
       break
     }
@@ -89,7 +94,10 @@ public struct SidewaysGesture: Sendable {
       pendingX += dx
       pendingY += dy
       if canGoSideways {
-        guard abs(pendingX) + abs(pendingY) >= decisionDistancePx || phase == .ended else { return (0, 0) }
+        guard abs(pendingX) + abs(pendingY) >= decisionDistancePx || phase == .ended else {
+          routesSideways = false
+          return (0, 0)
+        }
       }
       axis = canGoSideways && Self.isSideways(dx: pendingX, dy: pendingY) ? .horizontal : .vertical
       moved = (pendingX, pendingY)
@@ -97,7 +105,8 @@ public struct SidewaysGesture: Sendable {
       pendingY = 0
     }
     if phase == .ended, let axis { momentumAxis = axis }
-    return axis == .horizontal ? (0, moved.x) : (moved.y, 0)
+    routesSideways = axis == .horizontal
+    return routesSideways ? (0, moved.x) : (moved.y, 0)
   }
 
   /// A terminal wheel tick, in any direction. Returns true for a plain wheel tick, which scrolls on its own; false for

@@ -101,6 +101,49 @@ private let tall = "```swift\n" + (1...70).map(line).joined(separator: "\n") + "
     try expectMatches(page, block, targets: [0, 1, 517, 1_333, strip.rangePx])
   }
 
+  /// A picture with room to stretch past both ends: columns before the code's first and after its last show the block's
+  /// own background (its padding beside the strip, row by row), and the code between still matches the tiles at any
+  /// offset, so the picture hands back to them at rest with no jump.
+  @Test(arguments: [plain, alert, quote, crossing])
+  func aPictureWithMarginsShowsTheBlocksBackgroundPastBothEnds(markdown: String) async throws {
+    let page = await page(markdown)
+    let block = try firstCodeBlock(page)
+    let strip = try #require(page.codeSlideStrip(block))
+    let margin = 121
+    let columns = -margin..<(strip.totalWidthPx + margin), rows = Int(strip.rect.minY)..<Int(strip.rect.maxY)
+    let pixels = picture(page, block, columns: columns, rows: rows)
+    #expect(pixels.width == strip.totalWidthPx + 2 * margin)
+    var tiles: [Int: Pixels] = [:]
+    for y in rows {
+      let index = y / TileRasterizer.tileHeightPx, row = y % TileRasterizer.tileHeightPx
+      if tiles[index] == nil { tiles[index] = tile(page, index) }
+      func tilePixel(_ x: Int) -> ArraySlice<UInt8> {
+        let start = (row * 1_200 + x) * 4
+        return tiles[index]!.bytes[start..<start + 4]
+      }
+      func picturePixel(_ x: Int) -> ArraySlice<UInt8> {
+        let start = ((y - rows.lowerBound) * pixels.width + x) * 4
+        return pixels.bytes[start..<start + 4]
+      }
+      let left = tilePixel(Int(strip.rect.minX) - 1), right = tilePixel(Int(strip.rect.maxX))
+      #expect((0..<margin).allSatisfy { picturePixel($0) == left }, "row \(y), left")
+      #expect(
+        ((pixels.width - margin)..<pixels.width).allSatisfy { picturePixel($0) == right }, "row \(y), right")
+    }
+    try expectMatches(page, block, columns: columns, rows: rows, targets: [0, 1, 517, strip.rangePx])
+  }
+
+  @Test func aPictureOfSomeColumnsCanReachPastAnEnd() async throws {
+    let page = await page(tall)
+    let block = try firstCodeBlock(page)
+    let strip = try #require(page.codeSlideStrip(block))
+    let width = Int(strip.rect.width)
+    let rows = (Int(strip.rect.minY) + 600)..<(Int(strip.rect.minY) + 900)
+    try expectMatches(page, block, columns: -60..<(width + 400), rows: rows, targets: [0, 200, 400])
+    let end = (strip.totalWidthPx - width - 300)..<(strip.totalWidthPx + 60)
+    try expectMatches(page, block, columns: end, rows: rows, targets: [strip.rangePx - 300, strip.rangePx])
+  }
+
   @Test func thePictureCrossesATileEdgeWhereTheBlockDoes() async throws {
     let page = await page(crossing)
     let strip = try #require(page.codeSlideStrip(try firstCodeBlock(page)))

@@ -79,12 +79,13 @@ import RexmdTerminal
   /// (Viewer+DiagramViewer.swift).
   var diagramViewer: DiagramViewerState?
   var diagramPress: DiagramPress?
-  /// A wide code block or diagram sliding sideways as a picture of its own (Viewer+BlockSlide.swift), and a mouse drag
-  /// or a fling moving a diagram (Viewer+DiagramGrab.swift).
+  /// A wide code block or diagram sliding sideways as a picture of its own (Viewer+BlockSlide.swift), a mouse drag
+  /// moving a diagram (Viewer+DiagramGrab.swift), and the motion of the block moved sideways last: its stretch past an
+  /// end, spring back, bounce, wheel ease or coast (Viewer+CodeScroll.swift).
   var blockSlide: BlockSlideState?
   var blockSlideJobs = 0
   var diagramGrab: DiagramGrab?
-  var diagramFling: DiagramFlingState?
+  var sideways: SidewaysMotionState?
   /// Input logged for diagnosis when `REXMD_INPUT_TRACE=1` (InputTrace.swift).
   let inputTrace = InputTrace.fromEnvironment()
   /// Rex's sidebar swipe, paused while the pointer is over a diagram, a code block that scrolls sideways or the diagram
@@ -1147,7 +1148,8 @@ import RexmdTerminal
       scroll.wheelTick(direction: mouse.kind == .wheelUp ? -1 : 1, at: t)
     case .press:
       links.press = nil
-      diagramFling = nil
+      // A press stops a block's coast or wheel ease where it is; a stretch still springs back.
+      sideways?.motion.stop()
       noteCodePointer(x: mouse.xPx, y: mouse.yPx)
       if pressPath(x: mouse.xPx, y: mouse.yPx) { return }
       if let target = chromeLayout?.mode(atX: mouse.xPx, y: mouse.yPx) {

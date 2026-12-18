@@ -179,7 +179,8 @@ extension Viewer {
     let targets = pointer.flatMap { activePage?.swipeTargetRects(fromY: $0.y - margin, toY: $0.y + margin) } ?? []
     let wanted = swipePointer.scope.wanted(
       inPane: inPane, pointer: pointer, targets: targets, marginPx: margin, viewerOpen: diagramViewer != nil,
-      grabbing: diagramGrab != nil, at: t)
+      blockMoving: diagramGrab != nil || sideways.map { $0.motion.isAnimating || $0.motion.stretch != 0 } == true,
+      at: t)
     guard
       let ask = swipeGuardRequest(
         wanted: wanted, requested: swipePointer.requested, requestedAt: swipePointer.requestedAt, now: t)

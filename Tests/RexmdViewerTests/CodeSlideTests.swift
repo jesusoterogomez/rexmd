@@ -41,6 +41,51 @@ import Testing
     #expect(maxCodeSlideWidthPx(rows: 0) == 8_192)
   }
 
+  @Test func aPictureHasRoomToStretchPastBothEnds() {
+    // All the code fits: the margin on each side too, before the first column and after the last.
+    #expect(
+      slidePictureColumns(offsetPx: 300, shownWidthPx: 1_000, totalWidthPx: 2_600, marginPx: 121, maxWidthPx: 8_192)
+        == -121..<2_721)
+    // A window of very long lines, held inside the code and its margins.
+    #expect(
+      slidePictureColumns(offsetPx: 0, shownWidthPx: 1_000, totalWidthPx: 40_000, marginPx: 121, maxWidthPx: 7_000)
+        == -121..<6_879)
+    #expect(
+      slidePictureColumns(offsetPx: 39_000, shownWidthPx: 1_000, totalWidthPx: 40_000, marginPx: 121, maxWidthPx: 7_000)
+        == 33_121..<40_121)
+    #expect(
+      slidePictureColumns(offsetPx: 0, shownWidthPx: 9_000, totalWidthPx: 20_000, marginPx: 121, maxWidthPx: 8_192)
+        == nil)
+  }
+
+  @Test func theBandIsSixtyPointsAndThePictureHoldsAllOfIt() {
+    #expect(sidewaysLimitPx(scale: 2) == 120)
+    #expect(sidewaysLimitPx(scale: 1) == 60)
+    #expect(slideMarginPx(scale: 2) > 120)
+    #expect(slideMarginPx(scale: 1.5) > 90)
+  }
+
+  /// The picture placed further along by a stretch still covers what the block shows, at either end, as far as the
+  /// band can stretch; at rest it is placed from the offset alone, where the tiles take over.
+  @Test func aStretchedSlideIsPlacedPastTheEndOverItsMargin() {
+    let margin = slideMarginPx(scale: 2), limit = Int(sidewaysLimitPx(scale: 2))
+    let columns = slidePictureColumns(
+      offsetPx: 0, shownWidthPx: 1_000, totalWidthPx: 2_600, marginPx: margin, maxWidthPx: 8_192)!
+    let slide = BlockSlideState(
+      page: nil, block: 0, rect: CGRect(x: 80, y: 800, width: 1_000, height: 200),
+      frameMinX: 80 + CGFloat(columns.lowerBound), pictureWidthPx: columns.count, job: 1, imageID: 9)
+    func covers(_ sourceX: Int) -> Bool {
+      slideCovers(
+        rect: slide.rect, sourceX: sourceX, pictureWidthPx: slide.pictureWidthPx, box: 800..<1_000, viewTopPx: 0,
+        viewHeightPx: 2_000)
+    }
+    #expect(slide.sourceX(offsetPx: 0) == margin)
+    #expect(slide.sourceX(offsetPx: 0, stretchPx: -Double(limit) + 0.4) == margin - limit)
+    #expect(covers(slide.sourceX(offsetPx: 0, stretchPx: -Double(limit))))
+    #expect(covers(slide.sourceX(offsetPx: 1_600, stretchPx: Double(limit))))
+    #expect(slide.sourceX(offsetPx: 1_600, stretchPx: 0) == 1_600 + margin)
+  }
+
   @Test func aSlideShowsWhileItsPictureCoversWhatTheBlockShows() {
     // The picture shows at page rows 800..<2,200; the view is 1,000 rows tall.
     func covers(sourceX: Int, pictureWidthPx: Int = 7_000, box: Range<Int> = 400..<5_000, viewTopPx: Int) -> Bool {

@@ -123,6 +123,23 @@ import Testing
     #expect(!g.needsSidewaysTarget(phase: .changed, momentum: .none))
   }
 
+  @Test func saysWhetherEachEventBelongsToASidewaysGestureEvenWhenItMovesNothing() {
+    var g = SidewaysGesture(decisionDistancePx: 8)
+    _ = route(&g, [(3, 0, .began, .none)])
+    // Undecided: nothing sideways yet.
+    #expect(!g.routesSideways)
+    _ = route(&g, [(6, 0, .changed, .none)], start: 0.01)
+    #expect(g.routesSideways)
+    // The lift and the momentum's end carry no distance, and still belong to it.
+    _ = route(&g, [(0, 0, .ended, .none), (0, 0, .none, .began), (0, 0, .none, .ended)], start: 0.02)
+    #expect(g.routesSideways)
+    _ = route(&g, [(0, 9, .began, .none), (0, 9, .changed, .none)], start: 0.1)
+    #expect(!g.routesSideways)
+    // Momentum of the vertical gesture is not sideways.
+    _ = route(&g, [(0, 0, .ended, .none), (2, 0, .none, .changed)], start: 0.2)
+    #expect(!g.routesSideways)
+  }
+
   @Test func timesGoingBackAndBadDeltasAreSafe() {
     var g = SidewaysGesture(decisionDistancePx: 8)
     let bad = route(&g, [(.nan, .infinity, .began, .none)], start: 5)

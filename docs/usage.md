@@ -93,12 +93,16 @@ that `rexmd setup` adds.
 - **Mouse wheel:** scrolls the page one row per tick.
 - **Wide code blocks and diagrams:** a code block with a line wider than its box, or a diagram wider than the column,
   scrolls sideways on its own. Swipe sideways on the trackpad, or turn the wheel with Shift held (or tilt it sideways),
-  with the pointer over the block. A swipe that starts mostly up or down scrolls the page as usual. A thin bar near the
-  bottom of the block shows where it is while it scrolls, then fades. Each block keeps its place through zoom, resize
-  and reload; a block whose code a reload changed starts again at its left edge.
+  with the pointer over the block. A swipe that starts mostly up or down scrolls the page as usual. The trackpad moves
+  the block with your fingers and the system's momentum; past either end it stretches a little, and springs back when
+  you lift your fingers. Momentum that runs into an end bounces gently. The wheel moves it a few columns per tick with
+  a short ease, and stops at the ends. A thin bar near the bottom of the block shows where it is while it scrolls, then
+  fades. Each block keeps its place through zoom, resize and reload; a block whose code a reload changed starts again
+  at its left edge.
 - **Dragging a wide diagram:** a diagram wider than the column also moves with a mouse drag: press on it and drag left
-  or right, and it follows the pointer; moving up or down does nothing, and the page stays put. Let go while still
-  moving and it coasts a little further. The pointer is an open hand over such a diagram and a closed hand while you
+  or right, and it follows the pointer; moving up or down does nothing, and the page stays put. Past an end it
+  stretches a little and springs back when you let go. Let go while still moving and it coasts a little further,
+  bouncing gently at an end. The pointer is an open hand over such a diagram and a closed hand while you
   drag. Code blocks do not move with a drag: a drag in one selects its text. A drag that starts on a diagram never
   selects text; a drag that starts elsewhere selects as usual, across the diagram too. A click (press and release
   without moving) opens the [diagram viewer](#diagram-viewer). A diagram that fits the column selects like the text

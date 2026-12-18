@@ -12,8 +12,9 @@ import RexmdTerminal
 /// across a tile edge two, of a tall block several. So once a wide block starts moving, a picture of it at every offset
 /// side by side is made once and placed over the part of the page where it moves; each step only places it again from
 /// another x (a few hundred bytes, nothing taken in). Its indicator goes over it as a small image too. The tiles under
-/// it are left as they were; once it rests (no drag or fling, and its indicator has faded) they are drawn again at the
-/// new offset, and the picture goes in the same update as the new tiles.
+/// it are left as they were; once it rests (no drag, no stretch past an end, nothing animating it, and its indicator
+/// has faded) they are drawn again at the new offset, and the picture goes in the same update as the new tiles. A
+/// stretch past an end only places the picture further along, over the block's background it holds past each end.
 ///
 /// A diagram's picture is its bitmap on the page's background, made off the main thread (`Page.diagramSlideSource`,
 /// `ChromeRenderer.diagramSlide`), placed over its box. A code block's is drawn by the page itself, at once, over its
@@ -39,8 +40,32 @@ struct BlockSlideState {
   /// It rests: it goes once the tiles under it are drawn again.
   var isEnding = false
 
-  /// The x of the picture shown at the left of `rect` with the block scrolled `offsetPx`.
-  func sourceX(offsetPx: Double) -> Int { Int((rect.minX - frameMinX).rounded()) + Int(offsetPx) }
+  /// The x of the picture shown at the left of `rect` with the block scrolled `offsetPx` and stretched `stretchPx` past
+  /// an end (`SidewaysMotion.stretch`), in whole pixels.
+  func sourceX(offsetPx: Double, stretchPx: Double = 0) -> Int {
+    Int((rect.minX - frameMinX).rounded()) + Int(offsetPx) + Int(stretchPx.rounded())
+  }
+}
+
+/// How far a wide block can stretch past either end, in points: the rubber band's dimension, which the stretch never
+/// reaches (`SidewaysMotion.limitPx`).
+let sidewaysBandPoints = 60.0
+
+/// The sideways rubber band's dimension at `scale` pixels per point.
+func sidewaysLimitPx(scale: Double) -> Double { sidewaysBandPoints * max(scale, 0) }
+
+/// The columns a block's picture holds past each end of its code, for the stretch: more than the band can show.
+func slideMarginPx(scale: Double) -> Int { Int(sidewaysLimitPx(scale: scale).rounded(.up)) + 1 }
+
+/// `codeSlideColumns` with `marginPx` more columns before the code's first and after its last, numbered from the code's
+/// first column (so the margin before it is negative).
+func slidePictureColumns(
+  offsetPx: Int, shownWidthPx: Int, totalWidthPx: Int, marginPx: Int, maxWidthPx: Int
+) -> Range<Int>? {
+  codeSlideColumns(
+    offsetPx: offsetPx + marginPx, shownWidthPx: shownWidthPx, totalWidthPx: totalWidthPx + 2 * marginPx,
+    maxWidthPx: maxWidthPx
+  ).map { ($0.lowerBound - marginPx)..<($0.upperBound - marginPx) }
 }
 
 /// Where image `id` goes so that it shows page rect `rect`, from x `sourceX` of the image (its top row at the rect's
@@ -121,8 +146,8 @@ extension Viewer {
       if let id = slide.imageID { appendPending(Kitty.deleteImage(id: id)) }
     } else {
       dropBlockSlide()
-      // Held at an end: nothing moved, nothing to slide.
-      if rects.isEmpty { return }
+      // Held at an end and not stretched past it: nothing moved, nothing to slide.
+      if rects.isEmpty, sidewaysStretch(of: block, on: page) == 0 { return }
     }
     if page.isDiagram(block) {
       if tilesBehind, let box = page.codeBlockBox(block) {
@@ -142,27 +167,34 @@ extension Viewer {
     }
   }
 
-  /// Whether `slide`, on `page`, still shows all its block shows, at the block's offset and the view's place.
+  /// Whether `slide`, on `page`, still shows all its block shows, at the block's offset and stretch and the view's place.
   private func covers(_ slide: BlockSlideState, on page: Page) -> Bool {
     guard let geometry, let top = lastDrawnOffset, let box = page.codeBlockBox(slide.block) else { return true }
     return slideCovers(
-      rect: slide.rect, sourceX: slide.sourceX(offsetPx: page.codeBlockOffsetPx(slide.block)),
-      pictureWidthPx: slide.pictureWidthPx, box: Int(box.minY)..<Int(box.maxY), viewTopPx: top,
-      viewHeightPx: geometry.viewHeightPx)
+      rect: slide.rect, sourceX: slideSourceX(slide, on: page), pictureWidthPx: slide.pictureWidthPx,
+      box: Int(box.minY)..<Int(box.maxY), viewTopPx: top, viewHeightPx: geometry.viewHeightPx)
+  }
+
+  /// The x of `slide`'s picture shown at the left of its rect: from the block's offset, further along by its stretch.
+  private func slideSourceX(_ slide: BlockSlideState, on page: Page) -> Int {
+    slide.sourceX(
+      offsetPx: page.codeBlockOffsetPx(slide.block), stretchPx: sidewaysStretch(of: slide.block, on: page))
   }
 
   /// Makes code block `block`'s picture, drawn now and queued for the terminal: its strip near the view, all its
-  /// columns or those around its offset. Nil when it cannot be made (the view shows none of it, the lines are too long
-  /// for even one view of them, or no shared memory), and the block's tiles are drawn again instead.
+  /// columns or those around its offset, with the block's background past each end for a stretch
+  /// (`slidePictureColumns`). Nil when it cannot be made (the view shows none of it, the lines are too long for even one
+  /// view of them, or no shared memory), and the block's tiles are drawn again instead.
   private func makeCodeSlide(_ block: Int, on page: Page, at t: Double) -> BlockSlideState? {
     guard let geometry, let top = lastDrawnOffset, mayMakeChrome(.blockSlide, at: t),
       let strip = page.codeSlideStrip(block),
       let rows = codeSlideRows(
         box: Int(strip.rect.minY)..<Int(strip.rect.maxY), viewTopPx: top, viewHeightPx: geometry.viewHeightPx,
         marginPx: Self.codeSlideMarginPx),
-      let columns = codeSlideColumns(
+      let columns = slidePictureColumns(
         offsetPx: Int(page.codeBlockOffsetPx(block)), shownWidthPx: Int(strip.rect.width),
-        totalWidthPx: strip.totalWidthPx, maxWidthPx: maxCodeSlideWidthPx(rows: rows.count))
+        totalWidthPx: strip.totalWidthPx, marginPx: slideMarginPx(scale: scale),
+        maxWidthPx: maxCodeSlideWidthPx(rows: rows.count))
     else { return nil }
     guard
       let name = terminal.share(widthPx: columns.count, heightPx: rows.count, at: t, fill: {
@@ -183,19 +215,22 @@ extension Viewer {
       imageID: id)
   }
 
-  /// Starts diagram `block`'s slide: its picture is made off the main thread, straight into shared memory.
+  /// Starts diagram `block`'s slide: its picture is made off the main thread, straight into shared memory, with the
+  /// page behind it past each end for a stretch.
   private func startDiagramSlide(_ block: Int, on page: Page, at t: Double) {
     guard mayMakeChrome(.blockSlide, at: t), let source = page.diagramSlideSource(block),
       let box = page.codeBlockBox(block)
     else { return }
     blockSlideJobs += 1
     let job = blockSlideJobs
+    let margin = slideMarginPx(scale: scale), width = source.widthPx + 2 * margin
     blockSlide = BlockSlideState(
-      page: page, block: block, rect: box, frameMinX: source.frame.minX, pictureWidthPx: source.widthPx, job: job)
+      page: page, block: block, rect: box, frameMinX: source.frame.minX - CGFloat(margin), pictureWidthPx: width,
+      job: job)
     let terminal = terminal
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-      let name = terminal.share(widthPx: source.widthPx, heightPx: source.heightPx, at: monotonicSeconds()) {
-        ChromeRenderer.diagramSlide(source, into: $0)
+      let name = terminal.share(widthPx: width, heightPx: source.heightPx, at: monotonicSeconds()) {
+        ChromeRenderer.diagramSlide(source, marginPx: margin, into: $0)
       }
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
@@ -210,7 +245,7 @@ extension Viewer {
           }
           let id = self.newImageID()
           self.appendPending(
-            Kitty.transmitShared(id: id, width: source.widthPx, height: source.heightPx, shmName: name))
+            Kitty.transmitShared(id: id, width: width, height: source.heightPx, shmName: name))
           self.blockSlide?.imageID = id
         }
       }
@@ -274,7 +309,7 @@ extension Viewer {
     let indicatorShows =
       codeScroll.indicatorPage === page && codeScroll.indicatorBlock == slide.block
       && codeScroll.fade.opacityStep(at: t) > 0
-    if isDiagramMoving(slide.block, on: page) || indicatorShows {
+    if isBlockMoving(slide.block, on: page) || indicatorShows {
       slide.isEnding = false
     } else if slide.imageID == nil {
       // Still being made and no longer needed: the tiles show it as it is.
@@ -307,8 +342,7 @@ extension Viewer {
       }
     }
     return pagePlacement(
-      id: id, rect: slide.rect, sourceX: slide.sourceX(offsetPx: page.codeBlockOffsetPx(slide.block)),
-      pageOffsetPx: offsetPx, viewTopPx: geometry.viewTopPx, viewHeightPx: geometry.viewHeightPx)
+      id: id, rect: slide.rect, sourceX: slideSourceX(slide, on: page), pageOffsetPx: offsetPx, viewTopPx: geometry.viewTopPx, viewHeightPx: geometry.viewHeightPx)
   }
 
   /// The sliding block's indicator thumb, as a page rect, and its opacity step; nil while it does not show.

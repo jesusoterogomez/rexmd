@@ -94,6 +94,33 @@ private struct NoPictures: ImageProviding {
     }
   }
 
+  /// With room to stretch past both ends, the slide is wider by the margin on each side, which shows the page behind
+  /// the diagram, and the diagram between still matches the tiles at any offset.
+  @Test func aSlideWithMarginsShowsThePageBehindPastBothEnds() async throws {
+    let page = await page("# Title\n\n> [!NOTE]\n> ```mermaid\n> flowchart LR\n>   A --> B\n> ```\n")
+    let block = try #require((0..<4).first { page.isDiagram($0) })
+    let slide = try #require(page.diagramSlideSource(block))
+    let box = try #require(page.codeBlockBox(block))
+    let margin = 121
+    var bytes = [UInt8](repeating: 0, count: (slide.widthPx + 2 * margin) * slide.heightPx * 4)
+    bytes.withUnsafeMutableBytes { ChromeRenderer.diagramSlide(slide, marginPx: margin, into: $0.baseAddress!) }
+    let pixels = Pixels(width: slide.widthPx + 2 * margin, height: slide.heightPx, bytes: bytes)
+    let background = RexmdRenderTests.pixels(of: slide.background)
+    for y in 0..<slide.heightPx {
+      let behind = background.bytes[y * 4..<y * 4 + 4]
+      func at(_ x: Int) -> ArraySlice<UInt8> { pixels.bytes[(y * pixels.width + x) * 4..<(y * pixels.width + x) * 4 + 4] }
+      #expect((0..<margin).allSatisfy { at($0) == behind }, "row \(y), left")
+      #expect(((pixels.width - margin)..<pixels.width).allSatisfy { at($0) == behind }, "row \(y), right")
+    }
+    var offset = 0
+    for target in [0, 517, 2_000] {
+      _ = page.scrollCodeBlock(block, byPx: Double(target - offset))
+      offset = Int(page.codeBlockOffsetPx(block))
+      let sourceX = Int(box.minX - slide.frame.minX) + offset + margin
+      #expect(tilesShow(pixels, from: sourceX, in: box, of: page), "offset \(offset)")
+    }
+  }
+
   @Test func theSlidesIndicatorIsWhereThePageDrawsItAndFollowsTheOffset() async throws {
     let page = await page("# Title\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\nAfter.\n")
     let block = try #require((0..<4).first { page.isDiagram($0) })

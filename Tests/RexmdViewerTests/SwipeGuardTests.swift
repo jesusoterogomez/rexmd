@@ -48,7 +48,7 @@ import Testing
   ) -> Bool {
     scope.wanted(
       inPane: inPane, pointer: pointer, targets: [diagram, code], marginPx: margin, viewerOpen: viewerOpen,
-      grabbing: grabbing, at: t)
+      blockMoving: grabbing, at: t)
   }
 
   let onDiagram = CGPoint(x: 500, y: 1200), inGap = CGPoint(x: 500, y: 1450), onCode = CGPoint(x: 500, y: 1600)
@@ -107,6 +107,22 @@ import Testing
     #expect(!scope.gesture.isHolding(at: 2.1))
     #expect(step(&scope, onText, at: 2.3))
     #expect(!step(&scope, onText, at: 2.5))
+  }
+
+  /// A block that bounces at an end, or springs back from a stretch, after its gesture's momentum ended (or its fingers
+  /// lifted with no momentum) is still that gesture: the pause holds until it rests, then the grace runs.
+  @Test func aBlockStillBouncingAfterItsGestureEndedHoldsThePause() {
+    var scope = SwipeScope()
+    #expect(step(&scope, onCode, at: 0))
+    scope.gesture.note(phase: .began, momentum: .none, paused: true, at: 0.1)
+    scope.gesture.note(phase: .ended, momentum: .none, paused: true, at: 0.2)
+    scope.gesture.note(phase: .none, momentum: .began, paused: true, at: 0.25)
+    scope.gesture.note(phase: .none, momentum: .ended, paused: true, at: 0.3)
+    #expect(!scope.gesture.isHolding(at: 0.3))
+    // The page moved the block from under the pointer meanwhile; the block bounces on until 1.0.
+    for t in stride(from: 0.4, through: 1.0, by: 0.1) { #expect(step(&scope, onText, grabbing: true, at: t)) }
+    #expect(step(&scope, onText, at: 1.3))
+    #expect(!step(&scope, onText, at: 1.5))
   }
 
   @Test func aGestureThatStartedOffTargetsHoldsNothing() {

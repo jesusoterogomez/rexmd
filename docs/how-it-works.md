@@ -104,6 +104,21 @@ The diagram viewer and wide code blocks do not wait for a tick: a gesture made w
 placed there by the terminal's latest report of it, is this pane's from its first event. Rex can take a sideways swipe
 for its own gesture and send no ticks for it.
 
+A gesture over a wide block is held until the fingers have moved 4 pt, then locked to one axis for the rest of it and
+its momentum: sideways when its horizontal part is more than twice its vertical part. What it moved meanwhile is handed
+out at once, so the lock eats nothing. Sideways, the block moves with the page's own models (`SidewaysMotion`): the
+fingers and the system's momentum one to one, with no smoothing; past either end the page's rubber band curve, whose
+dimension is 60 pt (the stretch rises ever more slowly and never reaches it), and the page's spring back (a critically
+damped spring, ω = 18) when the fingers lift. Momentum that runs into an end bounces once: the block goes on at the
+momentum's speed and the same spring brings it back; how far is the spring's travel at that speed through the rubber
+band at half the dimension, so even a wild fling nudges under 30 pt past the end, and the rest of that momentum moves
+nothing. A mouse drag on a wide diagram stretches the same way and its coast bounces the same way. Wheel ticks ease
+three columns at a time with the page's wheel spring and stop at the ends. The stretch is shown by placing the block's
+sliding picture further along, which holds just over 60 pt of the block's own background past each end (the padding column
+beside a code block's strip, the page behind a diagram), so a stretch or a bounce is only placements too. At rest the
+stretch is 0 and the picture hands back to the tiles at the block's offset as before. A block still bouncing or
+springing back holds Rex's sidebar-swipe pause like the gesture that moved it.
+
 The monitor only listens: it cannot keep an event from Rex. Rex acts on a two-finger sideways swipe first, to show or
 hide its sidebar, so the viewer turns that gesture off where a sideways swipe means something to rexmd, and back on
 elsewhere. It only ever switches `swipe` to `off` and back: with Option-Swipe or Off set, it does nothing. The pointer

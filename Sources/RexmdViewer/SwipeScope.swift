@@ -80,16 +80,17 @@ struct SwipeScope {
   private var lastOverAt = -Double.infinity
 
   /// Whether the pause is wanted at `t`. Out of the pane (or with another app in front) it never is, at once, and the
-  /// grace is forgotten. `grabbing`: a diagram is held by the mouse.
+  /// grace is forgotten. `blockMoving`: a diagram is held by the mouse, or a block is still moving sideways on its own
+  /// (a bounce at an end, a spring back from a stretch, a coast), which is part of the gesture that moved it.
   mutating func wanted(
-    inPane: Bool, pointer: CGPoint?, targets: [CGRect], marginPx: Double, viewerOpen: Bool, grabbing: Bool,
+    inPane: Bool, pointer: CGPoint?, targets: [CGRect], marginPx: Double, viewerOpen: Bool, blockMoving: Bool,
     at t: Double
   ) -> Bool {
     guard inPane else {
       lastOverAt = -.infinity
       return false
     }
-    let holding = grabbing || gesture.isHolding(at: t)
+    let holding = blockMoving || gesture.isHolding(at: t)
     let isOver = swipePauseWanted(
       pointer: pointer, targets: targets, marginPx: marginPx, viewerOpen: viewerOpen, holding: holding,
       sinceLeaving: .infinity)

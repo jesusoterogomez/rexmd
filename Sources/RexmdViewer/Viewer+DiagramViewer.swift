@@ -129,7 +129,8 @@ extension Viewer {
       naturalSize: picture.naturalSize, scale: picture.scale, viewport: viewport, wantedZoom: viewport.zoom,
       sharp: picture.image, sharpZoom: 1, sharpTheme: theme)
     diagramGrab = nil
-    diagramFling = nil
+    // The page stays put behind it: a block's stretch is let go at once.
+    sideways = nil
     // The click that opened it was in the page area, where a drag now pans: the open hand.
     barPointer.overPage = false
     diagramViewer?.overView = true

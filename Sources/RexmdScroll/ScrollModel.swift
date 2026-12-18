@@ -186,12 +186,13 @@ public struct ScrollModel: Sendable {
   private static let claimWindow = 0.15
   private static let releaseAfter = 0.35
   private static let releaseRows = 4.0
-  private static let rateWindow = 0.12
-  private static let integrationStep = 0.004
-  private static let maxStepInterval = 1.0 / 30
-  private static let restDistance = 0.3
-  private static let restSpeed = 4.0
-  private static let springBackOmega = 18.0
+  // Shared with `SidewaysMotion`, so a block moves sideways with the page's springs.
+  static let rateWindow = 0.12
+  static let integrationStep = 0.004
+  static let maxStepInterval = 1.0 / 30
+  static let restDistance = 0.3
+  static let restSpeed = 4.0
+  static let springBackOmega = 18.0
   /// The most ticks kept for the rate: 6 ticks in 0.12 s already give the stiffest spring.
   private static let maxTicksKept = 16
   /// The most unclaimed deltas kept: a trackpad sends about 18 in 0.15 s.
@@ -269,7 +270,12 @@ public struct ScrollModel: Sendable {
 
   /// Stiffer while ticks arrive quickly, so a fast wheel keeps up: from 16 up to 46 at 48 ticks per second.
   private func tickOmega(at now: Double) -> Double {
-    let rate = Double(tickTimes.filter { now - $0 < Self.rateWindow }.count) / Self.rateWindow
+    Self.tickOmega(ticks: tickTimes, at: now)
+  }
+
+  /// The wheel spring's stiffness for wheel ticks at `ticks`, at `now`.
+  static func tickOmega(ticks: [Double], at now: Double) -> Double {
+    let rate = Double(ticks.filter { now - $0 < rateWindow }.count) / rateWindow
     return 16 + 30 * min(max((rate - 8) / 40, 0), 1)
   }
 

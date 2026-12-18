@@ -28,6 +28,18 @@ extension Page {
     return codeBoxRect(index).map { [$0] } ?? []
   }
 
+  /// Sets code block `index`'s sideways offset to `offset` device pixels, held to its range. Returns the page rects to
+  /// redraw, as `scrollCodeBlock` does.
+  public func setCodeBlockOffset(_ index: Int, toPx offset: Double) -> [CGRect] {
+    guard codeBoxes.indices.contains(index), offset.isFinite else { return [] }
+    return scrollCodeBlock(index, byPx: offset - Double(codeOffsetExact(index)))
+  }
+
+  /// How far code block `index` scrolls sideways, in device pixels; 0 for one that fits or does not exist.
+  public func codeBlockRangePx(_ index: Int) -> Double {
+    codeBoxes.indices.contains(index) ? Double(codeScrollRange(of: codeBoxes[index])) : 0
+  }
+
   /// How far code block `index` is scrolled sideways, in device pixels, as drawn.
   public func codeBlockOffsetPx(_ index: Int) -> Double {
     codeBoxes.indices.contains(index) ? Double(codeOffsetPx(index)) : 0

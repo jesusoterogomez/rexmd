@@ -78,7 +78,8 @@ public struct SidewaysFling: Sendable {
     return distance
   }
 
-  private func speed(at t: Double) -> Double { velocity * exp(-(t - start) / Self.decaySeconds) }
+  /// Its speed at `t`, in pixels a second.
+  func speed(at t: Double) -> Double { velocity * exp(-(t - start) / Self.decaySeconds) }
 
   private func travelled(at t: Double) -> Double {
     velocity * Self.decaySeconds * (1 - exp(-(t - start) / Self.decaySeconds))

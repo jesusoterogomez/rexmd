@@ -24,6 +24,14 @@ struct CodeScrollTracker {
   static let decisionDistancePx = 8.0
 }
 
+/// The block moved sideways last, and its motion (`SidewaysMotion`): the page draws it at the motion's offset, and its
+/// sliding picture shows the stretch past an end.
+struct SidewaysMotionState {
+  weak var page: Page?
+  let block: Int
+  var motion: SidewaysMotion
+}
+
 /// Whether the system pointer, now at `screen`, is where it was at the terminal's latest report (`reported`), within
 /// 2 pt: then it is still over the pane, since the terminal would have reported any move over it.
 public func pointerStayed(at screen: CGPoint, since reported: CGPoint?) -> Bool {
@@ -64,7 +72,9 @@ extension Viewer {
   }
 
   /// A precise trackpad event: its vertical part scrolls the page through the scroll model, as before; a gesture over a
-  /// wide code block that is clearly sideways scrolls that block instead (`SidewaysGesture`).
+  /// wide code block that is clearly sideways moves that block's motion instead (`SidewaysGesture`, `SidewaysMotion`):
+  /// one to one with the fingers and the system's momentum, stretching past an end. Every event of a sideways gesture
+  /// reaches the motion, even one that moves nothing, so the fingers lifting spring a stretch back.
   func receiveNative(_ event: NativeScrollEvent, at t: Double) -> Double {
     let canGoSideways =
       codeScroll.gesture.needsSidewaysTarget(phase: event.phase, momentum: event.momentum)
@@ -72,9 +82,18 @@ extension Viewer {
     let routed = codeScroll.gesture.route(
       deltaXPx: event.deltaXPx, deltaYPx: event.deltaPx, phase: event.phase, momentum: event.momentum,
       canGoSideways: canGoSideways, at: t)
-    if routed.horizontal != 0, let (page, block) = codeBlockUnderPointer(requireClaim: true) {
-      diagramFling = nil
-      scrollCode(block, on: page, byPx: routed.horizontal, at: t)
+    if codeScroll.gesture.routesSideways {
+      let move = { (motion: inout SidewaysMotion) in
+        motion.nativeScroll(deltaPx: routed.horizontal, phase: event.phase, momentum: event.momentum, at: t)
+      }
+      if let (page, block) = codeBlockUnderPointer(requireClaim: true) {
+        moveSideways(block, on: page, at: t, move)
+      } else if let state = sideways, let page = state.page {
+        // The pointer is no longer known to be over the block: the phases still go to it, but no distance.
+        moveSideways(state.block, on: page, at: t) {
+          $0.nativeScroll(deltaPx: 0, phase: event.phase, momentum: event.momentum, at: t)
+        }
+      }
     }
     return routed.vertical
   }
@@ -96,7 +115,8 @@ extension Viewer {
     }
     let isHorizontal = kind == .wheelLeft || kind == .wheelRight
     guard isPlain, let geometry, let (page, block) = codeBlock(atPaneX: x, y: y) else { return isHorizontal }
-    scrollCode(block, on: page, byPx: sideways * sidewaysTickPx(cellWidthPx: geometry.cellWidthPx), at: t)
+    let step = sideways * sidewaysTickPx(cellWidthPx: geometry.cellWidthPx)
+    moveSideways(block, on: page, at: t) { $0.wheel(byPx: step, at: t) }
     return true
   }
 
@@ -117,13 +137,71 @@ extension Viewer {
     return (page, block)
   }
 
-  /// Scrolls `block` on `page` sideways, moving its sliding picture rather than drawing its tiles again (`slideBlock`),
-  /// and shows its indicator.
-  func scrollCode(_ block: Int, on page: Page, byPx delta: Double, at t: Double) {
-    if let index = pages.firstIndex(where: { $0 === page }) {
-      slideBlock(block, on: page, changed: page.scrollCodeBlock(block, byPx: delta), pageIndex: index, at: t)
+  // MARK: Motion
+
+  /// Block `block` of `page`'s sideways motion: the one under way when it is this block's and still has the block where
+  /// the page draws it; otherwise a new one, at rest at the block's offset.
+  func sidewaysMotion(of block: Int, on page: Page) -> SidewaysMotion {
+    let range = page.codeBlockRangePx(block)
+    if let state = sideways, state.page === page, state.block == block, state.motion.rangePx == range,
+      state.motion.offset.rounded() == page.codeBlockOffsetPx(block)
+    {
+      return state.motion
     }
+    return SidewaysMotion(
+      offsetPx: page.codeBlockOffsetPx(block), rangePx: range, limitPx: sidewaysLimitPx(scale: scale))
+  }
+
+  /// Applies `change` to block `block` of `page`'s motion, which becomes the one under way, and shows the block where it
+  /// has it.
+  func moveSideways(_ block: Int, on page: Page, at t: Double, _ change: (inout SidewaysMotion) -> Void) {
+    var motion = sidewaysMotion(of: block, on: page)
+    change(&motion)
+    let before = sideways.flatMap { $0.page === page && $0.block == block ? $0.motion : nil }
+    sideways = SidewaysMotionState(page: page, block: block, motion: motion)
+    showSideways(changedFrom: before, at: t)
+  }
+
+  /// Once a frame, before drawing: moves the block's spring, bounce, ease or coast on. A motion whose block is no
+  /// longer shown in preview is let go, its stretch with it.
+  func stepSidewaysMotion(at t: Double) {
+    guard var state = sideways else { return }
+    guard let page = state.page, page === activePage, mode == .preview, diagramViewer == nil else {
+      sideways = nil
+      return
+    }
+    guard state.motion.isAnimating else { return }
+    let before = state.motion
+    _ = state.motion.step(to: t)
+    sideways = state
+    showSideways(changedFrom: before, at: t)
+  }
+
+  /// The block's offset follows its motion, through its sliding picture (`slideBlock`), placed further along by its
+  /// stretch; a move or a stretch shows its indicator. `before` is the motion as it was, nil for a new one.
+  private func showSideways(changedFrom before: SidewaysMotion?, at t: Double) {
+    guard let state = sideways, let page = state.page, let index = pages.firstIndex(where: { $0 === page }) else {
+      sideways = nil
+      return
+    }
+    let block = state.block, motion = state.motion
+    let rects = page.setCodeBlockOffset(block, toPx: motion.offset)
+    let stretchMoved = (before?.stretch ?? 0).rounded() != motion.stretch.rounded()
+    guard !rects.isEmpty || stretchMoved else { return }
+    slideBlock(block, on: page, changed: rects, pageIndex: index, at: t)
     showCodeIndicatorAfterScroll(of: block, on: page, at: t)
+  }
+
+  /// Whether block `block` of `page` is stretched past an end, or its motion is moving it.
+  func isSidewaysMoving(_ block: Int, on page: Page) -> Bool {
+    guard let state = sideways, state.page === page, state.block == block else { return false }
+    return state.motion.isAnimating || state.motion.stretch != 0
+  }
+
+  /// How far block `block` of `page` shows past an end, in pixels: where its sliding picture goes beyond its offset.
+  func sidewaysStretch(of block: Int, on page: Page) -> Double {
+    guard let state = sideways, state.page === page, state.block == block else { return 0 }
+    return state.motion.stretch
   }
 
   /// `block` of `page` was scrolled sideways: shows its indicator, fading, and counts as input.

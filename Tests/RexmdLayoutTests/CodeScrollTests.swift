@@ -107,6 +107,27 @@ import Testing
     #expect(Page.clampedCodeOffset(4, range: -1) == 0)
   }
 
+  @Test func anOffsetCanBeSetOutrightHeldToTheRange() throws {
+    let page = preview()
+    let range = page.codeBlockRangePx(0)
+    #expect(range == Double(page.codeScrollRange(of: page.codeBoxes[0])) && range > 100)
+    #expect(page.codeBlockRangePx(1) == 0)
+    #expect(page.codeBlockRangePx(7) == 0)
+    let box = try #require(page.codeBoxRect(0))
+    #expect(page.setCodeBlockOffset(0, toPx: 40.4) == [box])
+    #expect(page.codeBlockOffsetPx(0) == 40)
+    // Drawn at the same whole pixel: nothing to redraw, but the fraction is kept.
+    #expect(page.setCodeBlockOffset(0, toPx: 40.3).isEmpty)
+    #expect(page.scrollCodeBlock(0, byPx: 0.3).count == 1)
+    #expect(page.codeBlockOffsetPx(0) == 41)
+    _ = page.setCodeBlockOffset(0, toPx: range + 500)
+    #expect(page.codeBlockOffsetPx(0) == range)
+    _ = page.setCodeBlockOffset(0, toPx: -5)
+    #expect(page.codeBlockOffsetPx(0) == 0)
+    #expect(page.setCodeBlockOffset(0, toPx: .nan).isEmpty)
+    #expect(page.setCodeBlockOffset(9, toPx: 10).isEmpty)
+  }
+
   @Test func aScrollRedrawsOnlyTheBlocksBox() throws {
     let page = preview()
     let rects = page.scrollCodeBlock(0, byPx: 80)
