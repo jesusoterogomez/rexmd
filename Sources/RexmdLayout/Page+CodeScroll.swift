@@ -119,11 +119,14 @@ extension Page {
   }
 
   /// The x range, from the text container's left edge, in which a box's code shows: from its left padding to its right
-  /// padding. A diagram, which has no padding, shows across the column.
+  /// padding, in whole pixels of the page, so the code's edges fall between pixels and a picture of the code matches
+  /// the tiles (`codeSlideStrip`). A diagram, which has no padding, shows across the column.
   func codeClip(of box: PageCodeBox) -> (minX: CGFloat, maxX: CGFloat) {
-    let padding = box.diagram == nil ? typography.codePaddingX : 0
-    let minX = box.decoration.indent + padding
-    return (minX, max(minX, container.size.width - padding))
+    guard box.diagram == nil else { return (box.decoration.indent, max(box.decoration.indent, container.size.width)) }
+    let padding = typography.codePaddingX
+    // `contentX` is a whole pixel, so a whole container x is a whole page x.
+    let minX = (box.decoration.indent + padding).rounded()
+    return (minX, max(minX, (container.size.width - padding).rounded()))
   }
 
   /// How far a box scrolls: its widest line's overhang past the right padding, in whole pixels; 0 when it fits.

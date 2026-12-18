@@ -121,5 +121,7 @@ private struct NoPictures: ImageProviding {
     let wide = await page(markdown)
     #expect(wide.diagramSlideSource(0) != nil && wide.diagramSlideSource(1) == nil)
     #expect(wide.isWideDiagram(0) && !wide.isWideDiagram(1))
+    // A diagram slides as its own picture, not as code.
+    #expect(wide.codeSlideStrip(0) == nil)
   }
 }
