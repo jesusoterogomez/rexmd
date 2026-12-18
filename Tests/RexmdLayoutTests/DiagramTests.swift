@@ -545,7 +545,48 @@ private let flowchart = """
       return
     }
     #expect(!MermaidDiagram.oneLine(message).isEmpty && renderer.isUsable)
+    if let cause = WebDiagramRenderer.inMemoryCanvasCause {
+      print("DiagramTests: the GPU canvas gave \(cause.debugDescription); diagrams were drawn on a canvas in memory")
+    }
   }
+
+  /// The canvas kept in memory, which diagrams are drawn on when WebKit cannot give the GPU canvas a buffer, draws the
+  /// same diagram at the same size, with the same pixels covered give or take its edges.
+  @Test(.enabled(if: CGSessionCopyCurrentDictionary() != nil, "needs a window server"), .timeLimit(.minutes(1)))
+  func theCanvasKeptInMemoryDrawsTheSameDiagram() async throws {
+    let source = "flowchart LR\n  A[Start] --> B{Choice}\n  B -- Yes --> C[Done]\n  B -- No --> A"
+    var images: [CGImage] = []
+    for drawsInMemory in [false, true] {
+      let renderer = WebDiagramRenderer(library: vendoredMermaid, drawsInMemory: drawsInMemory)
+      var outcome: DiagramResult?
+      await OnceWaiter.wait { resume in
+        renderer.render(source: source, colors: DiagramColors(.fallbackDark), scale: 2) { result in
+          outcome = result
+          resume()
+        }
+      }
+      guard case .image(let image, _)? = outcome else {
+        Issue.record("not drawn \(drawsInMemory ? "in memory" : "on the GPU canvas"): \(String(describing: outcome))")
+        return
+      }
+      images.append(image)
+    }
+    let (gpu, memory) = (images[0], images[1])
+    #expect(gpu.width == memory.width && gpu.height == memory.height)
+    let covered = images.map { image in coveredPixels(image) }
+    #expect(covered[1] > 0, "the diagram drawn in memory is empty")
+    #expect(abs(covered[0] - covered[1]) <= covered[0] / 20, "pixels covered: \(covered[0]) and \(covered[1])")
+  }
+}
+
+/// How many pixels of `image` are more than half opaque.
+private func coveredPixels(_ image: CGImage) -> Int {
+  let context = CGContext(
+    data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
+    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+  context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+  let bytes = context.data!.assumingMemoryBound(to: UInt8.self)
+  return (0..<(image.width * image.height)).count(where: { bytes[$0 * 4 + 3] > 127 })
 }
 
 /// `image` over `background`, as the page draws it, written as a PNG.

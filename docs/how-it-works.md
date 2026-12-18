@@ -27,8 +27,8 @@ which evaluates the library once. Whether to start is decided as soon as the fil
 right after the first paint, not when the block scrolls into view; it is not made earlier because making it takes tens
 of milliseconds of the main thread, which would hold that paint back. A document without a diagram, or whose diagrams
 are all in the disk cache, never starts any of this. The web view draws one diagram at a time: Mermaid renders the SVG,
-WebKit draws it on a canvas at the page's pixel scale, and the PNG comes back to be decoded on a background queue, so
-the frame loop never waits on it. Until then the block
+WebKit draws it on a canvas at the page's pixel scale (on a canvas kept in memory when it cannot give one a GPU
+buffer), and the PNG comes back to be decoded on a background queue, so the frame loop never waits on it. Until then the block
 is an empty box in the code background, as tall as the diagram was the last time it was drawn (at another zoom or in
 another theme), or else as an estimate from its kind and shape (the longest path and widest rank of a graph, the
 messages of a sequence diagram); its source shows only if Mermaid cannot draw it. When the image arrives, new pages are

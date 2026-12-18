@@ -156,7 +156,7 @@ private let samples: [String] = [
         }
       }
       guard case .image(_, let real)? = outcome else {
-        Issue.record("not drawn: \(source)")
+        Issue.record("not drawn (\(String(describing: outcome))): \(source)")
         continue
       }
       let estimate = MermaidDiagram.estimatedSize(of: source)

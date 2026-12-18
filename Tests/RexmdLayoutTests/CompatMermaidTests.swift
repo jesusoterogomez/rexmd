@@ -25,17 +25,19 @@ import Testing
     let sources = MermaidDiagram.sources(in: parseMarkdown(markdown).blocks)
     #expect(sources.count == 5)
     let renderer = WebDiagramRenderer(library: vendoredMermaid)
-    var outcomes: [String] = []
+    var outcomes: [String] = [], messages: [String] = []
     for source in sources {
       switch await render(source, with: renderer) {
       case .image(let image, _)?: outcomes.append(image.width > 0 ? "image" : "empty image")
-      case .failed(let message)?: outcomes.append(MermaidDiagram.oneLine(message).isEmpty ? "silent failure" : "failed")
+      case .failed(let message)?:
+        outcomes.append(MermaidDiagram.oneLine(message).isEmpty ? "silent failure" : "failed")
+        messages.append(MermaidDiagram.oneLine(message))
       case let other: outcomes.append("\(String(describing: other))")
       }
     }
     // The valid diagram and the one whose refused directives are dropped are drawn; the invalid, unknown and empty ones
     // fail with a message.
-    #expect(outcomes == ["image", "failed", "failed", "failed", "image"], "\(outcomes)")
+    #expect(outcomes == ["image", "failed", "failed", "failed", "image"], "\(outcomes); messages: \(messages)")
   }
 
   @Test(.enabled(if: CGSessionCopyCurrentDictionary() != nil, "needs a window server"))
