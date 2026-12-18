@@ -25,20 +25,23 @@ public final class TimedProcess: @unchecked Sendable {
 
   private init() {}
 
-  /// Runs `executable` with `arguments` and calls `completion` once, on a background queue, when it ends or after
-  /// `timeout` seconds, whichever comes first.
+  /// Runs `executable` with `arguments`, in `directory` (this process's working folder when nil), and calls
+  /// `completion` once, on a background queue, when it ends or after `timeout` seconds, whichever comes first.
   public static func run(
-    executable: URL, arguments: [String], timeout: Double,
+    executable: URL, arguments: [String], directory: URL? = nil, timeout: Double,
     completion: @escaping @Sendable (TimedProcessResult) -> Void
   ) {
-    TimedProcess().start(executable: executable, arguments: arguments, timeout: timeout, completion: completion)
+    TimedProcess().start(
+      executable: executable, arguments: arguments, directory: directory, timeout: timeout, completion: completion)
   }
 
   private func start(
-    executable: URL, arguments: [String], timeout: Double, completion: @escaping @Sendable (TimedProcessResult) -> Void
+    executable: URL, arguments: [String], directory: URL?, timeout: Double,
+    completion: @escaping @Sendable (TimedProcessResult) -> Void
   ) {
     process.executableURL = executable
     process.arguments = arguments
+    if let directory { process.currentDirectoryURL = directory }
     process.standardOutput = FileHandle.nullDevice
     process.standardError = errors
     errors.fileHandleForReading.readabilityHandler = { [self] handle in
@@ -83,9 +86,11 @@ public final class TimedProcess: @unchecked Sendable {
   }
 }
 
-/// Appends `line` and a newline to the log at `url`, creating it when missing. A log over `maximumBytes` is first
-/// moved to `<name>.1`, replacing the one before: the viewer's policy for `viewer.log`, which the handler shares, so
-/// neither drops the other's lines. Failures are ignored: there is nowhere else to report them.
+/// Appends `line` and a newline to the log at `url`, creating it when missing, readable by its owner only. A log over
+/// `maximumBytes` is first moved to `<name>.1`, replacing the one before: the viewer's policy for `viewer.log`, which
+/// the handler shares, so neither drops the other's lines. What is logged often comes from a document (a link's
+/// destination, a file's name), so the line is written escaped (`logEscaped`): it stays one line and hides nothing.
+/// Failures are ignored: there is nowhere else to report them.
 public func appendLogLine(_ line: String, to url: URL, maximumBytes: Int = 1_000_000) {
   let manager = FileManager.default
   if let size = (try? manager.attributesOfItem(atPath: url.path))?[.size] as? Int, size > maximumBytes {
@@ -93,9 +98,38 @@ public func appendLogLine(_ line: String, to url: URL, maximumBytes: Int = 1_000
     try? manager.removeItem(at: old)
     try? manager.moveItem(at: url, to: old)
   }
-  if !manager.fileExists(atPath: url.path) { manager.createFile(atPath: url.path, contents: nil) }
+  if !manager.fileExists(atPath: url.path) {
+    manager.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])
+  }
   guard let handle = try? FileHandle(forWritingTo: url) else { return }
   defer { try? handle.close() }
   _ = try? handle.seekToEnd()
-  try? handle.write(contentsOf: Data((line + "\n").utf8))
+  try? handle.write(contentsOf: Data((logEscaped(line) + "\n").utf8))
+}
+
+/// Whether `scalar` is a control character or an invisible format character: a bidi override, embedding, isolate or
+/// mark, a zero-width space, a soft hyphen, a byte order mark, a line or paragraph separator. Any of them can make text
+/// read as other text, or one line as two. The zero-width joiner is not one: emoji are built with it.
+public func isInvisibleControl(_ scalar: Unicode.Scalar) -> Bool {
+  switch scalar.properties.generalCategory {
+  case .control, .lineSeparator, .paragraphSeparator: true
+  case .format: scalar != "\u{200D}"
+  default: false
+  }
+}
+
+/// `text` with `\n`, `\r` and `\t` written as such and every other `isInvisibleControl` character as `\u{XXXX}`.
+public func logEscaped(_ text: String) -> String {
+  guard text.unicodeScalars.contains(where: isInvisibleControl) else { return text }
+  var escaped = ""
+  for scalar in text.unicodeScalars {
+    switch scalar {
+    case "\n": escaped += "\\n"
+    case "\r": escaped += "\\r"
+    case "\t": escaped += "\\t"
+    case _ where isInvisibleControl(scalar): escaped += "\\u{" + String(format: "%02X", scalar.value) + "}"
+    default: escaped.unicodeScalars.append(scalar)
+    }
+  }
+  return escaped
 }

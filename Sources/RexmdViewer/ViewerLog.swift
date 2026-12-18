@@ -1,4 +1,5 @@
 import Foundation
+import RexmdSetup
 
 /// The viewer's error log, `~/Library/Application Support/rexmd/viewer.log`. Nothing the viewer logs ever reaches the
 /// screen. Each line starts with an ISO 8601 time and the process id. A log over 1 MB is moved to `viewer.log.1`
@@ -16,22 +17,10 @@ public enum ViewerLog {
     write(message, to: url)
   }
 
+  /// Appends `message` as one line to the log at `url` (`appendLogLine`: escaped, readable by its owner only).
   static func write(_ message: String, to url: URL) {
-    let manager = FileManager.default
-    try? manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    if let size = (try? manager.attributesOfItem(atPath: url.path))?[.size] as? Int, size > maximumBytes {
-      let old = url.appendingPathExtension("1")
-      try? manager.removeItem(at: old)
-      try? manager.moveItem(at: url, to: old)
-    }
+    try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     let time = ISO8601DateFormatter().string(from: Date())
-    let line = Data("\(time) [\(ProcessInfo.processInfo.processIdentifier)] \(message)\n".utf8)
-    if !manager.fileExists(atPath: url.path) {
-      manager.createFile(atPath: url.path, contents: nil)
-    }
-    guard let handle = try? FileHandle(forWritingTo: url) else { return }
-    defer { try? handle.close() }
-    _ = try? handle.seekToEnd()
-    try? handle.write(contentsOf: line)
+    appendLogLine("\(time) [\(ProcessInfo.processInfo.processIdentifier)] \(message)", to: url, maximumBytes: maximumBytes)
   }
 }

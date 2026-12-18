@@ -66,6 +66,31 @@ import Testing
     #expect(RexmdVersion.current.split(separator: ".").count == 3)
   }
 
+  @Test func aProcessRunsInTheFolderGiven() async {
+    let result = await withCheckedContinuation { done in
+      TimedProcess.run(
+        executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "pwd >&2"],
+        directory: URL(fileURLWithPath: "/", isDirectory: true), timeout: 10
+      ) { done.resume(returning: $0) }
+    }
+    #expect(result == .finished(status: 0, byExit: true, standardError: "/"))
+  }
+
+  /// What is logged comes from documents (link destinations, file names): a line break or a bidi override in it cannot
+  /// forge a second line or hide text. The log is the user's alone.
+  @Test func aLogLineStaysOneLineAndTheLogIsPrivate() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("rexmd-log-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let log = directory.appendingPathComponent("viewer.log")
+    appendLogLine("link to x\n2026-01-01T00:00:00Z [1] forged\r\u{202E}txt.exe\u{0007}\ttab café", to: log)
+    #expect(
+      try String(contentsOf: log, encoding: .utf8)
+        == "link to x\\n2026-01-01T00:00:00Z [1] forged\\r\\u{202E}txt.exe\\u{07}\\ttab café\n")
+    let permissions = try FileManager.default.attributesOfItem(atPath: log.path)[.posixPermissions] as? Int
+    #expect(permissions == 0o600)
+  }
+
   @Test func theHandlerAppDeclaresTheMarkdownType() throws {
     let plist = URL(fileURLWithPath: #filePath)
       .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
