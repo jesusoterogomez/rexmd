@@ -15,7 +15,7 @@ select, zoom and switch to the raw source as you read.
 
 ## Reading the page
 
-rexmd draws this page as pixels inside a Rex terminal pane. The trackpad scrolls it with the system's momentum, and
+This page is open in rexmd, in a Rex pane. The trackpad scrolls it with the system's momentum, and
 the bar at the top shows the file path, a `raw | preview` toggle and a thin strip for how far you have read.
 
 Press `r` to see the Markdown source with line numbers, and `r` again to come back to the same place.

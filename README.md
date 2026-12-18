@@ -1,17 +1,19 @@
 # rexmd
 
-A Markdown viewer for Rex terminal panes. It draws each page as pixels, so headings, code, tables and images look
-like a rendered document, and the page scrolls smoothly with the trackpad.
+A fast Markdown reader for Rex. Keep the plan, spec or README you are working from open in a pane beside your shell
+or coding agent, and read it as a proper document: clear headings, highlighted code, tables, alerts and images, with
+smooth scrolling and a page that stays current as the file changes.
 
 ![rexmd reading a linked guide in two Rex panes](docs/demo.gif)
 
+- **Opens beside your work:** Cmd+click a Markdown path in Rex, or run `rexmd open FILE`, and it opens in a split next
+  to the pane.
+- **Live:** the page reloads as the file changes, an agent's plan included, and keeps your place.
 - **Preview and raw:** the rendered page, or the source with line numbers; `r` switches and keeps your place.
-- **Trackpad scrolling:** system momentum and rubber band; wide code blocks scroll sideways on their own.
-- **Select and copy:** drag, double-click, triple-click or Shift + arrows, then Cmd-C.
-- **Find:** Cmd-F highlights every match, in preview and in raw.
-- **Links:** a click on a heading link scrolls to it; Cmd-click opens URLs and files, Markdown files in a new pane.
-- **Zoom, live reload, themes:** Cmd-= and Cmd-- zoom, the page reloads when the file changes and follows Rex's colours.
-- **Cmd+click:** a Markdown path in Rex opens in a split beside the pane.
+- **Smooth scrolling:** trackpad momentum and rubber band; wide code blocks scroll sideways on their own.
+- **Find, select, copy:** Cmd-F highlights every match, in preview and raw; drag, double- or triple-click, then Cmd-C.
+- **Links:** heading links jump; Cmd-click opens URLs and files, and Markdown files in a new pane.
+- **At home in Rex:** follows the pane's theme, light or dark; Cmd-= and Cmd-- zoom the page.
 
 ## Install
 
