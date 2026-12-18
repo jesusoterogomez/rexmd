@@ -5,26 +5,39 @@ import os
 /// `DisplayScale.measure()` run once on a background queue at launch, while the file is parsed, so the first paint
 /// does not wait for the window list.
 final class LaunchScale: Sendable {
-  private let measured = OSAllocatedUnfairLock<Double?>(initialState: nil)
+  private let measured = OSAllocatedUnfairLock<DisplayReading?>(initialState: nil)
   private let done = DispatchSemaphore(value: 0)
 
   func start() {
     DispatchQueue.global(qos: .userInitiated).async { [self] in
-      let scale = DisplayScale.measure()
-      measured.withLock { $0 = scale }
+      let reading = DisplayScale.measure()
+      measured.withLock { $0 = reading }
       done.signal()
     }
   }
 
-  /// The measured scale, waiting up to 100 ms for it; `DisplayScale.fallback` if it is not there by then or no Rex
-  /// window was found.
-  func value() -> Double {
+  /// The measured display, waiting up to 100 ms for it; nil if it is not there by then or no Rex window was found
+  /// (the scale is then `DisplayScale.fallback`).
+  func value() -> DisplayReading? {
     if done.wait(timeout: .now() + 0.1) == .success { done.signal() }
-    return measured.withLock { $0 } ?? DisplayScale.fallback
+    return measured.withLock { $0 }
   }
 }
 
-/// Device pixels per point of the display showing the pane.
+/// The display showing the pane, as `DisplayScale.measure()` found it.
+public struct DisplayReading: Equatable, Sendable {
+  /// Device pixels per point.
+  public var scale: Double
+  /// The display, whose refreshes run the frames (`FramePacing`).
+  public var display: CGDirectDisplayID
+
+  public init(scale: Double, display: CGDirectDisplayID) {
+    self.scale = scale
+    self.display = display
+  }
+}
+
+/// Device pixels per point of the display showing the pane, and which display that is.
 ///
 /// Rex gives no pane position, so this takes the display holding the centre of Rex.app's frontmost window, found with
 /// `CGWindowListCopyWindowInfo`, which needs no permission for window bounds and owners. Unknown (nil) when no Rex.app
@@ -36,14 +49,14 @@ public enum DisplayScale {
 
   /// Callable from any thread. It can take tens of milliseconds (the window list), so the viewer calls it off the main
   /// thread.
-  public static func measure() -> Double? {
-    measure(windowBounds: frontmostRexWindowBounds, scaleAt: scale(at:))
+  public static func measure() -> DisplayReading? {
+    measure(windowBounds: frontmostRexWindowBounds, displayAt: reading(at:))
   }
 
-  /// The scale `scaleAt` gives at the centre of the window `windowBounds` gives; nil when either gives none.
-  public static func measure(windowBounds: () -> CGRect?, scaleAt: (CGPoint) -> Double?) -> Double? {
+  /// What `displayAt` gives at the centre of the window `windowBounds` gives; nil when either gives none.
+  public static func measure<Reading>(windowBounds: () -> CGRect?, displayAt: (CGPoint) -> Reading?) -> Reading? {
     guard let bounds = windowBounds() else { return nil }
-    return scaleAt(CGPoint(x: bounds.midX, y: bounds.midY))
+    return displayAt(CGPoint(x: bounds.midX, y: bounds.midY))
   }
 
   /// The scale to use after a periodic check that measured `measured`: the measured one, or `current` when the check
@@ -52,15 +65,15 @@ public enum DisplayScale {
     measured ?? current
   }
 
-  /// The backing scale of the display holding `point`, in global display coordinates; nil when there is none.
-  private static func scale(at point: CGPoint) -> Double? {
+  /// The display holding `point`, in global display coordinates, and its backing scale; nil when there is none.
+  private static func reading(at point: CGPoint) -> DisplayReading? {
     var display: CGDirectDisplayID = 0
     var count: UInt32 = 0
     guard CGGetDisplaysWithPoint(point, 1, &display, &count) == .success, count > 0,
       let mode = CGDisplayCopyDisplayMode(display), mode.width > 0
     else { return nil }
     // The backing scale: device pixels across the mode over points across it.
-    return (Double(mode.pixelWidth) / Double(mode.width)).rounded()
+    return DisplayReading(scale: (Double(mode.pixelWidth) / Double(mode.width)).rounded(), display: display)
   }
 
   /// The bounds, in global display coordinates (origin at the top-left of the main display), of the frontmost

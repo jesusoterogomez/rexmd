@@ -76,11 +76,14 @@ import Testing
   }
 
   @Test func displayScaleUnknownWithoutARexWindowKeepsTheScaleInUse() {
-    #expect(DisplayScale.measure(windowBounds: { nil }, scaleAt: { _ in 2 }) == nil)
-    #expect(DisplayScale.measure(windowBounds: { CGRect(x: 0, y: 0, width: 100, height: 100) }, scaleAt: { _ in nil }) == nil)
+    #expect(DisplayScale.measure(windowBounds: { nil }, displayAt: { _ in 2 }) == nil)
+    #expect(
+      DisplayScale.measure(windowBounds: { CGRect(x: 0, y: 0, width: 100, height: 100) }, displayAt: { _ in Double?.none })
+        == nil)
     let window = CGRect(x: 2000, y: 100, width: 800, height: 600)
     var askedAt: CGPoint?
-    #expect(DisplayScale.measure(windowBounds: { window }, scaleAt: { askedAt = $0; return 1 }) == 1)
+    let reading = DisplayReading(scale: 1, display: 3)
+    #expect(DisplayScale.measure(windowBounds: { window }, displayAt: { askedAt = $0; return reading }) == reading)
     #expect(askedAt == CGPoint(x: 2400, y: 400))
     // A periodic check that finds no Rex window keeps a 1x scale instead of falling back to 2.
     #expect(DisplayScale.afterCheck(current: 1, measured: nil) == 1)

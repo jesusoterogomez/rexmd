@@ -13,6 +13,10 @@ public struct Theme: Equatable, Sendable {
   public var palette: [RGB]
   public var isDark: Bool
 
+  /// The fill behind `<mark>` text: the background moved a little toward the palette's yellow, so body text keeps its
+  /// contrast on it.
+  var markBackground: RGB { background.blended(toward: palette[3], by: isDark ? 0.25 : 0.3) }
+
   /// Derives the other colours from the terminal's foreground, background and palette.
   /// `palette` must hold 16 entries.
   public init(foreground: RGB, background: RGB, palette: [RGB]) {

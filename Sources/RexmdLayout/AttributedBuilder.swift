@@ -128,6 +128,12 @@ struct AttributedBuilder: PageTextBuilder {
   private var hasFootnoteRule = false
   /// Whether a chip's content is being built, so code inside a key stays part of the key.
   private var isBuildingChip = false
+  /// Whether a link's content is being built, so a link inside it is part of it: links never nest.
+  private var isBuildingLink = false
+  /// How many inline HTML tag pairs hold the inlines being built (`InlineHTML.maxDepth`).
+  private var htmlDepth = 0
+  /// Wrapper tags left open by the top-level HTML blocks built so far, as `<div align="center">` before Markdown.
+  private var htmlFrames: [HTMLBlock.Frame] = []
   /// Padding above the page's first paragraph. TextKit drops space before the first paragraph in a
   /// container, so the page adds this above the text itself.
   private(set) var leadingPad: CGFloat = 0
@@ -205,22 +211,46 @@ struct AttributedBuilder: PageTextBuilder {
     let start = output.length
     var spec = beginParagraph(context)
     spec.spaceBefore = typography.headingSpaceBefore(level: level)
+    spec.isCentred = isCentringMarkdown(context)
     appendInlines(content, style)
     endParagraph(start: start, spec: spec, newlineStyle: style, lines: lines)
   }
 
   /// A paragraph of only images and links around images, apart from spaces and line breaks, shows the images;
-  /// any other paragraph shows its images' alt text.
+  /// any other paragraph shows its images' alt text. A paragraph whose HTML shows nothing, as `<a name="x"></a>`, is
+  /// left out, so it takes no space.
   private mutating func appendParagraph(_ content: [Inline], lines: LineRange?, _ context: Context) {
     let style = TextStyle(size: context.textSize, color: context.color)
     let start = output.length
-    let spec = beginParagraph(context)
+    let padBefore = pendingPadBefore, hasMarker = pendingMarker != nil, linkCount = links.count
+    var spec = beginParagraph(context)
+    spec.isCentred = isCentringMarkdown(context)
     if Self.isPicturesOnly(content) {
       appendPictures(content, style, context)
     } else {
       appendInlines(content, style)
     }
+    let added = NSRange(location: start, length: output.length - start)
+    if !hasMarker, content.contains(where: { if case .html = $0 { true } else { false } }),
+      output.mutableString.substring(with: added).allSatisfy(\.isWhitespace)
+    {
+      output.deleteCharacters(in: added)
+      links.removeSubrange(linkCount...)
+      pendingPadBefore = padBefore
+      return
+    }
     endParagraph(start: start, spec: spec, newlineStyle: style, lines: lines)
+  }
+
+  /// Whether Markdown paragraphs and headings built in `context` are centred: at the top level, inside an HTML wrapper
+  /// with `align="center"` that an earlier HTML block opened, as GitHub centres them.
+  private func isCentringMarkdown(_ context: Context) -> Bool {
+    isTopLevel(context) && htmlFrames.contains { $0.isCentred }
+  }
+
+  /// Whether `context` is that of a top-level block: not in a quote, a list or a footnote.
+  private func isTopLevel(_ context: Context) -> Bool {
+    context.indent == 0 && context.listDepth == 0
   }
 
   /// Images, links around images, and the spaces between them, from a paragraph that `isPicturesOnly`. Links are
@@ -615,9 +645,46 @@ struct AttributedBuilder: PageTextBuilder {
       indent: context.indent)
   }
 
+  /// An HTML block of wrappers, headings, rules, comments and the inline tags `InlineHTML` renders shows its content
+  /// (`HTMLBlock`): its paragraphs as paragraph text, centred where a wrapper says so. A wrapper a top-level block leaves
+  /// open reaches the top-level blocks after it. Any other HTML block shows as its source, and ends that reach, as it may
+  /// close the wrapper.
+  private mutating func appendHTML(_ html: String, lines: LineRange, _ context: Context) {
+    let isTopLevel = isTopLevel(context)
+    var frames = isTopLevel ? htmlFrames : []
+    guard let parts = HTMLBlock.parts(html, frames: &frames) else {
+      if isTopLevel { htmlFrames = [] }
+      appendHTMLSource(html, lines: lines, context)
+      return
+    }
+    if isTopLevel { htmlFrames = frames }
+    let blockStart = output.length
+    for part in parts {
+      switch part {
+      case .rule:
+        appendRule(lines: nil, context)
+      case .paragraph(let inlines, let role, let isCentred):
+        var style = TextStyle(size: context.textSize, color: context.color)
+        let start = output.length
+        var spec = beginParagraph(context)
+        switch role {
+        case .text: break
+        case .summary: style.bold = true
+        case .heading(let level):
+          style = TextStyle(size: typography.headingSize(level: level), color: context.color, bold: true)
+          spec.spaceBefore = typography.headingSpaceBefore(level: level)
+        }
+        spec.isCentred = isCentred
+        appendInlines(inlines, style)
+        endParagraph(start: start, spec: spec, newlineStyle: style, lines: nil)
+      }
+    }
+    if output.length > blockStart { recordSpan(from: blockStart, lines: lines) }
+  }
+
   /// Raw HTML is shown as its source, monospaced and muted. A line longer than the column wraps: the block does not
   /// scroll sideways as code does, so nothing of it is out of reach.
-  private mutating func appendHTML(_ html: String, lines: LineRange, _ context: Context) {
+  private mutating func appendHTMLSource(_ html: String, lines: LineRange, _ context: Context) {
     flushMarker(context)
     let style = TextStyle(size: typography.codeSize, color: theme.muted, monospaced: true)
     let blockStart = output.length
@@ -634,34 +701,44 @@ struct AttributedBuilder: PageTextBuilder {
 
   // MARK: Inlines
 
-  /// `inlines` in `style`. A `<br>` tag breaks the line, and the source line break right after it adds no space; a
-  /// `<kbd>` tag with a closing tag later among the same inlines makes the inlines between them a key.
+  /// `inlines` in `style`. A `<br>` tag breaks the line, and the source line break right after it adds no space. A tag
+  /// that `InlineHTML` pairs with a closing tag later among the same inlines styles the inlines between them; an
+  /// `<img>` tag shows its alt text, and a comment nothing, without leaving two spaces where it was. Any other tag is
+  /// shown as written.
   private mutating func appendInlines(_ inlines: [Inline], _ style: TextStyle) {
+    let tags = inlines.map { inline -> InlineHTML.Tag? in if case .html(let html) = inline { InlineHTML.tag(html) } else { nil } }
+    let closes = tags.contains { $0 != nil } ? InlineHTML.closingIndices(tags) : [:]
     var index = inlines.startIndex
-    var followsBreakTag = false
+    var followsBreakTag = false, followsHidden = false
     while index < inlines.endIndex {
-      let inline = inlines[index]
+      let inline = inlines[index], tag = tags[index]
       index += 1
-      let wasBreakTag = followsBreakTag
+      let wasBreakTag = followsBreakTag, wasHidden = followsHidden
       followsBreakTag = false
+      followsHidden = false
       switch inline {
-      case .text(let text):
+      case .text(var text):
+        if wasHidden, text.hasPrefix(" "), endsWithSpace { text.removeFirst() }
         append(DisplayText.prose(text), style)
       case .html(let html):
-        switch InlineHTML.tag(html) {
-        case .lineBreak:
+        switch tag {
+        case .lineBreak?:
           append("\u{2028}", style)
           followsBreakTag = true
-        case .keyOpen:
-          let close = inlines[index...].firstIndex { if case .html(let tag) = $0 { InlineHTML.tag(tag) == .keyClose } else { false } }
-          guard let close else {
+        case .hidden?:
+          followsHidden = true
+        case .image(let alt)?:
+          var muted = style
+          muted.color = theme.muted.packed
+          append(DisplayText.prose(alt), muted)
+        case .open(_, let element)? where htmlDepth < InlineHTML.maxDepth:
+          guard let close = closes[index - 1] else {
             append(DisplayText.prose(html), style)
             break
           }
-          let content = Array(inlines[index..<close])
-          if !content.isEmpty { appendChip(.key, style) { builder, keyStyle in builder.appendInlines(content, keyStyle) } }
+          appendElement(element, Array(inlines[index..<close]), style)
           index = close + 1
-        case .keyClose, .other:
+        default:
           append(DisplayText.prose(html), style)
         }
       case .code(let code) where isBuildingChip:
@@ -672,7 +749,7 @@ struct AttributedBuilder: PageTextBuilder {
           appendChip(.code, style) { builder, codeStyle in builder.append(DisplayText.prose(code), codeStyle) }
         }
       case .softBreak:
-        if !wasBreakTag { append(" ", style) }
+        if !wasBreakTag && !(wasHidden && endsWithSpace) { append(" ", style) }
       case .lineBreak:
         append("\u{2028}", style)
       case .emphasis(let children):
@@ -688,11 +765,7 @@ struct AttributedBuilder: PageTextBuilder {
         inner.strikethrough = true
         appendInlines(children, inner)
       case .link(let destination, let children):
-        let start = output.length
-        var inner = style
-        inner.color = theme.accent.packed
-        appendInlines(children, inner)
-        links.append(PageLink(characters: NSRange(location: offset + start, length: output.length - start), destination: destination))
+        appendLink(destination, children, style)
       case .image(_, let alt):
         var inner = style
         inner.color = theme.muted.packed
@@ -704,6 +777,64 @@ struct AttributedBuilder: PageTextBuilder {
         append(footnoteNumbers[label].map(String.init) ?? DisplayText.prose(label), inner)
       }
     }
+  }
+
+  /// Whether the text built so far ends with a space.
+  private var endsWithSpace: Bool {
+    output.length > 0 && output.mutableString.character(at: output.length - 1) == 0x20
+  }
+
+  /// `content`, the inlines between an HTML tag and its closing tag, styled as the tag says.
+  private mutating func appendElement(_ element: InlineHTML.Style, _ content: [Inline], _ style: TextStyle) {
+    htmlDepth += 1
+    defer { htmlDepth -= 1 }
+    var inner = style
+    switch element {
+    case .bold: inner.bold = true
+    case .italic: inner.italic = true
+    case .strikethrough: inner.strikethrough = true
+    case .underline: inner.underline = true
+    case .mark: inner.marked = true
+    case .small: inner.size = style.size * Self.smallScale
+    case .sub:
+      inner.isSubscript = true
+      inner.superscript = false
+    case .sup:
+      inner.superscript = true
+      inner.isSubscript = false
+    case .plain: break
+    case .link(let destination?):
+      appendLink(destination, content, style)
+      return
+    case .link(nil): break
+    case .code, .key:
+      // Inside a chip, a nested key or code tag is part of it.
+      guard !isBuildingChip else { break }
+      if !content.isEmpty {
+        appendChip(element == .key ? .key : .code, style) { builder, chipStyle in builder.appendInlines(content, chipStyle) }
+      }
+      return
+    }
+    appendInlines(content, inner)
+  }
+
+  /// `<small>` text's size, against the text around it.
+  private static let smallScale: CGFloat = 0.85
+
+  /// A link to `destination`, in the accent colour, recorded among the page's links. Inside another link it is part of
+  /// that one: links never nest, so they stay in page order.
+  private mutating func appendLink(_ destination: String, _ children: [Inline], _ style: TextStyle) {
+    var inner = style
+    inner.color = theme.accent.packed
+    guard !isBuildingLink else {
+      appendInlines(children, inner)
+      return
+    }
+    let start = output.length
+    isBuildingLink = true
+    appendInlines(children, inner)
+    isBuildingLink = false
+    links.append(PageLink(characters: NSRange(location: offset + start, length: output.length - start), destination: destination))
   }
 
   /// Inline code or a key: what `content` appends, given the chip's monospaced style, on a chip of its own.
@@ -932,13 +1063,16 @@ struct AttributedBuilder: PageTextBuilder {
 
   private mutating func attributes(_ style: TextStyle) -> [NSAttributedString.Key: Any] {
     if let cached = attributesCache[style] { return cached }
-    let size = style.superscript ? style.size * 0.75 : style.size
+    let size = style.superscript || style.isSubscript ? style.size * 0.75 : style.size
     var attributes: [NSAttributedString.Key: Any] = [
       .font: typography.font(size: size, bold: style.bold, italic: style.italic, monospaced: style.monospaced),
       .foregroundColor: RGB(packed: style.color).nsColor,
     ]
     if style.strikethrough { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+    if style.underline { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+    if style.marked { attributes[.backgroundColor] = theme.markBackground.nsColor }
     if style.superscript { attributes[.baselineOffset] = style.size * 0.35 }
+    if style.isSubscript { attributes[.baselineOffset] = -style.size * 0.2 }
     attributesCache[style] = attributes
     return attributes
   }
@@ -1029,7 +1163,11 @@ private struct TextStyle: Hashable {
   var italic = false
   var monospaced = false
   var strikethrough = false
+  var underline = false
+  /// On the `<mark>` fill.
+  var marked = false
   var superscript = false
+  var isSubscript = false
 
   init(size: CGFloat, color: RGB, bold: Bool = false, monospaced: Bool = false) {
     self.size = size

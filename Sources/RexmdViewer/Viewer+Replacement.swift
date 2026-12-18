@@ -120,8 +120,9 @@ extension Viewer {
     var pacer = LayoutPacer()
   }
 
-  /// Layout of an incoming page per frame: `LayoutScheduler`'s share while the reader waits, 6 ms less one 1.5 ms step,
-  /// less whatever layout of the shown page the frame already did.
+  /// Layout of an incoming page per frame 8 ms after the last (in proportion for frames further apart,
+  /// `LayoutScheduler.frameShare`): `LayoutScheduler`'s share while the reader waits, 6 ms less one 1.5 ms step, less
+  /// whatever layout of the shown page the frame already did.
   static let incomingLayoutSeconds = LayoutScheduler.urgentSeconds - 0.0015
 
   /// The latest content: the change held, the one being laid out, or what is shown.
@@ -169,7 +170,7 @@ extension Viewer {
         page.continueLayout(budget: LayoutScheduler.stepBudget)
         after = monotonicSeconds()
       } while !reachesPlace() && after - before < layoutSeconds
-      next.pacer.ran(frameTime: t, endedAt: after, took: after - before, costMultiple: 0.5)
+      next.pacer.ran(frameTime: t, endedAt: after, took: after - before, costMultiple: 0.5, frameSeconds: frameSeconds)
     }
     incoming = next
     guard reachesPlace(isAnimating: scroll.isAnimating) else { return }

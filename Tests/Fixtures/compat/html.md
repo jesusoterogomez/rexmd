@@ -47,3 +47,58 @@ preformatted   text
 <dl><dt>Term</dt><dd>Definition</dd></dl>
 
 Text with a stray < and > and a fake <tag that never closes.
+
+Formatting: <strong>strong</strong>, <em>em</em>, <s>struck</s>, <del>deleted</del>, <strike>strike</strike>,
+<u>under</u>, <ins>inserted</ins>, <code>code tag</code>, <mark>marked</mark>, <small>small print</small>,
+<B>upper case</B>, and <a href="https://example.com/?a=1&amp;b=2" title="ignored">a link with an entity</a>.
+
+Unclosed <b>bold that never ends, <i>crossed <b>tags</i> here</b>, a stray </sup> close, a self-closed <b/> tag,
+<sup>an unclosed sup, and the text after them all.
+
+<a name="anchor-without-href"></a>
+
+## Heading with a hidden comment <!-- omit in toc -->
+
+<h1 align="center">
+  <img src="logo.png" alt="Centred heading logo">
+
+  <a href="https://example.com/docs">Documentation</a> |
+  <a href="https://example.com/chat">Chat</a>
+</h1>
+
+<div align="center">
+
+[Markdown link inside a centred div](https://example.com) and **bold**.
+
+</div>
+
+<a href="https://example.com/shop">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="dark.svg">
+    <img src="light.svg" height="28" alt="Merch badge">
+  </picture>
+</a>
+
+<p align="center">
+  <sup>Special thanks to:</sup>
+  <br>
+  <br>
+  <a href="https://example.com/sponsor">
+    <div><img alt="Sponsor logo" src="sponsor.svg"></div>
+    <b>Sponsor tagline.</b>
+  </a>
+</p>
+
+<br>
+<hr>
+<br>
+
+<p>Entities &amp; spaces&nbsp;kept &#8212; and a <span>span</span> keeps this block as source.</p>
+
+<details open>
+  <summary><strong>Summary with strong</strong></summary>
+  Content in the same block as its summary.
+</details>
+
+<!-- An unclosed comment runs to the end of the file, so it shows as source:
+these words stay on the page.

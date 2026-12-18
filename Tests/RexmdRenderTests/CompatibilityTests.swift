@@ -19,7 +19,8 @@ import cmark_gfm_extensions
 /// checked for what a reader would call broken:
 ///
 /// - **Lost text:** every word of cmark's own plain-text reading of the document shows on the page (in its text, a
-///   table's cells or an image's alt text), unless the case lists it as dropped on purpose.
+///   table's cells or an image's alt text), and so does every word of an HTML block's text and of an image tag's alt
+///   text, unless the case lists it as dropped on purpose.
 /// - **Raw markers:** no `**`, `~~`, `](` and the like in the page's proportional text, where they mean Markdown that
 ///   was not read. Code, raw HTML and front matter, drawn monospaced, are left out.
 /// - **Overlaps:** no line overlaps the one before it, and no wrapping line runs past the column's edges.
@@ -247,7 +248,7 @@ struct CompatCase: Sendable, CustomTestStringConvertible {
     if preview.heightPx <= 0 || previewTiles == 0 { report.problems.append("the preview has no height") }
 
     let shown = shownWords(preview)
-    let missing = plainTextWords(data).subtracting(shown).subtracting(compat.droppedWords)
+    let missing = plainTextWords(data).union(htmlTextWords(data)).subtracting(shown).subtracting(compat.droppedWords)
     if !missing.isEmpty {
       report.problems.append("lost text: \(missing.sorted().prefix(20).joined(separator: " "))")
     }
@@ -257,7 +258,7 @@ struct CompatCase: Sendable, CustomTestStringConvertible {
     if ProcessInfo.processInfo.environment["REXMD_COMPAT_TIMES"] == "1" {
       print(
         "compat \(compat.name): \(milliseconds(elapsed)) ms, \(Int(memoryGrowth)) MB, \(preview.heightPx) px, "
-          + "\(preview.storage.length) characters")
+          + "\(preview.storage.length) characters, \(tagsShown(in: preview)) HTML tags shown as source")
     }
     return report
   }
@@ -336,6 +337,60 @@ func plainTextWords(_ data: Data) -> Set<String> {
     }
   }
   return compatWords(in: text)
+}
+
+/// The words, in lower case, that raw HTML holds as content, as a browser shows it: an HTML block's text outside its
+/// tags and comments, and the `alt` text of every image tag, in a block or in a paragraph. Attribute values other than
+/// `alt`, comments and entities (`&nbsp;`, `&#160;`) are not words; a tag shown as source shows them anyway.
+func htmlTextWords(_ data: Data) -> Set<String> {
+  cmark_gfm_core_extensions_ensure_registered()
+  guard let parser = cmark_parser_new(CMARK_OPT_FOOTNOTES) else { return [] }
+  defer { cmark_parser_free(parser) }
+  for name in ["table", "strikethrough", "tasklist", "autolink"] {
+    if let syntax = cmark_find_syntax_extension(name) { cmark_parser_attach_syntax_extension(parser, syntax) }
+  }
+  data.withUnsafeBytes { bytes in
+    cmark_parser_feed(parser, bytes.baseAddress?.assumingMemoryBound(to: CChar.self), bytes.count)
+  }
+  guard let root = cmark_parser_finish(parser), let iterator = cmark_iter_new(root) else { return [] }
+  defer {
+    cmark_iter_free(iterator)
+    cmark_node_free(root)
+  }
+  func replacing(_ pattern: String, in text: String, with template: String = " ") -> String {
+    let regex = try! NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+    return regex.stringByReplacingMatches(
+      in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: template)
+  }
+  func alts(in html: String) -> String {
+    let regex = try! NSRegularExpression(pattern: #"\salt\s*=\s*(?:"([^"]*)"|'([^']*)')"#, options: [.caseInsensitive])
+    let text = html as NSString
+    return regex.matches(in: html, range: NSRange(location: 0, length: text.length)).map { match in
+      (1...2).compactMap { match.range(at: $0).location == NSNotFound ? nil : text.substring(with: match.range(at: $0)) }
+        .joined()
+    }.joined(separator: " ")
+  }
+  var text = ""
+  while case let event = cmark_iter_next(iterator), event != CMARK_EVENT_DONE {
+    guard event == CMARK_EVENT_ENTER, let node = cmark_iter_get_node(iterator) else { continue }
+    let literal = cmark_node_get_literal(node).map { String(cString: $0) } ?? ""
+    switch cmark_node_get_type(node) {
+    case CMARK_NODE_HTML_BLOCK:
+      let uncommented = replacing(#"<!--[\s\S]*?-->"#, in: literal)
+      text += " " + alts(in: uncommented) + " " + replacing(#"&#?[a-z0-9]+;"#, in: replacing(#"<[^>]*>"#, in: uncommented))
+    case CMARK_NODE_HTML_INLINE where !literal.hasPrefix("<!--"):
+      text += " " + alts(in: literal)
+    default:
+      break
+    }
+  }
+  return compatWords(in: text)
+}
+
+/// How many HTML tags and comments the page shows as written, in its text.
+@MainActor func tagsShown(in page: Page) -> Int {
+  let regex = try! NSRegularExpression(pattern: #"</?[A-Za-z][A-Za-z0-9-]*[\s/>]|<!--"#)
+  return regex.numberOfMatches(in: page.storage.string, range: NSRange(location: 0, length: page.storage.length))
 }
 
 /// Runs of letters and digits in `text`, in lower case.
