@@ -122,6 +122,15 @@ import Testing
     #expect(systemURL(forTarget: "/docs/a b.pdf")?.path == "/docs/a b.pdf")
   }
 
+  /// A `rex open` that ran past its time may have opened the target already: it is only logged, never opened again.
+  @Test func onlyAFailedRexOpenFallsBackToTheSystem() {
+    #expect(openFallback(after: .finished(status: 0, byExit: true, standardError: "")) == .none)
+    #expect(openFallback(after: .timedOut(standardError: "")) == .log)
+    #expect(openFallback(after: .finished(status: 1, byExit: true, standardError: "no client")) == .openWithSystem)
+    #expect(openFallback(after: .finished(status: 9, byExit: false, standardError: "")) == .openWithSystem)
+    #expect(openFallback(after: .notStarted(reason: "x")) == .openWithSystem)
+  }
+
   /// The opener is injected, so following links in a test never opens anything.
   @Test func anInjectedOpenerReceivesWhatTheActionOpens() {
     final class Recorder: @unchecked Sendable {

@@ -581,6 +581,23 @@ private final class FakeRex: RexCommands, @unchecked Sendable {
   #expect(try !String(contentsOf: initLua, encoding: .utf8).contains("rexmd_select_all"))
 }
 
+/// An init.lua that cannot be read or written is reported, not passed over.
+@Test func uninstallReportsAKeyBlockItCouldNotRemove() throws {
+  let box = try Sandbox()
+  defer { box.remove() }
+  // A folder where init.lua should be: there, but not readable as a file.
+  let initLua = box.home.appendingPathComponent(".config/rex/init.lua")
+  try FileManager.default.createDirectory(at: initLua, withIntermediateDirectories: true)
+  let ls = RecordingLaunchServices(apps: [cursorID: cursorURL], markdownDefault: cursorID)
+  let rex = FakeRex()
+  let installer = Installer(
+    paths: box.paths, launchServices: ls, rexmdExecutable: box.rexmd, searchPath: "/nonexistent:\(box.pathDirectory.path)",
+    rexConfigFile: initLua, rex: rex)
+  let messages = try installer.uninstall()
+  #expect(messages.contains { $0.hasPrefix("Could not remove rexmd's keys from \(initLua.path)") })
+  #expect(rex.reloads.isEmpty)
+}
+
 @Test func doctorChecksTheKeyBlockAndRexsKeymap() throws {
   let box = try Sandbox()
   defer { box.remove() }

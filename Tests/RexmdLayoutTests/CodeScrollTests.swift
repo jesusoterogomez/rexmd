@@ -166,6 +166,26 @@ import Testing
     #expect(wide.codeBlockOffsetPx(0) == Double(wide.codeScrollRange(of: wide.codeBoxes[0])))
   }
 
+  /// Offsets go with the block's code: a reload that adds a wide block above leaves the offset on the block that had it,
+  /// and a page laid out only partly keeps the offsets of blocks it has not built yet.
+  @Test func offsetsFollowTheirBlockThroughAReloadThatAddsOneAbove() {
+    let page = preview()
+    _ = page.scrollCodeBlock(0, byPx: 100)
+    let other = String(repeating: "zyxwvutsrq", count: 30)
+    let reloaded = preview("```\n\(other)\n```\n\n" + Self.markdown)
+    reloaded.restoreCodeScrollPositions(page.codeScrollPositions)
+    #expect(reloaded.codeBlockOffsetPx(0) == 0)
+    #expect(reloaded.codeBlockOffsetPx(1) == 100)
+    // Carried through a page that never built the block, to the next one.
+    let unbuilt = Page(
+      preview: parseMarkdown(Data(Self.markdown.utf8)), theme: .fallbackDark,
+      metrics: LayoutMetrics(widthPx: 1200, scale: 2, zoom: 1), images: NoImages(), highlights: HighlightStore())
+    unbuilt.restoreCodeScrollPositions(page.codeScrollPositions)
+    let next = preview()
+    next.restoreCodeScrollPositions(unbuilt.codeScrollPositions)
+    #expect(next.codeBlockOffsetPx(0) == 100)
+  }
+
   @Test func theIndicatorShowsInsideTheBoxNearItsBottom() throws {
     let page = preview()
     let box = try #require(page.codeBoxRect(0))

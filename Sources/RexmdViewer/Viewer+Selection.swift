@@ -30,6 +30,8 @@ struct SelectionTracker {
   var pendingCopy: NSRange?
   /// Copies whose plain text is being made off the main thread.
   var copiesInFlight = 0
+  /// The number of the latest copy asked for; only that copy reaches the pasteboard.
+  var copyNumber = 0
   /// The bar's latest note (`Copied` after a copy, the zoom level after a zoom) and when it was given.
   var note: String?
   var notedAt: Double?
@@ -202,7 +204,8 @@ extension Viewer {
     if took > 0.004 { selecting.slowDragFrames += 1 }
     // Rex sets its own pointer on every mouse move, so the direct route sets the I-beam again each frame.
     DirectPointer.shared?.showIBeam()
-    if DirectPointer.systemPointerIsIBeam() { selecting.iBeamFrames += 1 }
+    // Asking the system for its pointer is not free: only for the debug state, the one reader of the count.
+    if isWritingDebugState, DirectPointer.systemPointerIsIBeam() { selecting.iBeamFrames += 1 }
   }
 
   private func extendDrag(on page: Page, x: Int, y: Int) {
@@ -349,7 +352,11 @@ extension Viewer {
 
   /// Makes the plain text of `job` and puts it on the pasteboard: at once for a short selection, off the main thread
   /// for a long one (the bar says `Copying…` meanwhile).
+  /// Copies finish in the order they were asked for: a long copy made off the main thread that ends after a later copy
+  /// is dropped, so the pasteboard keeps the latest selection.
   private func makeCopy(_ job: PlainTextJob) {
+    selecting.copyNumber += 1
+    let number = selecting.copyNumber
     guard job.count > Self.copyOffMainCharacters else {
       finishCopy(job.run())
       return
@@ -357,23 +364,27 @@ extension Viewer {
     selecting.copiesInFlight += 1
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       let text = job.run()
+      let length = text.utf16.count
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
           guard let self else { return }
           self.selecting.copiesInFlight -= 1
-          self.finishCopy(text)
+          guard number == self.selecting.copyNumber else { return }
+          self.finishCopy(text, length: length)
         }
       }
     }
   }
 
-  private func finishCopy(_ text: String) {
+  /// Puts `text` (`length` UTF-16 units when known) on the pasteboard.
+  private func finishCopy(_ text: String, length known: Int? = nil) {
     guard !text.isEmpty else { return }
     selecting.pasteboard.clearContents()
     selecting.pasteboard.setString(text, forType: .string)
     showNote("Copied")
     let now = monotonicSeconds()
-    selecting.lastCopy = text.count > 2000 ? "\(text.prefix(200))… (\(text.count) characters)" : text
+    let length = known ?? text.utf16.count
+    selecting.lastCopy = length > 2000 ? "\(text.prefix(200))… (\(length) UTF-16 units)" : text
     selecting.lastCopySeconds = selecting.copyRequestedAt.map { now - $0 }
   }
 }

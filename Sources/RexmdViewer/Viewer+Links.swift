@@ -180,7 +180,7 @@ extension Viewer {
   /// returns to; if the file cannot be read nothing changes. `saved` is the history to put back on failure (nil: the
   /// history as it is now, after recording this visit).
   private func open(_ url: URL, landing: LinkLanding, mode target: ViewMode?, saved: NavigationHistory?) {
-    guard isShowingPage, !links.isLoading else { return }
+    guard canNavigate, !links.isLoading else { return }
     let before = links.history
     if saved == nil { links.history.visit(leaving: historyEntry()) }
     let undo = saved ?? before
@@ -224,7 +224,7 @@ extension Viewer {
   private enum Move { case back, forward }
 
   private func move(_ direction: Move) {
-    guard isShowingPage, !links.isLoading else { return }
+    guard canNavigate, !links.isLoading else { return }
     let saved = links.history
     let current = historyEntry()
     let target =

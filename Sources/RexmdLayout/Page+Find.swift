@@ -9,7 +9,8 @@ struct PageFind {
   /// The matches found so far, in text order and never overlapping.
   var matches: [NSRange] = []
   var current: Int?
-  /// A copy of the built text. The text storage's own string is slow to search, and the copy is searched in steps.
+  /// A copy of the built text, made a window ahead of the search as it goes. The text storage's own string is slow to
+  /// search, and the copy is searched in steps.
   var text = NSMutableString()
   /// Where the next step looks from: at or after the end of the last match, and a query's length short of the end of the
   /// text searched, so a match across the end of the text built so far is found once the rest is built.
@@ -27,7 +28,7 @@ struct PageFind {
 /// differently, and a match in a part of the page not laid out yet is drawn when that part is.
 extension Page {
   /// Characters searched in one go; a step checks the clock between them.
-  private static let findWindow = 32_768
+  static let findWindow = 32_768
   /// Up to this many changed matches are redrawn each by itself; more are redrawn as one band.
   private static let findRectLimit = 64
 
@@ -78,8 +79,7 @@ extension Page {
   /// out parts of the page only) are drawn.
   public func continueFind(budget: Duration) -> [CGRect] {
     guard !find.query.isEmpty else { return [] }
-    syncFindText()
-    let end = find.text.length
+    let end = storage.length
     guard find.reached < end else { return [] }
     let queryLength = (find.query as NSString).length
     let options: NSString.CompareOptions = find.caseSensitive ? [.literal] : [.literal, .caseInsensitive]
@@ -88,6 +88,8 @@ extension Page {
     var found: [NSRange] = []
     var cursor = find.cursor, floor = find.cursor
     repeat {
+      // The built text is copied a window ahead of the search, so a step copies little more than it searches.
+      if cursor + Self.findWindow > find.text.length { copyFindText(through: min(end, cursor + 2 * Self.findWindow)) }
       let windowEnd = min(end, cursor + Self.findWindow)
       let hit = find.text.range(
         of: find.query, options: options, range: NSRange(location: cursor, length: windowEnd - cursor))
@@ -157,7 +159,7 @@ extension Page {
     var others: [CGRect] = [], current: [CGRect] = []
     var index = low
     while index < find.matches.count, find.matches[index].location < shown.upperBound {
-      let rects = highlightRects(of: clamped(find.matches[index]), in: glyphs)
+      let rects = highlightRects(of: clamped(find.matches[index]), in: glyphs, shown: shown)
       if index == find.current { current += rects } else { others += rects }
       index += 1
     }
@@ -184,11 +186,11 @@ extension Page {
 
   // MARK: Helpers
 
-  /// Adds the text built since the last call to the searched copy.
-  private func syncFindText() {
-    let have = find.text.length, built = storage.length
-    guard built > have else { return }
-    find.text.append(storage.mutableString.substring(with: NSRange(location: have, length: built - have)))
+  /// Adds the built text up to character `end` to the searched copy, when it does not reach that far.
+  private func copyFindText(through end: Int) {
+    let have = find.text.length
+    guard end > have else { return }
+    find.text.append(storage.mutableString.substring(with: NSRange(location: have, length: end - have)))
   }
 
   /// Whether `hit` is a match: on the raw page, a line's text and not its number.
@@ -201,13 +203,51 @@ extension Page {
   }
 
   /// The page rects to redraw for `ranges` (in text order) changing: the laid-out lines of each, joined where they
-  /// touch; many matches at once are one band from the first to the last, which is cheaper than a rect for each.
+  /// touch. Many matches at once are measured a band at a time instead: one rect per `findBandHeight` of page that
+  /// holds any, from its first match to its last, so stretches of page without matches keep their tiles. Past
+  /// `findBandLimit` bands the rest is one rect to the last match, which bounds the work.
   private func changedRects(for ranges: ArraySlice<NSRange>) -> [CGRect] {
     let laid = ranges.prefix { $0.location < laidCharacters }
-    guard let first = laid.first, let last = laid.last else { return [] }
+    guard !laid.isEmpty else { return [] }
     if laid.count <= Self.findRectLimit { return Self.mergedBands(laid.compactMap { laidOutRect(of: $0) }) }
-    guard let top = laidOutRect(of: first), let bottom = laidOutRect(of: last) else { return [] }
-    return [top.union(bottom)]
+    var rects: [CGRect] = []
+    var index = laid.startIndex
+    while index < laid.endIndex, let first = laidOutRect(of: laid[index]) {
+      guard rects.count < Self.findBandLimit else {
+        if let last = laid.last.flatMap(laidOutRect(of:)) { rects.append(first.union(last)) }
+        break
+      }
+      let bandEnd = character(startingLineAtY: (floor(first.minY / Self.findBandHeight) + 1) * Self.findBandHeight)
+      // The first match past the band, by binary search: the matches are in text order.
+      var low = index + 1, high = laid.endIndex
+      while low < high {
+        let middle = (low + high) / 2
+        if laid[middle].location < bandEnd { low = middle + 1 } else { high = middle }
+      }
+      let last = laidOutRect(of: laid[low - 1]) ?? first
+      rects.append(first.union(last))
+      index = low
+    }
+    return Self.mergedBands(rects)
+  }
+
+  /// The height of page a band of many changed matches covers at most: a tile's.
+  static let findBandHeight: CGFloat = 512
+  /// The most bands measured for one change of many matches.
+  static let findBandLimit = 128
+
+  /// The first character of the laid-out line at page y `y` or the first line below it; `laidCharacters` past the
+  /// laid-out text.
+  private func character(startingLineAtY y: CGFloat) -> Int {
+    let containerY = y - textTop
+    guard containerY < laidHeight else { return laidCharacters }
+    guard containerY > 0 else { return 0 }
+    let glyph = layoutManager.glyphIndex(for: CGPoint(x: 0, y: containerY), in: container)
+    var line = NSRange()
+    let fragment = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: &line, withoutAdditionalLayout: true)
+    // A line that starts above `y` belongs to the band above.
+    let start = fragment.minY < containerY ? NSMaxRange(line) : line.location
+    return min(laidCharacters, layoutManager.characterIndexForGlyph(at: start))
   }
 
   /// `rects` with those that overlap or touch vertically joined, top to bottom.

@@ -103,6 +103,8 @@ public final class Page {
   /// over scale times zoom), so a page at another zoom shows the same columns. May exceed a box's scroll range after a
   /// change of width or zoom; drawing and hit-testing clamp it (`codeOffsetPx`).
   var codeOffsetPoints: [Int: Double] = [:]
+  /// Offsets carried from another page (`restoreCodeScrollPositions`), by the block's code, for blocks not built yet.
+  var carriedCodeOffsets: [String: Double] = [:]
   /// The code block whose sideways indicator shows, and how visible it is (1 to 3, as `FadeTimer` steps it).
   var codeIndicator: (box: Int, step: Int)?
   /// Every built image's cell, in page order.
@@ -577,6 +579,7 @@ public final class Page {
       }
     }
     storage.append(batch.text)
+    applyCarriedCodeOffsets(from: codeBoxes.count - batch.codeBoxes.count)
     for code in batch.unhighlightedCode where highlights != nil {
       let number = nextCodeNumber
       nextCodeNumber += 1

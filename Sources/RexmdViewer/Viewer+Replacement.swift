@@ -30,10 +30,19 @@ extension Viewer {
       dropPreparedPages()
       return
     }
-    var change = latest
+    var change = rebuildChange()
     change.theme = newTheme
-    change.changedAt = monotonicSeconds()
     submit(change)
+  }
+
+  /// The latest content, again, for new pages in another theme or zoom. While a link's or history's pages are laid out,
+  /// it is held behind them with their place and mode only until they are shown (`swapIn`); from then on the reader's
+  /// own place counts, as they may scroll the new page before the rebuild is shown.
+  private func rebuildChange() -> PageChange {
+    var change = latest
+    change.changedAt = monotonicSeconds()
+    if changes.held == nil, incoming?.change.place != nil { change.followsNavigation = true }
+    return change
   }
 
   // MARK: Zoom
@@ -46,9 +55,7 @@ extension Viewer {
     showNote(zoomLabel(target))
     guard target != zoom else { return }
     zoom = target
-    var change = latest
-    change.changedAt = monotonicSeconds()
-    submit(change)
+    submit(rebuildChange())
   }
 
   // MARK: File changes
@@ -130,6 +137,9 @@ extension Viewer {
     var file: URL
     var place: SourceAnchor?
     var mode: ViewMode?
+    /// `place` and `mode` are those of the navigation being laid out when this change was made: they hold only until
+    /// that navigation is shown.
+    var followsNavigation = false
 
     init(
       document: Document, theme: Theme, endsMissing: Bool, changedAt: Double, file: URL, place: SourceAnchor? = nil,
@@ -244,6 +254,14 @@ extension Viewer {
       // Keeping the place is not the reader scrolling: no scrollbar flash.
       lastDrawnOffset = nil
     }
-    if let held = changes.takeHeld() { submit(held) }
+    if var held = changes.takeHeld() {
+      // The navigation is shown: a rebuild made while it loaded shows at the reader's place from now on.
+      if held.followsNavigation {
+        held.place = nil
+        held.mode = nil
+        held.followsNavigation = false
+      }
+      submit(held)
+    }
   }
 }

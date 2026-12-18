@@ -47,6 +47,8 @@ public struct SystemRexCommands: RexCommands {
     }
     guard done.wait(timeout: .now() + timeout) == .success else {
       process.terminate()
+      // Reaped off this thread, so a `rex` slow to stop cannot hold it; the reader ends with the process's output.
+      DispatchQueue.global(qos: .utility).async { process.waitUntilExit() }
       return (nil, "")
     }
     process.waitUntilExit()

@@ -186,8 +186,9 @@ extension Page {
 
   /// The rects `selection`, a range of the built text, fills among `glyphs` (`selectionRects(in:)`'s rules); a search
   /// match is filled the same way.
-  func highlightRects(of selection: NSRange, in glyphs: NSRange) -> [CGRect] {
-    let shown = layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+  /// `shown`, the characters of `glyphs`, may be given when the caller has it.
+  func highlightRects(of selection: NSRange, in glyphs: NSRange, shown known: NSRange? = nil) -> [CGRect] {
+    let shown = known ?? layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
     let characters = NSIntersectionRange(shown, selection)
     guard characters.length > 0 else { return [] }
     let selected = layoutManager.glyphRange(forCharacterRange: characters, actualCharacterRange: nil)
@@ -209,7 +210,6 @@ extension Page {
           part = NSRange(location: part.location + 1, length: part.length - 1)
         }
       }
-      let markX = part.location < storage.length ? caretX(at: part.location) : used.minX
       // Not the line's break, nor the white space before it when the selection runs through the line's end.
       if part.upperBound >= contentEnd(of: lineCharacters) {
         while part.length > 0, Self.isTrailingSpace(text.character(at: part.upperBound - 1)) {
@@ -232,6 +232,7 @@ extension Page {
         let mark = CGRect(x: codeX(atBoundary: part.location), y: used.minY, width: typography.px(4), height: used.height)
         if let shown = shownCodeRect(mark, box: codeBox) { rects.append(shown) }
       } else if reachesNewline {
+        let markX = part.location < storage.length ? caretX(at: part.location) : used.minX
         rects.append(CGRect(x: markX, y: used.minY, width: typography.px(4), height: used.height))
       }
     }

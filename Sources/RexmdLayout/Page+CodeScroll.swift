@@ -54,14 +54,37 @@ extension Page {
     return rects
   }
 
-  /// Every code block's sideways offset, for a page of the same text at another width or zoom
-  /// (`restoreCodeScrollPositions`). In points of the layout, so the same columns show at another zoom.
-  public var codeScrollPositions: [Int: Double] { codeOffsetPoints }
+  /// Every scrolled code block's sideways offset, by the block's code, for a page of the same file at another width,
+  /// zoom or theme, or of its text after a reload (`restoreCodeScrollPositions`). Keyed by the code rather than the
+  /// block's number, so a block added or removed above another leaves that one's offset where it was; offsets carried
+  /// to this page for blocks not built yet are kept. In points of the layout, so the same columns show at another zoom.
+  public var codeScrollPositions: [String: Double] {
+    var positions = carriedCodeOffsets
+    for (index, points) in codeOffsetPoints where codeBoxes.indices.contains(index) { positions[codeText(index)] = points }
+    return positions
+  }
 
-  /// Takes the offsets `codeScrollPositions` gave on another page of the same text. Blocks not built yet take theirs when
-  /// built; an offset past a block's range on this page is drawn at the end of the range.
-  public func restoreCodeScrollPositions(_ positions: [Int: Double]) {
-    codeOffsetPoints = positions
+  /// The numbers of the code blocks scrolled sideways, for the debug state.
+  public var scrolledCodeBlocks: [Int] { codeOffsetPoints.keys.sorted() }
+
+  /// Takes the offsets `codeScrollPositions` gave on another page of the same file. Each goes to the first block with
+  /// that code, now or when it is built; an offset past a block's range on this page is drawn at the end of the range.
+  public func restoreCodeScrollPositions(_ positions: [String: Double]) {
+    carriedCodeOffsets = positions
+    applyCarriedCodeOffsets(from: 0)
+  }
+
+  /// Gives the built blocks from number `first` on the offsets carried for their code.
+  func applyCarriedCodeOffsets(from first: Int) {
+    guard !carriedCodeOffsets.isEmpty, first < codeBoxes.count else { return }
+    for index in max(0, first)..<codeBoxes.count {
+      if let points = carriedCodeOffsets.removeValue(forKey: codeText(index)) { codeOffsetPoints[index] = points }
+    }
+  }
+
+  /// Block `index`'s code, as shown: its lines, each with its newline.
+  private func codeText(_ index: Int) -> String {
+    (storage.string as NSString).substring(with: codeBoxes[index].characters)
   }
 
   /// `offset` held to `0...range`.

@@ -149,10 +149,18 @@ public struct Installer {
     } else {
       messages.append("Nothing installed at \(paths.directory.path).")
     }
-    if let rexConfigFile, (try? RexKeyBlock.uninstall(from: rexConfigFile)) == true {
-      messages.append("Removed rexmd's keys from \(rexConfigFile.path).")
-      let rexPath = config?.rexPath ?? findExecutable(named: "rex", searchPath: searchPath)
-      if let hint = reloadRex(rexPath: rexPath) { messages.append(hint) }
+    if let rexConfigFile {
+      do {
+        if try RexKeyBlock.uninstall(from: rexConfigFile) {
+          messages.append("Removed rexmd's keys from \(rexConfigFile.path).")
+          let rexPath = config?.rexPath ?? findExecutable(named: "rex", searchPath: searchPath)
+          if let hint = reloadRex(rexPath: rexPath) { messages.append(hint) }
+        }
+      } catch {
+        messages.append(
+          "Could not remove rexmd's keys from \(rexConfigFile.path): \(error.localizedDescription). "
+            + "Delete the lines from \"-- >>> rexmd\" through \"-- <<< rexmd <<<\" by hand.")
+      }
     }
     let installDirectory = rexmdExecutable.deletingLastPathComponent().path
     messages.append(

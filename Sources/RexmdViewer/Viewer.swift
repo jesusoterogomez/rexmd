@@ -27,6 +27,8 @@ import RexmdTerminal
   var file: URL
   var shownPath: String
   private var debugWriter: DebugStateWriter?
+  /// Whether `--debug-state` is on, so counts only it reads are worth taking.
+  var isWritingDebugState: Bool { debugWriter != nil }
   let terminal = TerminalSession()
   private var parser = InputParser()
   private var inputBuffer = [UInt8](repeating: 0, count: 65_536)
@@ -414,6 +416,8 @@ import RexmdTerminal
     // link led to, shown where the link said.
     if let latest = changes.takeHeld() ?? incoming?.change {
       sameText = latest.file == file && latest.document.source == document.source
+      // Sideways positions of code blocks belong to the file they were set in.
+      if latest.file != file { codeScroll.carried = [:] } else { keepCodeOffsets() }
       document = latest.document
       theme = latest.theme
       adoptFile(latest.file)
@@ -421,10 +425,11 @@ import RexmdTerminal
       if let target = latest.mode { mode = target }
       if latest.endsMissing { fileMissing = false }
       forgetLinkHover()
+    } else {
+      keepCodeOffsets()
     }
     incoming = nil
     deleteAllTiles()
-    keepCodeOffsets()
     pages = [nil, nil]
     pagesBuiltFor = PageBuild(widthPx: widthPx, scale: scale)
     cache = TileCache(budgetBytes: Self.tileBudgetBytes, tileBytes: widthPx * TileRasterizer.tileHeightPx * 4)
@@ -881,6 +886,9 @@ import RexmdTerminal
   // MARK: Input
 
   var isShowingPage: Bool { geometry != nil && !tooSmall && activePage != nil && !fileMissing }
+  /// Whether history and links can take the pane elsewhere: a page is made, even while its file is missing (`File not
+  /// found` shows), so back and forward can leave a deleted file.
+  var canNavigate: Bool { geometry != nil && !tooSmall && activePage != nil }
 
   private func handle(_ event: InputEvent) {
     switch event {
@@ -911,6 +919,9 @@ import RexmdTerminal
     let rowHeight = Double(geometry?.cellHeightPx ?? 0), viewHeight = Double(geometry?.viewHeightPx ?? 0)
     guard let action = keyAction(key, rowHeightPx: rowHeight, viewHeightPx: viewHeight) else { return }
     if action == .quit { terminal.leaveAndExit() }
+    // Back and forward also leave a file that went missing.
+    if action == .historyBack { return goBack() }
+    if action == .historyForward { return goForward() }
     guard isShowingPage else { return }
     switch action {
     case .scroll(let px):
@@ -924,9 +935,7 @@ import RexmdTerminal
       // The end is an estimate until the page is laid out whole: the scheduler keeps heading for it.
       scheduler.follower.start(at: monotonicSeconds())
     case .toggleMode: switchMode(to: mode == .preview ? .raw : .preview)
-    case .historyBack: goBack()
-    case .historyForward: goForward()
-    case .quit: break
+    case .historyBack, .historyForward, .quit: break
     }
   }
 
@@ -1033,7 +1042,7 @@ import RexmdTerminal
     state.addSelection(self, at: t)
     state.addFind(self)
     if let page = activePage {
-      for block in page.codeScrollPositions.keys {
+      for block in page.scrolledCodeBlocks {
         let px = page.codeBlockOffsetPx(block)
         if px != 0 { state.codeOffsetsPx[String(block)] = px }
       }

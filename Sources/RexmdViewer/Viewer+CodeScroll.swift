@@ -15,8 +15,8 @@ struct CodeScrollTracker {
   weak var indicatorPage: Page?
   var indicatorBlock: Int?
   var fade = FadeTimer()
-  /// Page offsets of code blocks carried from pages that were replaced, for the next preview page made.
-  var carried: [Int: Double] = [:]
+  /// Offsets of code blocks, by their code, carried from pages that were replaced, for the next preview page made.
+  var carried: [String: Double] = [:]
 
   /// How far a gesture over a wide block moves before it is taken as sideways or vertical: 4 pt at scale 2.
   static let decisionDistancePx = 8.0
@@ -130,7 +130,8 @@ extension Viewer {
     codeScroll.indicatorBlock = nil
   }
 
-  /// Keeps the preview page's code offsets before the pages are replaced (a new width, zoom, theme or text).
+  /// Keeps the preview page's code offsets before the pages are replaced (a new width, zoom, theme or text of the same
+  /// file). With no preview page made since the last replacement, the offsets carried then stay.
   func keepCodeOffsets() {
     if let preview = pages[ViewMode.preview.pageIndex] { codeScroll.carried = preview.codeScrollPositions }
   }

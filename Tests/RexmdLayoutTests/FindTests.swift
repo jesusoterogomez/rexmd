@@ -106,15 +106,42 @@ import Testing
     #expect(starts == starts.sorted() && Set(starts).count == starts.count)
   }
 
-  @Test func aSearchStepStaysNearItsBudget() throws {
+  /// A step copies the built text only a little ahead of where it searched to, never the whole of a large page at once.
+  @Test func aSearchStepCopiesOnlyAheadOfItsSearch() throws {
     let page = preview(try String(contentsOf: largeFixture(), encoding: .utf8))
+    while page.storage.length <= 8 * Page.findWindow, !page.continueBuilding(budget: .milliseconds(5)) {}
+    #expect(page.storage.length > 8 * Page.findWindow)
     page.startFind(query: "zzzzqqqq", caseSensitive: false)
-    let clock = ContinuousClock()
-    let start = clock.now
-    _ = page.continueFind(budget: .milliseconds(1))
-    let took = clock.now - start
-    // The first step copies the built text and searches windows until the budget is spent.
-    #expect(took < .milliseconds(25), "\(took)")
+    _ = page.continueFind(budget: .zero)
+    // A step with no time left still searches one window, and copies two.
+    #expect(page.find.text.length == 2 * Page.findWindow)
+    var steps = 0
+    while page.find.reached < page.storage.length {
+      _ = page.continueFind(budget: .microseconds(100))
+      #expect(page.find.text.length <= page.find.cursor + 2 * Page.findWindow)
+      steps += 1
+      #expect(steps < 100_000)
+    }
+    #expect(page.find.text.length == page.storage.length)
+  }
+
+  /// Many matches changing at once are redrawn a band at a time, so a stretch of page without any keeps its tiles.
+  @Test func manyChangedMatchesLeaveTheStretchesBetweenThemAlone() {
+    let cluster = String(repeating: "needle needle needle needle\n\n", count: 30)
+    let filler = String(repeating: "Plain words go here, and here, and here again.\n\n", count: 400)
+    let page = preview(cluster + filler + cluster)
+    search(page, "needle")
+    #expect(page.findMatchCount == 240)
+    let text = page.storage.mutableString
+    let gap = page.laidOutRect(of: text.range(of: "Plain words", options: [], range: NSRange(location: text.length / 2, length: 100)))!
+    let rects = page.startFind(query: "x", caseSensitive: false)
+    #expect(!rects.isEmpty)
+    #expect(!rects.contains { $0.intersects(gap) })
+    // Every old match is in a rect to redraw.
+    let unionOfRects = rects.reduce(CGRect.null) { $0.union($1) }
+    #expect(unionOfRects.minY <= page.laidOutRect(of: text.range(of: "needle"))!.minY)
+    let lastNeedle = text.range(of: "needle", options: .backwards)
+    #expect(rects.contains { $0.contains(page.laidOutRect(of: lastNeedle)!) })
   }
 
   @Test func queriesAreRestartedAndCleared() {
