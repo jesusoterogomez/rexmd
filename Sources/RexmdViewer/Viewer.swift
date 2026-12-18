@@ -763,6 +763,11 @@ import RexmdTerminal
       firstRowOffsetPx: geometry.pageTop.offsetPx)
     let visible = Set(planned.map { TileKey(page: pageIndex, index: $0.tileIndex) })
     tilePainter.keepOnly(visible)
+    // Tiles cover only the page's drawn columns; the cache keeps at least the view's tiles and one ahead each way.
+    let tileColumns = page.drawnColumns
+    cache.capacity = tileCacheCapacity(
+      budgetBytes: Self.tileBudgetBytes, tileBytes: tileColumns.count * TileRasterizer.tileHeightPx * 4,
+      viewHeightPx: geometry.viewHeightPx, tileHeightPx: TileRasterizer.tileHeightPx)
     // A slice shows when its tile can be had: made now, or kept from before (stale pixels beat none).
     var slices: [Slice] = [], tileIDs: [UInt32] = []
     needsCatchUp = false
@@ -847,10 +852,15 @@ import RexmdTerminal
     let gapPx = gaps.topPx
     let (bottomRow, bottomOffsetY) = cellPosition(
       ofPx: geometry.viewTopPx + gaps.bottomStartPx, cellPx: geometry.cellHeightPx)
-    // Made when first needed and kept, so only a pull on the page's top or a short page pays for it; a stale one is
-    // made again then.
-    let backdropSpec = gapPx > 0 || gaps.bottomPx > 0
-      ? BackdropSpec(widthPx: paneWidth, heightPx: backdropMaxPx, theme: theme) : backdrop.spec
+    // Made when first needed and kept, so only a pull on the page's top, a short page or margins beside the tiles (a
+    // pane much wider than the page's content column) pay for it; a stale one is made again then. As wide as the
+    // widest part it fills.
+    let hasMargins = tileColumns.count < paneWidth
+    let backdropSpec = gapPx > 0 || gaps.bottomPx > 0 || hasMargins
+      ? BackdropSpec(
+        widthPx: backdropWidthPx(paneWidthPx: paneWidth, tileColumns: tileColumns), heightPx: backdropMaxPx,
+        theme: theme)
+      : backdrop.spec
     showFilled(&backdrop, .backdrop, backdropSpec, at: t) {
       TileRasterizer.fillBackground(of: $0.theme, widthPx: $0.widthPx, heightPx: $0.heightPx, into: $1)
     }
@@ -973,6 +983,7 @@ import RexmdTerminal
         cellWidthPx: geometry.cellWidthPx, cellHeightPx: geometry.cellHeightPx, barHeightPx: layout.barHeightPx,
         progressHeightPx: layout.progressHeightPx,
         thumbWidthPx: scrollbar.thumbWidthPx, thumbLengthPx: thumbLength, commands: pending,
+        tileX: tileColumns.lowerBound, tileWidthPx: tileColumns.count, pageAreaHeightPx: geometry.viewHeightPx,
         backdrop: backdrop.imageID, backdropRow: geometry.pageTop.row, backdropOffsetY: geometry.pageTop.offsetPx,
         backdropHeightPx: gapPx, backdropBottomRow: bottomRow, backdropBottomOffsetY: bottomOffsetY,
         backdropBottomHeightPx: gaps.bottomPx, footer: footerID, footerWidthPx: footerSize?.widthPx ?? 0,
@@ -1014,12 +1025,14 @@ import RexmdTerminal
   private func prepareNeighbours(page: Page, planned: [Slice], visible: Set<TileKey>, at t: Double) {
     guard let first = planned.first?.tileIndex, let last = planned.last?.tileIndex else { return }
     let count = TileRasterizer.tileCount(pageHeightPx: page.heightPx)
-    for index in [last + 1, first - 1] where index >= 0 && index < count {
-      let key = TileKey(page: mode.pageIndex, index: index)
+    let neighbours = [last + 1, first - 1].filter { $0 >= 0 && $0 < count }.map { TileKey(page: mode.pageIndex, index: $0) }
+    // Neither neighbour may evict the other (the cache has room for both: `tileCacheCapacity`).
+    let protected = visible.union(neighbours)
+    for key in neighbours {
       guard needsTile(key), tileRetry.mayMake(key, at: t),
-        canDrawTile(index: index, laidOutHeightPx: page.laidOutHeightPx, isLayoutComplete: page.isLayoutComplete)
+        canDrawTile(index: key.index, laidOutHeightPx: page.laidOutHeightPx, isLayoutComplete: page.isLayoutComplete)
       else { continue }
-      makeTile(key, protecting: visible.union([key]), at: t)
+      makeTile(key, protecting: protected, at: t)
       preparedTile = true
     }
   }
@@ -1028,9 +1041,12 @@ import RexmdTerminal
     cache.imageID(for: key) == nil || staleTiles.contains(key)
   }
 
-  /// Draws tile `key` into shared memory and queues its transmission under a new image id.
+  /// Draws tile `key`, the page's drawn columns only, into shared memory and queues its transmission under a new image
+  /// id.
   private func makeTile(_ key: TileKey, protecting protected: Set<TileKey>, at t: Double) {
-    guard let page = pages[key.page], let widthPx = pagesBuiltFor?.widthPx else { return }
+    guard let page = pages[key.page], pagesBuiltFor != nil else { return }
+    let columns = page.drawnColumns
+    let widthPx = columns.count
     // Nil once the viewer is leaving, when nothing more is made, or when the shared memory could not be made, which
     // counts as a loss so a failing system is not asked every frame.
     let background = TileRasterizer.backgroundPattern(of: page.theme)
@@ -1038,7 +1054,9 @@ import RexmdTerminal
       let name = terminal.shareTile(
         widthPx: widthPx, heightPx: TileRasterizer.tileHeightPx, background: background, at: t,
         fill: { object, isBackgroundFilled in
-          tilePainter.paint(page: page, key: key, widthPx: widthPx, into: object, isBackgroundFilled: isBackgroundFilled)
+          tilePainter.paint(
+            page: page, key: key, originX: columns.lowerBound, widthPx: widthPx, into: object,
+            isBackgroundFilled: isBackgroundFilled)
         })
     else {
       if tileRetry.failed(key, at: t) {

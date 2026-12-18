@@ -17,6 +17,7 @@ import RexmdRender
 @MainActor final class TilePainter {
   private struct Kept {
     var page: ObjectIdentifier
+    var originX: Int
     var widthPx: Int
     var pixels: SharedObject
     var changed: [Range<Int>] = []
@@ -45,24 +46,28 @@ import RexmdRender
     }
   }
 
-  /// Draws tile `key` of `page` into `object` (`widthPx` by `TileRasterizer.tileHeightPx`, four bytes a pixel), and
-  /// takes the object over: it is kept as the tile's pixels, or unmapped when it cannot be kept. `isBackgroundFilled`
-  /// says the object already holds the page's background everywhere (`TileRasterizer.draw`).
-  func paint(page: Page, key: TileKey, widthPx: Int, into object: SharedObject, isBackgroundFilled: Bool) {
+  /// Draws tile `key` of `page`, its columns from `originX`, into `object` (`widthPx` by `TileRasterizer.tileHeightPx`,
+  /// four bytes a pixel), and takes the object over: it is kept as the tile's pixels, or unmapped when it cannot be
+  /// kept. `isBackgroundFilled` says the object already holds the page's background everywhere (`TileRasterizer.draw`).
+  func paint(
+    page: Page, key: TileKey, originX: Int = 0, widthPx: Int, into object: SharedObject, isBackgroundFilled: Bool
+  ) {
     let bytes = widthPx * TileRasterizer.tileHeightPx * 4
     uses += 1
-    if let entry = kept[key], entry.page == ObjectIdentifier(page), entry.widthPx == widthPx {
+    if let entry = kept[key], entry.page == ObjectIdentifier(page), entry.originX == originX, entry.widthPx == widthPx {
       object.memory.copyMemory(from: entry.pixels.memory, byteCount: bytes)
       for rows in Self.merged(entry.changed) {
-        TileRasterizer.drawRows(rows, page: page, index: key.index, widthPx: widthPx, into: object.memory)
+        TileRasterizer.drawRows(
+          rows, page: page, index: key.index, originX: originX, widthPx: widthPx, into: object.memory)
       }
       partialCount += 1
     } else {
       TileRasterizer.draw(
-        page: page, index: key.index, widthPx: widthPx, into: object.memory, isBackgroundFilled: isBackgroundFilled)
+        page: page, index: key.index, originX: originX, widthPx: widthPx, into: object.memory,
+        isBackgroundFilled: isBackgroundFilled)
       wholeCount += 1
     }
-    keep(object, bytes: bytes, key: key, page: page, widthPx: widthPx)
+    keep(object, bytes: bytes, key: key, page: page, originX: originX, widthPx: widthPx)
   }
 
   /// Forgets the kept pixels of every tile not in `visible`. Pixels change (selection, highlighting, images) almost
@@ -83,7 +88,7 @@ import RexmdRender
     kept.removeAll()
   }
 
-  private func keep(_ object: SharedObject, bytes: Int, key: TileKey, page: Page, widthPx: Int) {
+  private func keep(_ object: SharedObject, bytes: Int, key: TileKey, page: Page, originX: Int, widthPx: Int) {
     if let old = kept.removeValue(forKey: key) { releaseSharedObject(old.pixels) }
     guard bytes <= budgetBytes else {
       releaseSharedObject(object)
@@ -95,7 +100,7 @@ import RexmdRender
       releaseSharedObject(oldest.value.pixels)
       kept[oldest.key] = nil
     }
-    kept[key] = Kept(page: ObjectIdentifier(page), widthPx: widthPx, pixels: object, lastUsed: uses)
+    kept[key] = Kept(page: ObjectIdentifier(page), originX: originX, widthPx: widthPx, pixels: object, lastUsed: uses)
   }
 
   /// `ranges` sorted, with overlapping or touching ranges joined.

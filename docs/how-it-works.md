@@ -13,7 +13,10 @@ draws the page itself, as pixels, and shows them with the kitty graphics protoco
    background. Positions below the laid-out part are estimates until layout reaches them. Code blocks are highlighted
    by a vendored highlight.js running in JavaScriptCore on a background queue. The raw view is a second page built
    from the source lines, with a line-number gutter.
-3. **Rasterize.** `RexmdRender` draws the page as tiles: bands 512 px tall and as wide as the page.
+3. **Rasterize.** `RexmdRender` draws the page as tiles: bands 512 px tall and as wide as the page's drawn columns.
+   The preview's reading column is at most 760 pt wide, so in a pane much wider than that a tile covers only the
+   column and a margin either side (`Page.drawnColumns`), and one background image fills the margins beside it. On a
+   pane 4,560 px wide a tile is 3.3 MB instead of 9.3 MB. The raw view and narrower panes use the whole width.
 
 ## Mermaid diagrams
 
@@ -69,7 +72,11 @@ Each tile is drawn into a POSIX shared memory object (`/rexmd-<pid>-<n>`) and ha
 graphics transmit command (`t=s`); the terminal reads the pixels and unlinks the object. The objects are made, mapped
 and filled with the page's background a few at a time on a background queue, ahead of need, so a frame only draws the
 tile's content. A crash handler unlinks any object the terminal has not read yet. Uploaded tiles stay in the terminal
-under their image ids, in a cache of about 64 MB that evicts the least recently used tile. A tile that changes (a
+under their image ids, in a cache of about 64 MB that evicts the least recently used tile. The cache always has room
+for the tiles in view, one ready beyond them each way and two to spare, even when that takes more than 64 MB. Before
+this, on a 5K display's full-screen pane, 64 MB held fewer tiles than the view and its two neighbours. Each
+neighbour made in an idle frame evicted the other, so the viewer sent Rex about 90 tiles of 9.3 MB a second until
+the next input. A tile that changes (a
 selection, a finished highlight, a decoded image) is redrawn from its kept pixels (the visible tiles' own shared
 memory, still mapped), drawing only the rows that changed.
 

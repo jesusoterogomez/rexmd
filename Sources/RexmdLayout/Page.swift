@@ -219,6 +219,17 @@ public final class Page {
     return max(1, Int((textTop + content + typography.margin).rounded(.up)))
   }
 
+  /// The page's columns that anything is ever drawn in, in pixels from its left edge: the preview's content column with
+  /// a margin either side (`drawnColumns(widthPx:contentX:contentWidth:marginPx:)`), the raw page's whole width. Every
+  /// other pixel of the page is its background, so a picture of the page needs only these columns.
+  public var drawnColumns: Range<Int> {
+    let widthPx = max(1, Int(typography.widthPx))
+    guard kind == .preview else { return 0..<widthPx }
+    return RexmdLayout.drawnColumns(
+      widthPx: widthPx, contentX: Int(typography.contentX), contentWidth: Int(typography.contentWidth.rounded(.up)),
+      marginPx: Int(typography.margin.rounded(.up)))
+  }
+
   /// Every page position above this one is exact and will not change. Equals `heightPx` once
   /// `isLayoutComplete`.
   public var laidOutHeightPx: CGFloat {

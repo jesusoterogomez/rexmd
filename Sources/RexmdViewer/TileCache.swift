@@ -1,3 +1,14 @@
+/// The most tiles to keep uploaded: as many as `budgetBytes` holds at `tileBytes` each, but never fewer than a view
+/// `viewHeightPx` tall shows at once (one more where it straddles a tile edge), one ready beyond it each way, and two to
+/// spare. Otherwise, in a wide pane whose tiles are large, the tile prepared below the view would evict the one
+/// prepared above it and the other way round, every frame, each time uploaded again.
+public func tileCacheCapacity(budgetBytes: Int, tileBytes: Int, viewHeightPx: Int, tileHeightPx: Int) -> Int {
+  let fitting = tileBytes > 0 ? max(budgetBytes / tileBytes, 0) : Int.max
+  guard viewHeightPx > 0, tileHeightPx > 0 else { return fitting }
+  let shown = (viewHeightPx + tileHeightPx - 1) / tileHeightPx + 1
+  return max(fitting, shown + 2 + 2)
+}
+
 /// A tile of a page: tile `index` of page `page`.
 public struct TileKey: Hashable, Sendable {
   public var page: Int
@@ -26,8 +37,9 @@ public struct TileCache {
 
   private static let none = -1
 
-  /// The most tiles that fit the budget.
-  private let capacity: Int
+  /// The most tiles kept: those that fit the budget, or what `tileCacheCapacity` sets. Lowering it evicts at the next
+  /// `insert`.
+  public var capacity: Int
   /// Node storage; slots of removed tiles are reused through `freeSlots`.
   private var nodes: [Node] = []
   private var freeSlots: [Int] = []

@@ -133,4 +133,49 @@ import Testing
     #expect(c.count == live.count)
     #expect(Set(c.removeAll()) == live)
   }
+
+  /// A pane 4560 px wide: tiles of the whole width (9.3 MB) fit the 64 MB budget only 6 times, fewer than a 2624 px view
+  /// shows (up to 7) with a tile ready each way, so preparing one evicted the other, frame after frame. The capacity
+  /// never drops below the view's tiles, one ahead each way and two to spare.
+  @Test func capacityNeverDropsBelowTheViewAndATileAheadEachWay() {
+    #expect(
+      tileCacheCapacity(budgetBytes: 64_000_000, tileBytes: 4560 * 512 * 4, viewHeightPx: 2624, tileHeightPx: 512)
+        == 11)
+    #expect(
+      tileCacheCapacity(budgetBytes: 64_000_000, tileBytes: 1632 * 512 * 4, viewHeightPx: 2624, tileHeightPx: 512)
+        == 19)
+    // A tile of no bytes never fills the budget; a view of no tiles needs none.
+    #expect(tileCacheCapacity(budgetBytes: 300, tileBytes: 0, viewHeightPx: 0, tileHeightPx: 0) == Int.max)
+    #expect(tileCacheCapacity(budgetBytes: 300, tileBytes: 100, viewHeightPx: 1000, tileHeightPx: 0) == 3)
+  }
+
+  @Test func aLowerCapacityEvictsAtTheNextInsert() {
+    var c = TileCache(budgetBytes: 400, tileBytes: 100)
+    for i in 0..<4 { _ = c.insert(key(i), imageID: UInt32(10 + i), protected: [], at: Double(i)) }
+    c.capacity = 2
+    #expect(c.count == 4)
+    #expect(c.insert(key(4), imageID: 14, protected: [key(3)], at: 5) == [10, 11, 12])
+    #expect(c.count == 2)
+  }
+
+  /// With room for the view and one tile ahead each way, preparing both neighbours, each protecting the view and both
+  /// neighbours, evicts none of them.
+  @Test func preparingBothNeighboursEvictsNeitherOnceTheyFit() {
+    var c = TileCache(budgetBytes: 0, tileBytes: 1)
+    c.capacity = tileCacheCapacity(budgetBytes: 0, tileBytes: 1, viewHeightPx: 2624, tileHeightPx: 512)
+    let visible = Set((3..<10).map { key($0) })
+    var time = 0.0
+    for k in visible.sorted(by: { $0.index < $1.index }) {
+      time += 1
+      _ = c.insert(k, imageID: UInt32(100 + k.index), protected: visible, at: time)
+    }
+    let kept = visible.union([key(2), key(10)])
+    for _ in 0..<3 {
+      for k in [key(10), key(2)] where c.imageID(for: k) == nil {
+        time += 1
+        #expect(c.insert(k, imageID: UInt32(100 + k.index), protected: kept, at: time) == [])
+      }
+    }
+    #expect(c.count == 9)
+  }
 }

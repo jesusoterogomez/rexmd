@@ -61,6 +61,12 @@ public struct FrameInput {
   /// Commands written first inside the update, such as transmissions of the tiles placed and deletes of the images
   /// they replace, so the terminal shows the change in one step.
   public var commands: String
+  /// The pane columns the tiles cover: from `tileX` pixels, `tileWidthPx` of them (nil: the pane's width). Tiles of a
+  /// pane much wider than the page's content column cover only the columns anything is drawn in (`Page.drawnColumns`).
+  public var tileX: Int
+  public var tileWidthPx: Int?
+  /// The page area's height; the backdrop fills the margins beside the tiles from its top down that far.
+  public var pageAreaHeightPx: Int
   /// The strip of the page's background colour shown where overscroll pulls the page's top down (`TileRasterizer
   /// .fillBackground`), instead of the terminal's own background: its image, the terminal row and pixels down inside it
   /// where the page area's top is, and how tall the strip shows. No image or a height of 0 or less shows none.
@@ -105,7 +111,8 @@ public struct FrameInput {
     slices: [Slice], tileImage: @escaping (Int) -> UInt32, previouslyPlaced: Set<UInt32>, bar: UInt32, progress: UInt32,
     progressWidthPx: Int, paneWidthPx: Int, thumb: UInt32?, thumbRow: Int, thumbOffsetY: Int, thumbX: Int, lastRow: Int,
     cellWidthPx: Int = 0, cellHeightPx: Int = 0, barHeightPx: Int, progressHeightPx: Int = 0, thumbWidthPx: Int = 0,
-    thumbLengthPx: Int = 0, commands: String = "", backdrop: UInt32? = nil, backdropRow: Int = 1,
+    thumbLengthPx: Int = 0, commands: String = "", tileX: Int = 0, tileWidthPx: Int? = nil, pageAreaHeightPx: Int = 0,
+    backdrop: UInt32? = nil, backdropRow: Int = 1,
     backdropOffsetY: Int = 0, backdropHeightPx: Int = 0, backdropBottomRow: Int = 1, backdropBottomOffsetY: Int = 0,
     backdropBottomHeightPx: Int = 0, footer: UInt32? = nil, footerWidthPx: Int = 0, footerHeightPx: Int = 0,
     footerX: Int = 0, footerY: Int = 0, findPanel: UInt32? = nil, findPanelWidthPx: Int = 0, findPanelHeightPx: Int = 0,
@@ -141,6 +148,9 @@ public struct FrameInput {
     self.backdropOffsetY = backdropOffsetY
     self.backdropHeightPx = backdropHeightPx
     self.commands = commands
+    self.tileX = tileX
+    self.tileWidthPx = tileWidthPx
+    self.pageAreaHeightPx = pageAreaHeightPx
     self.barHeightPx = barHeightPx
     self.slices = slices
     self.tileImage = tileImage
@@ -164,9 +174,11 @@ public struct FrameInput {
 
 /// Pure: everything a frame writes to the terminal, as one string. Tested without a terminal.
 ///
-/// One synchronized update: `commands` first, then each slice of a tile at `z=0` with placement id 1, cropped to its rows and the pane's
-/// width; the backdrop strip, when there is a gap above the page, from the page area's top at `z=0` (its placement is
-/// deleted when the gap is 0); the bar at row 1, `barHeightPx` tall, `z=1`; the progress strip over the bar's bottom rows (from the row and
+/// One synchronized update: `commands` first, then each slice of a tile at `z=0` with placement id 1, cropped to its
+/// rows, at the tiles' columns (`tileX`, `tileWidthPx`); the backdrop strip across the tiles' columns, when there is a
+/// gap above the page, from the page area's top at `z=0`, and below a short page (placements 1 and 2, deleted when
+/// their gap is 0), and in the margins left and right of the tiles down the page area (placements 3 and 4, deleted
+/// when there is no margin); the bar at row 1, `barHeightPx` tall, `z=1`; the progress strip over the bar's bottom rows (from the row and
 /// offset holding them, as a placement offset must stay inside its cell), cropped to `progressWidthPx`, `z=2`
 /// (its placement is deleted when that is 0 or less, since a zero width means the whole image to the terminal); the
 /// thumb, when there is one, `z=2`; the link footer, when there is one, placement 3 at `z=2`; the find panel, when find
@@ -179,27 +191,42 @@ public struct FrameInput {
 public func encodeFrame(_ input: FrameInput) -> (output: String, placed: Set<UInt32>) {
   var out = Kitty.beginSync + input.commands
   var placed: Set<UInt32> = []
+  let tileWidth = input.tileWidthPx ?? input.paneWidthPx
+  let (tileColumn, tileOffsetX) = cellPosition(ofPx: input.tileX, cellPx: input.cellWidthPx)
   for slice in input.slices {
     let id = input.tileImage(slice.tileIndex)
     placed.insert(id)
     out += Kitty.place(
-      id: id, placement: 1, row: slice.row, srcX: 0, srcY: slice.srcY, srcW: input.paneWidthPx, srcH: slice.height,
-      offsetX: 0, offsetY: slice.offsetY, z: 0)
+      id: id, placement: 1, row: slice.row, column: tileColumn, srcX: 0, srcY: slice.srcY, srcW: tileWidth,
+      srcH: slice.height, offsetX: tileOffsetX, offsetY: slice.offsetY, z: 0)
   }
   if let backdrop = input.backdrop {
     if input.backdropHeightPx > 0 {
       out += Kitty.place(
-        id: backdrop, placement: 1, row: input.backdropRow, srcX: 0, srcY: 0, srcW: input.paneWidthPx,
-        srcH: input.backdropHeightPx, offsetX: 0, offsetY: input.backdropOffsetY, z: 0)
+        id: backdrop, placement: 1, row: input.backdropRow, column: tileColumn, srcX: 0, srcY: 0, srcW: tileWidth,
+        srcH: input.backdropHeightPx, offsetX: tileOffsetX, offsetY: input.backdropOffsetY, z: 0)
     } else {
       out += Kitty.deletePlacement(id: backdrop, placement: 1)
     }
     if input.backdropBottomHeightPx > 0 {
       out += Kitty.place(
-        id: backdrop, placement: 2, row: input.backdropBottomRow, srcX: 0, srcY: 0, srcW: input.paneWidthPx,
-        srcH: input.backdropBottomHeightPx, offsetX: 0, offsetY: input.backdropBottomOffsetY, z: 0)
+        id: backdrop, placement: 2, row: input.backdropBottomRow, column: tileColumn, srcX: 0, srcY: 0,
+        srcW: tileWidth, srcH: input.backdropBottomHeightPx, offsetX: tileOffsetX,
+        offsetY: input.backdropBottomOffsetY, z: 0)
     } else {
       out += Kitty.deletePlacement(id: backdrop, placement: 2)
+    }
+    // The margins beside the tiles, down the whole page area: placements 3 (left) and 4 (right).
+    let rightX = input.tileX + tileWidth
+    for (placement, x, width) in [(UInt32(3), 0, input.tileX), (4, rightX, input.paneWidthPx - rightX)] {
+      guard width > 0, input.pageAreaHeightPx > 0 else {
+        out += Kitty.deletePlacement(id: backdrop, placement: placement)
+        continue
+      }
+      let (column, offsetX) = cellPosition(ofPx: x, cellPx: input.cellWidthPx)
+      out += Kitty.place(
+        id: backdrop, placement: placement, row: input.backdropRow, column: column, srcX: 0, srcY: 0, srcW: width,
+        srcH: input.pageAreaHeightPx, offsetX: offsetX, offsetY: input.backdropOffsetY, z: 0)
     }
   }
   out += Kitty.place(
@@ -300,6 +327,12 @@ public func backdropGaps(offsetPx: Int, viewHeightPx: Int, pageHeightPx: Int, ma
   // The page's end, in the area: clamped so an offset of any size stays inside it.
   let end = min(max(pageHeightPx - offsetPx, 0), viewHeightPx)
   return BackdropGaps(topPx: top, bottomStartPx: end, bottomPx: viewHeightPx - end)
+}
+
+/// How wide the backdrop image is in a pane `paneWidthPx` wide whose tiles cover `tileColumns`: as wide as the widest
+/// part it fills, a margin beside the tiles or a gap across them (`encodeFrame`).
+public func backdropWidthPx(paneWidthPx: Int, tileColumns: Range<Int>) -> Int {
+  max(1, tileColumns.lowerBound, paneWidthPx - tileColumns.upperBound, tileColumns.count)
 }
 
 /// The 1-based terminal row or column holding pixel `px` (0-based from the pane's edge), and how far into it `px` is.

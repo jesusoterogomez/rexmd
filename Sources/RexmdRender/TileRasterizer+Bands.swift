@@ -5,15 +5,16 @@ extension TileRasterizer {
   /// Draws only pixel rows `rows` of tile `index` of `page` into `buffer`, which holds the whole tile as `draw` writes
   /// it; the other rows are left as they are. The rows come out exactly as `draw` would draw them, since a tile's
   /// edge can fall anywhere on the page too: so a tile whose earlier pixels are in `buffer` and whose change lies within
-  /// `rows` is brought up to date at the cost of those rows only.
+  /// `rows` is brought up to date at the cost of those rows only. `originX` and `widthPx` are the tile's columns, as
+  /// given to `draw`.
   @MainActor public static func drawRows(
-    _ rows: Range<Int>, page: Page, index: Int, widthPx: Int, into buffer: UnsafeMutableRawPointer
+    _ rows: Range<Int>, page: Page, index: Int, originX: Int = 0, widthPx: Int, into buffer: UnsafeMutableRawPointer
   ) {
     let rows = rows.clamped(to: 0..<tileHeightPx)
     guard widthPx > 0, index >= 0, !rows.isEmpty else { return }
     let rowBytes = widthPx * 4
     let context = topDownContext(data: buffer + rows.lowerBound * rowBytes, widthPx: widthPx, heightPx: rows.count)
-    let rect = CGRect(x: 0, y: index * tileHeightPx + rows.lowerBound, width: widthPx, height: rows.count)
+    let rect = CGRect(x: originX, y: index * tileHeightPx + rows.lowerBound, width: widthPx, height: rows.count)
     page.draw(rect: rect, in: context)
   }
 

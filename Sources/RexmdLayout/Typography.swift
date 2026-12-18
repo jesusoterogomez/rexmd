@@ -15,6 +15,16 @@ public struct LayoutMetrics: Equatable, Sendable {
   }
 }
 
+/// The columns of a page `widthPx` wide that its content column, `contentX` from the left and `contentWidth` wide, draws
+/// in: the column with `marginPx` either side, as an inline code chip at a line's start reaches a little past its edge,
+/// kept inside the page and at least one pixel wide. A page whose column and margins fill it draws in its whole width.
+public func drawnColumns(widthPx: Int, contentX: Int, contentWidth: Int, marginPx: Int) -> Range<Int> {
+  let widthPx = max(1, widthPx)
+  let start = min(max(contentX - marginPx, 0), widthPx - 1)
+  let end = min(max(contentX + contentWidth + marginPx, start + 1), widthPx)
+  return start..<end
+}
+
 /// Sizes and fonts of the preview page, in device pixels. Values are written in points and multiplied
 /// by scale and zoom, so the page is laid out directly in the pixels it is drawn in.
 struct Typography {

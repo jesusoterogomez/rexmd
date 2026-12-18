@@ -6,7 +6,9 @@ import RexmdLayout
 public enum TileRasterizer {
   public static let tileHeightPx = 512
 
-  /// Draws tile `index` of `page` into `buffer`, which must hold widthPx * tileHeightPx * 4 bytes. RGBA, opaque.
+  /// Draws tile `index` of `page` into `buffer`, which must hold widthPx * tileHeightPx * 4 bytes. RGBA, opaque. The
+  /// tile shows the page's columns from `originX`, `widthPx` of them: all of them by default, or only those anything is
+  /// drawn in (`Page.drawnColumns`) for a page much wider than its content column.
   ///
   /// Four bytes per pixel, red first and alpha 255, sRGB; the top row first, `widthPx * 4` bytes per row. Text is
   /// antialiased without font smoothing, whatever the user's preference, so the pixels depend only on the page.
@@ -17,12 +19,13 @@ public enum TileRasterizer {
   /// With `isBackgroundFilled`, `buffer` already holds the page's background in every pixel (`fill(_:with:bytes:)`
   /// with `backgroundPattern`, as made ahead of time), and is not filled again; the result is the same, byte for byte.
   @MainActor public static func draw(
-    page: Page, index: Int, widthPx: Int, into buffer: UnsafeMutableRawPointer, isBackgroundFilled: Bool = false
+    page: Page, index: Int, originX: Int = 0, widthPx: Int, into buffer: UnsafeMutableRawPointer,
+    isBackgroundFilled: Bool = false
   ) {
     precondition(widthPx > 0 && index >= 0, "a tile has a positive width and a non-negative index")
     // Flipped so y grows downward from the top, as `Page.draw` expects.
     let context = topDownContext(data: buffer, widthPx: widthPx, heightPx: tileHeightPx)
-    let rect = CGRect(x: 0, y: index * tileHeightPx, width: widthPx, height: tileHeightPx)
+    let rect = CGRect(x: originX, y: index * tileHeightPx, width: widthPx, height: tileHeightPx)
     page.draw(rect: rect, in: context, fillsBackground: !isBackgroundFilled)
   }
 
