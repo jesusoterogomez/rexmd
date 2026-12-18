@@ -84,4 +84,27 @@ import Testing
     let style = paragraphStyle(of: "<p>", in: builtText(html + "\n"))
     #expect(style?.lineBreakMode == .byWordWrapping || style?.lineBreakMode == .byCharWrapping)
   }
+
+  @Test func deepNestingLeavesAtLeastHalfTheColumnForText() {
+    let half = typography.contentWidth / 2
+    for markdown in [
+      String(repeating: "> ", count: 60) + "deep\n", String(repeating: "* ", count: 60) + "deep\n",
+      String(repeating: "1. ", count: 60) + "deep\n", (0..<60).map { String(repeating: "  ", count: $0) + "- l\($0)\n" }.joined(),
+    ] {
+      let style = paragraphStyle(of: markdown.hasSuffix("deep\n") ? "deep" : "l59", in: builtText(markdown))
+      #expect((style?.headIndent ?? .infinity) <= half, "\(markdown.prefix(12))")
+    }
+  }
+
+  @Test func deeplyNestedListMarkersStayLeftOfTheirText() throws {
+    let page = page(String(repeating: "* ", count: 40) + "deep\n")
+    let text = try #require(bounds(of: "deep", in: page))
+    var markers: [CGFloat] = []
+    page.storage.enumerateAttribute(.blockDecorations, in: NSRange(location: 0, length: page.storage.length)) { value, _, _ in
+      for decoration in (value as? BlockDecorations)?.decorations ?? [] {
+        if case .listMarker(let marker) = decoration.style { markers.append(decoration.indent + marker.size) }
+      }
+    }
+    #expect(!markers.isEmpty && markers.allSatisfy { $0 <= text.minX })
+  }
 }

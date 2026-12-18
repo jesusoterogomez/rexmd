@@ -445,21 +445,34 @@ struct AttributedBuilder: PageTextBuilder {
     return DisplayText.code(String(result))
   }
 
+  /// The most nesting indents a block's text: half the column, so text deep in quotes and lists keeps at least half the
+  /// column however deep they go. Past it, a nested quote's bar and a nested list's markers stay where the level above
+  /// put its own.
+  private var maximumIndent: CGFloat { (typography.contentWidth / 2).rounded(.down) }
+
+  /// The left edge of a block that indents its content by `step`, nested at `indent`: `indent`, or less when the
+  /// content would pass `maximumIndent`.
+  private func nestedEdge(_ indent: CGFloat, step: CGFloat) -> CGFloat {
+    max(0, min(indent, maximumIndent - step))
+  }
+
   private mutating func appendQuote(_ blocks: [Block], _ context: Context) {
     flushMarker(context)
     let block = beginDecoratedBlock(padding: 0)
+    let edge = nestedEdge(context.indent, step: typography.quoteIndent)
     var inner = context
-    inner.indent += typography.quoteIndent
+    inner.indent = edge + typography.quoteIndent
     inner.color = theme.muted
     for child in blocks { appendBlock(child, inner) }
-    finishDecoratedBlock(block, style: .quoteBar(theme.border.cgColor), padding: 0, indent: context.indent)
+    finishDecoratedBlock(block, style: .quoteBar(theme.border.cgColor), padding: 0, indent: edge)
   }
 
   private mutating func appendAlert(_ kind: AlertKind, blocks: [Block], lines: LineRange, _ context: Context) {
     flushMarker(context)
     let block = beginDecoratedBlock(padding: typography.alertPaddingY)
+    let edge = nestedEdge(context.indent, step: typography.quoteIndent)
     var inner = context
-    inner.indent += typography.quoteIndent
+    inner.indent = edge + typography.quoteIndent
     inner.color = theme.foreground
     let titleStyle = TextStyle(size: context.textSize, color: theme.alertTitleColor(for: kind), bold: true)
     let start = output.length
@@ -469,7 +482,7 @@ struct AttributedBuilder: PageTextBuilder {
     for child in blocks { appendBlock(child, inner) }
     finishDecoratedBlock(
       block, style: .alert(bar: theme.color(for: kind).cgColor, tint: theme.alertTint(for: kind).cgColor),
-      padding: typography.alertPaddingY, indent: context.indent)
+      padding: typography.alertPaddingY, indent: edge)
   }
 
   /// Items with their markers in a column left of the text: the column starts `listMarkerInset` in from the margin
@@ -478,12 +491,13 @@ struct AttributedBuilder: PageTextBuilder {
   private mutating func appendList(ordered: Bool, start: Int, items: [ListItem], _ context: Context) {
     flushMarker(context)
     let markerStyle = TextStyle(size: context.textSize, color: theme.muted)
-    let markerX = context.indent + (context.listDepth == 0 ? typography.listMarkerInset : 0)
     var column = typography.listMarkerColumn
     if ordered {
       let widest = NSAttributedString(string: "\(start + max(0, items.count - 1)).", attributes: attributes(markerStyle))
       column = max(column, (widest.size().width + typography.listMarkerGap).rounded(.up))
     }
+    let markerX = nestedEdge(
+      context.indent + (context.listDepth == 0 ? typography.listMarkerInset : 0), step: column)
     var inner = context
     inner.indent = markerX + column
     inner.gap = typography.listGap
