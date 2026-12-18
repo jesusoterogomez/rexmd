@@ -65,6 +65,20 @@ import Testing
 
   // MARK: Blocks
 
+  @Test func aTableCellWithABreakTagIsTallEnoughForBothLines() throws {
+    let page = page("| h |\n|---|\n| a<br>b |\n")
+    var table: TableAttachmentCell?
+    page.storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: page.storage.length)) { value, _, _ in
+      if let cell = (value as? NSTextAttachment)?.attachmentCell as? TableAttachmentCell { table = cell }
+    }
+    let cell = try #require(table)
+    let text = cell.cells[1][0]
+    let needed = text.boundingRect(
+      with: CGSize(width: 10_000, height: 10_000), options: [.usesLineFragmentOrigin, .usesFontLeading]
+    ).height
+    #expect(cell.rowHeights[1] - 2 * typography.tableCellPaddingY >= needed.rounded(.up))
+  }
+
   @Test func rawHTMLBlockLinesWrapInsteadOfRunningPastTheColumn() {
     let html = "<p><img src=\"" + String(repeating: "a", count: 300) + "\" alt=\"logo\"></p>"
     let style = paragraphStyle(of: "<p>", in: builtText(html + "\n"))

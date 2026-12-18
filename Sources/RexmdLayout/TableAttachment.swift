@@ -38,7 +38,7 @@ final class TableAttachmentCell: NSTextAttachmentCell {
   /// Each column's text width, without padding.
   private let textWidths: [CGFloat]
   /// Each row's height, with padding and without grid lines.
-  private let rowHeights: [CGFloat]
+  let rowHeights: [CGFloat]
   private let size: CGSize
 
   /// `header` has one cell per column; a row with fewer cells is filled with empty ones and extra cells are
@@ -54,8 +54,11 @@ final class TableAttachmentCell: NSTextAttachmentCell {
     let grid = ([header] + rows).map { row in
       (0..<columns).map { $0 < row.count ? row[$0] : NSAttributedString() }
     }
-    // Measured before alignment, which needs a bounded width to place text.
-    let oneLine = grid.map { row in row.map { Self.measure($0, width: .greatestFiniteMagnitude) } }
+    // Measured left-aligned, as alignment needs a bounded width to place text, but with the line spacing, so a cell
+    // broken by `<br>` is as tall as its lines drawn.
+    let oneLine = grid.map { row in
+      row.map { Self.measure(Self.aligned($0, .left, lineSpacing: style.lineSpacing), width: .greatestFiniteMagnitude) }
+    }
     cells = grid.map { row in
       row.enumerated().map { column, text in
         Self.aligned(text, column < alignments.count ? alignments[column] : .left, lineSpacing: style.lineSpacing)
