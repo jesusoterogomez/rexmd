@@ -87,7 +87,8 @@ import RexmdTerminal
   var diagramFling: DiagramFlingState?
   /// Input logged for diagnosis when `REXMD_INPUT_TRACE=1` (InputTrace.swift).
   let inputTrace = InputTrace.fromEnvironment()
-  /// Rex's sidebar swipe, paused while the pointer is over the pane, and the pointer as it sees it (SwipeGuard.swift).
+  /// Rex's sidebar swipe, paused while the pointer is over a diagram, a code block that scrolls sideways or the diagram
+  /// viewer, and the pointer as it sees it (SwipeGuard.swift).
   let swipeGuard = SwipeGuard.fromEnvironment()
   var swipePointer = SwipeGuardPointer()
   var rexIsFrontmost = true
@@ -1189,6 +1190,7 @@ import RexmdTerminal
 
   private func receive(_ event: NativeScrollEvent) {
     let t = monotonicSeconds()
+    noteSwipeGesture(event, at: t)
     // The diagram viewer pans with the trackpad; the page behind it stays put.
     if diagramViewer != nil { return receiveDiagramViewerNative(event, at: t) }
     // A sideways gesture over a wide code block scrolls it; the rest, even 0, goes to the scroll model with the phases.

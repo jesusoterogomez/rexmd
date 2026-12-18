@@ -284,10 +284,10 @@ final class RexSidebarSwipeRunner: Sendable {
 /// `rexmd swipe-watchdog`: a small process, detached from the pane, that ends a pause its owner can no longer end (a
 /// pane killed outright, a viewer frozen). One runs at a time, held by `swipe-watchdog.lock`. It wakes once every
 /// `SwipeGuardTiming.watchdogSeconds`; when the owner is gone or its lease has run out it turns the swipe back on,
-/// deletes the record and exits. It exits as soon as there is no record. When Rex has quit with the swipe off, it stays,
-/// only looking every few seconds whether Rex runs again (never launching it), and switches once Rex is back
-/// (`SwipeWatchdogPlan`). When Rex runs but cannot be reached, or after a day without Rex, it exits and leaves the record
-/// for the next viewer to start, or `rexmd doctor`.
+/// deletes the record and exits. It exits as soon as there is no record. When Rex has quit with the swipe off, it
+/// stays, only looking every few seconds whether Rex runs again (never launching it), and switches once Rex is back
+/// (`SwipeWatchdogPlan`). When Rex runs but cannot be reached, or after a day without Rex, it exits and leaves the
+/// record for the next viewer to start, or `rexmd doctor`.
 public enum SwipeWatchdog {
   /// The hidden subcommand that runs it.
   public static let command = "swipe-watchdog"

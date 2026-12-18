@@ -2,8 +2,9 @@ import Foundation
 
 // The swipe guard: Rex's "Sidebar Swipe Gesture" (a two-finger sideways swipe shows or hides its sidebar) is acted on
 // by Rex before rexmd sees the gesture, so sideways scrolling in a rexmd pane would toggle the sidebar. While the
-// pointer is over a rexmd pane the guard turns the gesture off, and turns it back on when the pointer leaves. It acts
-// only when the user's setting is plain `swipe`.
+// pointer is over a diagram or a code block that scrolls sideways in a rexmd pane, or over a pane showing the diagram
+// viewer, the guard turns the gesture off, and turns it back on when the pointer leaves. It acts only when the user's
+// setting is plain `swipe`.
 //
 // Several rexmd panes share one record, `swipe-guard.json` in the support directory: the user's setting before the
 // guard turned it off, the pane (process id) that owns the pause, and when that pane last confirmed the pointer was
@@ -162,8 +163,8 @@ public func swipeGuardStep(
 /// While a pause is held it looks again every `interval`. A pause that could not be ended because Rex is not running is
 /// waited out: the watchdog looks whether Rex runs every `rexPollSeconds`, for up to `rexWaitSeconds`. Once Rex is back
 /// it is given `rexSettleSeconds`, then tried with a growing backoff for up to `rexReconnectSeconds`. A switch that
-/// fails while Rex runs and was never missed stops it at once, as does giving up: the record stays for the next viewer to
-/// start, or `rexmd doctor`.
+/// fails while Rex runs and was never missed stops it at once, as does giving up: the record stays for the next viewer
+/// to start, or `rexmd doctor`.
 public struct SwipeWatchdogPlan: Equatable, Sendable {
   public enum Next: Equatable, Sendable {
     case stop

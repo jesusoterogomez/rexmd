@@ -142,6 +142,8 @@ private let flowchart = """
     #expect(page.isDiagram(block) && page.codeBlockText(block) == nil)
     #expect(page.scrollableCodeBlock(atX: Double(centre), y: Double(rows.lowerBound + 10)) == nil)
     #expect(page.codeBlockBox(block) == CGRect(x: left.lowerBound, y: rows.lowerBound, width: 400, height: 200))
+    // A diagram that fits is a swipe target all the same: a click opens it in the diagram viewer.
+    #expect(page.swipeTargetRects(fromY: 0, toY: Double(page.heightPx)) == [page.codeBlockBox(block)!])
   }
 
   @Test func aWideDiagramKeepsItsNaturalSizeAndScrollsSidewaysInTheColumn() async throws {

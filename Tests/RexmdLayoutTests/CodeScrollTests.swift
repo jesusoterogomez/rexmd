@@ -51,6 +51,32 @@ import Testing
     #expect(page.scrollableCodeBlock(atX: intro.x, y: intro.y) == nil)
   }
 
+  @Test func onlyABlockThatScrollsSidewaysIsASwipeTarget() throws {
+    let page = preview()
+    let wide = try #require(page.codeBlockBox(0))
+    #expect(page.swipeTargetRects(fromY: 0, toY: Double(page.heightPx)) == [wide])
+    // Only blocks across the asked band are looked at.
+    #expect(page.swipeTargetRects(fromY: Double(wide.minY) - 20, toY: Double(wide.minY) + 1) == [wide])
+    #expect(page.swipeTargetRects(fromY: Double(wide.maxY) + 1, toY: Double(page.heightPx)).isEmpty)
+    #expect(page.swipeTargetRects(fromY: 0, toY: Double(wide.minY) - 1).isEmpty)
+    // The raw page's lines wrap: nothing there scrolls sideways.
+    let raw = Page(
+      raw: parseMarkdown(Data(Self.markdown.utf8)), theme: .fallbackDark,
+      metrics: LayoutMetrics(widthPx: 1200, scale: 2, zoom: 1))
+    raw.ensureLayout(throughY: .infinity)
+    #expect(raw.swipeTargetRects(fromY: 0, toY: Double(raw.heightPx)).isEmpty)
+  }
+
+  @Test func swipeTargetsAreFoundAmongManyBlocks() throws {
+    let blocks = (0..<40).map { $0 % 3 == 0 ? "```\n\(Self.longLine)\n```" : "```\nfits \($0)\n```" }
+    let page = preview("Intro\n\n" + blocks.joined(separator: "\n\nText between.\n\n") + "\n\nEnd")
+    let wide = (0..<40).filter { $0 % 3 == 0 }.compactMap { page.codeBlockBox($0) }
+    #expect(wide.count == 14)
+    #expect(page.swipeTargetRects(fromY: 0, toY: Double(page.heightPx)) == wide)
+    let middle = wide[7]
+    #expect(page.swipeTargetRects(fromY: Double(middle.minY), toY: Double(middle.maxY)) == [middle])
+  }
+
   @Test func theMeasuredWidthMatchesTheLaidOutLine() {
     let page = preview()
     let long = range(of: Self.longLine, in: page)

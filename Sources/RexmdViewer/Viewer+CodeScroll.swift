@@ -40,10 +40,8 @@ public func pointerInsidePane(
   at screen: CGPoint, reportedScreen: CGPoint?, reportedPane: (x: Int, y: Int)?, paneWidthPx: Int, paneHeightPx: Int,
   scale: Double
 ) -> Bool {
-  guard let reportedScreen, let reportedPane, scale > 0 else { return false }
-  let left = reportedScreen.x - Double(reportedPane.x) / scale
-  let top = reportedScreen.y + Double(reportedPane.y) / scale
-  let x = (screen.x - left) * scale, y = (top - screen.y) * scale
+  guard let (x, y) = panePosition(at: screen, reportedScreen: reportedScreen, reportedPane: reportedPane, scale: scale)
+  else { return false }
   return x >= 0 && y >= 0 && x < Double(paneWidthPx) && y < Double(paneHeightPx)
 }
 

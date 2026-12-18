@@ -3,7 +3,8 @@ import Foundation
 import RexmdSetup
 import os
 
-/// Pauses Rex's sidebar swipe while the pointer is over this pane (see `SwipeGuardStore` and swipeGuardStep): Rex acts
+/// Pauses Rex's sidebar swipe while the pointer is over a diagram or a code block that scrolls sideways in this pane,
+/// or over the pane while the diagram viewer is open (see `SwipeScope`, `SwipeGuardStore` and swipeGuardStep): Rex acts
 /// on a two-finger sideways swipe before rexmd sees it, so sideways scrolling would show or hide Rex's sidebar.
 ///
 /// Every switch runs on the guard's own queue, never on the frame thread. One runs at a time and the latest ask wins:
@@ -104,6 +105,8 @@ struct SwipeGuardPointer {
   /// What was last asked of the guard (nil before the first ask), and when.
   var requested: Bool?
   var requestedAt = -Double.infinity
+  /// Where in the pane the pause applies, and the grace and gesture that keep it (SwipeScope.swift).
+  var scope = SwipeScope()
 }
 
 /// What to ask of the guard this frame: `true` for the pause (or its renewal, once every
@@ -146,20 +149,37 @@ extension Viewer {
     swipePointer.screen = NSEvent.mouseLocation
   }
 
+  /// A trackpad event from the system-wide monitor: a gesture that begins while the pause is asked for holds it until
+  /// the gesture and its momentum end.
+  func noteSwipeGesture(_ event: NativeScrollEvent, at t: Double) {
+    swipePointer.scope.gesture.note(
+      phase: event.phase, momentum: event.momentum, paused: swipePointer.requested == true, at: t)
+  }
+
   /// Once a frame: the pointer has left once the system pointer is outside the pane, placed on screen by the latest
   /// report (`pointerInsidePane`, as the bar's and the links' hover use); then, or with another app in front, the pause
-  /// ends. While the pointer stays, the pause's lease is renewed.
+  /// ends at once. Over the pane it is wanted only near a diagram or a code block that scrolls sideways, or while the
+  /// diagram viewer is open (`SwipeScope`), looked at again each frame, so a page that scrolls, reloads or is laid out
+  /// again under a still pointer counts too. While it is wanted, its lease is renewed.
   func stepSwipeGuard(at t: Double) {
+    let mouse = NSEvent.mouseLocation
     if swipePointer.isOver {
       let pane = geometry?.pane
       swipePointer.isOver =
         pane.map {
           pointerInsidePane(
-            at: NSEvent.mouseLocation, reportedScreen: swipePointer.screen, reportedPane: swipePointer.pane,
+            at: mouse, reportedScreen: swipePointer.screen, reportedPane: swipePointer.pane,
             paneWidthPx: $0.widthPx, paneHeightPx: $0.heightPx, scale: scale)
         } ?? false
     }
-    let wanted = swipePointer.isOver && rexIsFrontmost
+    let inPane = swipePointer.isOver && rexIsFrontmost
+    // About half a text row around each target, so the switch is under way before the pointer gets there.
+    let margin = Double(geometry?.cellHeightPx ?? 0) / 2
+    let pointer = inPane ? swipePagePoint(at: mouse) : nil
+    let targets = pointer.flatMap { activePage?.swipeTargetRects(fromY: $0.y - margin, toY: $0.y + margin) } ?? []
+    let wanted = swipePointer.scope.wanted(
+      inPane: inPane, pointer: pointer, targets: targets, marginPx: margin, viewerOpen: diagramViewer != nil,
+      grabbing: diagramGrab != nil, at: t)
     guard
       let ask = swipeGuardRequest(
         wanted: wanted, requested: swipePointer.requested, requestedAt: swipePointer.requestedAt, now: t)
@@ -167,5 +187,19 @@ extension Viewer {
     swipePointer.requested = ask
     swipePointer.requestedAt = t
     swipeGuard.request(inside: ask)
+  }
+
+  /// The shown page's point under the system pointer, at `mouse` on screen, placed in the pane by the latest report;
+  /// nil over the bar or the find panel, and while no page shows.
+  private func swipePagePoint(at mouse: CGPoint) -> CGPoint? {
+    guard isShowingPage,
+      let (x, y) = panePosition(
+        at: mouse, reportedScreen: swipePointer.screen, reportedPane: swipePointer.pane, scale: scale)
+    else { return nil }
+    let paneX = Int(x.rounded(.down)), paneY = Int(y.rounded(.down))
+    guard findPanelLayout?.target(atX: paneX, y: paneY) == nil, let point = pagePoint(x: paneX, y: paneY) else {
+      return nil
+    }
+    return CGPoint(x: point.x, y: point.y)
   }
 }
