@@ -35,14 +35,29 @@ struct PageCodeBlock {
   var text: String
 }
 
-/// A code block's box on the page, which scrolls sideways when its widest line does not fit (Page+CodeScroll.swift).
+/// A code block's box on the page, which scrolls sideways when its widest line does not fit (Page+CodeScroll.swift). A
+/// drawn Mermaid diagram has a box too, so that one wider than the column scrolls sideways the same way.
 struct PageCodeBox {
-  /// The box's decoration: its characters (every line of the code, each with its newline) and its left edge.
+  /// The box's decoration: its characters (every line of the code, each with its newline; for a diagram, its picture
+  /// and the newline after it) and its left edge.
   var decoration: BlockDecoration
-  /// The width of the code's widest line, measured when built, so a box's scroll range needs no layout.
+  /// The width of the code's widest line, or of the diagram's picture, measured when built, so a box's scroll range
+  /// needs no layout.
   var textWidth: CGFloat
+  /// Set for a drawn Mermaid diagram.
+  var diagram: PageDiagram?
 
   var characters: NSRange { decoration.range }
+}
+
+/// A drawn Mermaid diagram on the page.
+struct PageDiagram {
+  /// What it was drawn from, and at which scale: the page's device pixels per point.
+  var key: DiagramKey
+  /// Its natural size in points.
+  var naturalSize: CGSize
+  /// Its number among the document's Mermaid blocks, drawn or not, in document order (`MermaidDiagram.sources`).
+  var ordinal: Int
 }
 
 /// Text built since the previous batch, with the spans, links and attachments in it. Ranges and characters count
@@ -85,6 +100,8 @@ struct AttributedBuilder: PageTextBuilder {
   private var unhighlightedCode: [PageCodeBlock] = []
   private var codeBoxes: [PageCodeBox] = []
   private var pendingDiagrams: [DiagramKey] = []
+  /// Mermaid blocks built so far, drawn or not.
+  private var diagramCount = 0
   /// The width of one printable ASCII character in code, measured once.
   private var codeAdvance: CGFloat?
   /// Paragraphs of the top-level block being built, with ranges in `output`.
@@ -303,25 +320,36 @@ struct AttributedBuilder: PageTextBuilder {
     if let decoration { codeBoxes.append(PageCodeBox(decoration: decoration, textWidth: textWidth)) }
   }
 
-  /// A Mermaid diagram: once drawn, its picture, centred in the column and scaled down to fit it; until then its code,
-  /// as a code block, and recorded in `pendingDiagrams`; when it cannot be drawn, its code with a one-line note under it
-  /// saying why.
+  /// A Mermaid diagram: once drawn, its picture at its natural size, centred in the column when it fits and otherwise
+  /// at the column's left edge, cut off at its right edge and scrolling sideways in a box of its own as a wide code
+  /// block does; until then its code, as a code block, and recorded in `pendingDiagrams`; when it cannot be drawn, its
+  /// code with a one-line note under it saying why.
   private mutating func appendDiagram(_ text: String, lines: LineRange, _ context: Context, diagrams: DiagramStore) {
     let key = DiagramKey(source: text, colors: DiagramColors(theme), scale: typography.px(1))
+    let ordinal = diagramCount
+    diagramCount += 1
     let result = diagrams.result(for: key)
     if case .image(let image, let natural) = result {
       flushMarker(context)
       let style = TextStyle(size: context.textSize, color: context.color)
       let start = output.length
       var spec = beginParagraph(context)
-      spec.isCentred = true
-      let size = ImageAttachmentCell.displaySize(
-        natural: natural, pixelsPerPoint: typography.px(1), maximumWidth: typography.contentWidth - context.indent)
+      let size = MermaidDiagram.displaySize(
+        natural: natural, pixelsPerPoint: typography.px(1),
+        bitmap: CGSize(width: image.width, height: image.height))
+      let column = typography.contentWidth - context.indent
+      // A picture wider than the column starts at its left edge and runs past its right one, as a long code line does.
+      if size.width <= column { spec.isCentred = true } else { spec.clips = true }
       let picture = SendableImage(image)
       let cell = ImageAttachmentCell(
         size: size, placeholder: theme.codeBackground.cgColor, alt: NSAttributedString(), decode: { picture.image })
       appendAttachment(cell, style)
       endParagraph(start: start, spec: spec, newlineStyle: style, lines: lines)
+      let characters = NSRange(location: offset + start, length: output.length - start)
+      codeBoxes.append(
+        PageCodeBox(
+          decoration: BlockDecoration(style: .diagram, range: characters, indent: context.indent, topInset: 0, bottomInset: 0),
+          textWidth: size.width, diagram: PageDiagram(key: key, naturalSize: natural, ordinal: ordinal)))
       return
     }
     // No language: highlight.js has no Mermaid grammar.

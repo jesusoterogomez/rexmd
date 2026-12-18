@@ -97,7 +97,8 @@ public final class Page {
   /// Called on the main queue when tokens for one of the page's code blocks have arrived; call
   /// `applyPendingHighlights()` then and redraw the rects it returns.
   public var onHighlightsReady: (@MainActor () -> Void)?
-  /// Every built code block's box, in page order (Page+CodeScroll.swift).
+  /// Every built code block's box, and every drawn Mermaid diagram's, in page order (Page+CodeScroll.swift). A "code
+  /// block" in the sideways-scrolling API counts diagrams too.
   var codeBoxes: [PageCodeBox] = []
   /// How far each code block is scrolled sideways, by its number in page order, in points of the layout (device pixels
   /// over scale times zoom), so a page at another zoom shows the same columns. May exceed a box's scroll range after a
@@ -117,7 +118,7 @@ public final class Page {
   public var onImagesReady: (@MainActor () -> Void)?
 
   /// Rendered Mermaid diagrams; `nil` for the raw page, and for a preview made without them.
-  private let diagrams: DiagramStore?
+  let diagrams: DiagramStore?
   /// Whether `onDiagramsReady` is due on the main queue.
   private var isDiagramCallScheduled = false
   /// Mermaid diagrams shown as code while they are drawn, still waiting.
@@ -519,7 +520,7 @@ public final class Page {
 
   /// The page rect an image at `character` is drawn in: its cell sits on the baseline of its line, and its origin is
   /// rounded to whole pixels as the cell rounds it when drawing.
-  private func imageRect(at character: Int) -> CGRect? {
+  func imageRect(at character: Int) -> CGRect? {
     guard let cell = layoutManager.textStorage?.attribute(.attachment, at: character, effectiveRange: nil)
       .flatMap({ ($0 as? NSTextAttachment)?.attachmentCell as? ImageAttachmentCell })
     else { return nil }

@@ -72,9 +72,11 @@ extension Page {
     }
   }
 
-  /// Block `index`'s code, as shown: its lines, each with its newline.
+  /// Block `index`'s code, as shown: its lines, each with its newline. For a diagram, its source after a mark no code
+  /// starts with, so its offset is kept apart from a code block's with the same text.
   func codeText(_ index: Int) -> String {
-    (storage.string as NSString).substring(with: codeBoxes[index].characters)
+    if let diagram = codeBoxes[index].diagram { return "\u{0}mermaid\u{0}" + diagram.key.source }
+    return (storage.string as NSString).substring(with: codeBoxes[index].characters)
   }
 
   /// `offset` held to `0...range`.
@@ -110,10 +112,11 @@ extension Page {
   }
 
   /// The x range, from the text container's left edge, in which a box's code shows: from its left padding to its right
-  /// padding.
+  /// padding. A diagram, which has no padding, shows across the column.
   func codeClip(of box: PageCodeBox) -> (minX: CGFloat, maxX: CGFloat) {
-    let minX = box.decoration.indent + typography.codePaddingX
-    return (minX, max(minX, container.size.width - typography.codePaddingX))
+    let padding = box.diagram == nil ? typography.codePaddingX : 0
+    let minX = box.decoration.indent + padding
+    return (minX, max(minX, container.size.width - padding))
   }
 
   /// How far a box scrolls: its widest line's overhang past the right padding, in whole pixels; 0 when it fits.
@@ -131,10 +134,12 @@ extension Page {
   /// Box `index`'s offset in whole device pixels, as drawn.
   func codeOffsetPx(_ index: Int) -> CGFloat { codeOffsetExact(index).rounded() }
 
-  /// Box `index`'s outline as a page rect, across its laid-out part; nil when none of it is laid out.
+  /// Box `index`'s outline as a page rect, across its laid-out part; nil when none of it is laid out. A diagram's box is
+  /// its picture, cut to the column.
   func codeBoxRect(_ index: Int) -> CGRect? {
     let box = codeBoxes[index]
     guard box.characters.location < laidCharacters else { return nil }
+    if box.diagram != nil { return diagramBoxRect(box) }
     let extent = layoutManager.verticalExtent(of: box.decoration)
     let top = (textTop + extent.top).rounded(.down), bottom = (textTop + (extent.bottom ?? laidHeight)).rounded(.up)
     let minX = (typography.contentX + box.decoration.indent).rounded(.down)
@@ -142,15 +147,32 @@ extension Page {
     return CGRect(x: minX, y: top, width: maxX - minX, height: max(0, bottom - top))
   }
 
+  /// A diagram's picture as a page rect, as it sits unscrolled, cut to the column; nil while it is not laid out.
+  func diagramBoxRect(_ box: PageCodeBox) -> CGRect? {
+    guard box.characters.location < laidCharacters, let picture = imageRect(at: box.characters.location) else {
+      return nil
+    }
+    let minX = max(picture.minX, (typography.contentX + box.decoration.indent).rounded(.down))
+    let maxX = min(picture.maxX, (typography.contentX + container.size.width).rounded(.up))
+    return CGRect(x: minX, y: picture.minY, width: max(0, maxX - minX), height: picture.height)
+  }
+
   /// The page rect of box `index`'s sideways indicator track: a thin band inside the box near its bottom edge, across the
   /// code's column. Nil while the box's end is not laid out.
   func codeIndicatorTrack(_ index: Int) -> CGRect? {
     let box = codeBoxes[index]
-    guard box.characters.location < laidCharacters, let bottom = layoutManager.verticalExtent(of: box.decoration).bottom
-    else { return nil }
+    guard box.characters.location < laidCharacters else { return nil }
+    let bottom: CGFloat
+    if box.diagram != nil {
+      guard let picture = diagramBoxRect(box) else { return nil }
+      bottom = picture.maxY
+    } else {
+      guard let end = layoutManager.verticalExtent(of: box.decoration).bottom else { return nil }
+      bottom = (textTop + end).rounded()
+    }
     let clip = codeClip(of: box)
     let thickness = max(1, typography.px(3).rounded()), inset = typography.px(3).rounded()
-    let y = (textTop + bottom).rounded() - inset - thickness
+    let y = bottom - inset - thickness
     let minX = (typography.contentX + clip.minX).rounded(), maxX = (typography.contentX + clip.maxX).rounded()
     return CGRect(x: minX, y: y, width: max(0, maxX - minX), height: thickness)
   }

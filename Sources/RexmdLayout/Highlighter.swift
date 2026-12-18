@@ -4,8 +4,8 @@ import os
 
 /// Stands for whoever asked for a highlight or a diagram, such as a page. A request carries a weak reference to it, and
 /// a queued request whose owners are all gone is dropped before it is highlighted or drawn.
-final class HighlightOwner: Sendable {
-  init() {}
+public final class HighlightOwner: Sendable {
+  public init() {}
 }
 
 /// Syntax-highlighting results for code blocks, by language and code text.

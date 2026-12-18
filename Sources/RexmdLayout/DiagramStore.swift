@@ -41,6 +41,12 @@ import Foundation
   private var isUnavailable = false
   private var cache: [DiagramKey: (result: DiagramResult, lastUse: UInt64)] = [:]
   private var cachedBytes = 0
+  /// Results drawn only for the diagram viewer (`requestPicture`), oldest first, kept apart from `cache` so that a
+  /// zoomed diagram never pushes a page's diagrams out; at most `viewerCacheCount`.
+  private var viewerCache: [(key: DiagramKey, result: DiagramResult)] = []
+  /// Keys waiting to be drawn that only the viewer asked for.
+  private var viewerOnly: Set<DiagramKey> = []
+  static let viewerCacheCount = 4
   private var clock: UInt64 = 0
   private var waiting: [DiagramKey: [Waiter]] = [:]
   /// Keys to draw, oldest first.
@@ -74,7 +80,7 @@ import Foundation
   /// The result for `key`, or `nil` while it is not known: not drawn yet, or dropped from the cache.
   func result(for key: DiagramKey) -> DiagramResult? {
     if isUnavailable { return .unavailable }
-    guard let index = cache.index(forKey: key) else { return nil }
+    guard let index = cache.index(forKey: key) else { return viewerCache.last { $0.key == key }?.result }
     clock += 1
     cache.values[index].lastUse = clock
     return cache.values[index].result
@@ -82,21 +88,46 @@ import Foundation
 
   /// Draws `key`'s diagram unless it is known or on its way, and calls `onReady` on the main queue once its result is
   /// known. When every owner waiting for it is gone before it is drawn, it is not drawn and their `onReady` is not
-  /// called.
-  func request(_ key: DiagramKey, owner: HighlightOwner?, onReady: @escaping @MainActor () -> Void) {
+  /// called. A result only the viewer asked for (`forViewer`) is kept with the viewer's few.
+  func request(
+    _ key: DiagramKey, owner: HighlightOwner?, forViewer: Bool = false, onReady: @escaping @MainActor () -> Void
+  ) {
     if result(for: key) != nil {
       DispatchQueue.main.async { MainActor.assumeIsolated { onReady() } }
       return
     }
     let waiter = Waiter(owner: owner, hasOwner: owner != nil, onReady: onReady)
+    if !forViewer { viewerOnly.remove(key) }
     if waiting[key] != nil {
       waiting[key]?.append(waiter)
       return
     }
+    if forViewer { viewerOnly.insert(key) }
     waiting[key] = [waiter]
     queued.append(key)
     releasesWhenIdle = false
     renderNext()
+  }
+
+  // MARK: The diagram viewer
+
+  /// `source` drawn in `theme`'s colours at `scale` device pixels per point, when it is kept; nil while it is not drawn
+  /// or could not be.
+  public func picture(source: String, theme: Theme, scale: CGFloat) -> CGImage? {
+    guard case .image(let image, _) = result(for: DiagramKey(source: source, colors: DiagramColors(theme), scale: scale))
+    else { return nil }
+    return image
+  }
+
+  /// Draws `source` in `theme`'s colours at `scale` for the diagram viewer, unless it is kept or on its way, and calls
+  /// `onReady` on the main queue once its result is known (`picture` then has it, unless it failed). Dropped, with no
+  /// call, when `owner` is gone before its turn. Kept apart from the pages' diagrams, the latest few only.
+  public func requestPicture(
+    source: String, theme: Theme, scale: CGFloat, owner: HighlightOwner, onReady: @escaping @MainActor () -> Void
+  ) {
+    request(
+      DiagramKey(source: source, colors: DiagramColors(theme), scale: scale), owner: owner, forViewer: true,
+      onReady: onReady)
   }
 
   /// Lets the renderer go now if it is idle, or once it is.
@@ -114,6 +145,7 @@ import Foundation
     while let key = queued.first, !(waiting[key]?.contains(where: \.isAlive) ?? false) {
       queued.removeFirst()
       waiting[key] = nil
+      viewerOnly.remove(key)
     }
     guard let key = queued.first else {
       if releasesWhenIdle {
@@ -149,6 +181,12 @@ import Foundation
   }
 
   private func insert(_ result: DiagramResult, for key: DiagramKey) {
+    if viewerOnly.remove(key) != nil {
+      viewerCache.removeAll { $0.key == key }
+      viewerCache.append((key, result))
+      if viewerCache.count > Self.viewerCacheCount { viewerCache.removeFirst(viewerCache.count - Self.viewerCacheCount) }
+      return
+    }
     clock += 1
     if let old = cache[key] { cachedBytes -= old.result.byteCount }
     cache[key] = (result, clock)

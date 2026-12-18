@@ -16,6 +16,9 @@ import UniformTypeIdentifiers
   var size = CGSize(width: 200, height: 100)
   var error = "Error at line 2, column 6: Expected a node id\n2 |  A-->\n  |      ^"
   static let fill = RGB(r: 250, g: 20, b: 140)
+  /// The colour of the picture's rightmost `edgePx` pixels, so a test can tell which part of a wide one shows.
+  nonisolated static let edge = RGB(r: 20, g: 200, b: 90)
+  nonisolated static let edgePx = 40
 
   func render(
     source: String, colors: DiagramColors, scale: CGFloat, completion: @escaping @MainActor (DiagramResult) -> Void
@@ -29,12 +32,15 @@ import UniformTypeIdentifiers
   }
 }
 
+/// A picture in `color`, its rightmost `FakeRenderer.edgePx` pixels in `FakeRenderer.edge`.
 private func solidImage(width: Int, height: Int, _ color: RGB) -> CGImage {
   let context = CGContext(
     data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
     space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
   context.setFillColor(color.cgColor)
   context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+  context.setFillColor(FakeRenderer.edge.cgColor)
+  context.fill(CGRect(x: width - FakeRenderer.edgePx, y: 0, width: FakeRenderer.edgePx, height: height))
   return context.makeImage()!
 }
 
@@ -124,23 +130,109 @@ private let flowchart = """
     // 200 x 100 points at scale 2.
     let rows = try #require(rows(of: FakeRenderer.fill, in: ctx))
     #expect(rows.count == 200)
-    let columns = try #require(columns(of: FakeRenderer.fill, in: ctx, rows: rows.lowerBound..<rows.upperBound))
-    #expect(columns.count == 400)
+    let band = rows.lowerBound..<rows.upperBound
+    let left = try #require(columns(of: FakeRenderer.fill, in: ctx, rows: band))
+    let right = try #require(columns(of: FakeRenderer.edge, in: ctx, rows: band))
+    #expect(right.upperBound - left.lowerBound + 1 == 400)
     let typography = Typography(metrics: LayoutMetrics(widthPx: 1200, scale: 2, zoom: 1))
     let centre = typography.contentX + typography.contentWidth / 2
-    #expect(abs(CGFloat(columns.lowerBound + columns.upperBound + 1) / 2 - centre) <= 1)
+    #expect(abs(CGFloat(left.lowerBound + right.upperBound + 1) / 2 - centre) <= 1)
+    // It fits, so it does not scroll; it is a diagram block with no code to copy.
+    let block = try #require(page.diagramBlock(atX: Double(centre), y: Double(rows.lowerBound + 10)))
+    #expect(page.isDiagram(block) && page.codeBlockText(block) == nil)
+    #expect(page.scrollableCodeBlock(atX: Double(centre), y: Double(rows.lowerBound + 10)) == nil)
+    #expect(page.codeBlockBox(block) == CGRect(x: left.lowerBound, y: rows.lowerBound, width: 400, height: 200))
   }
 
-  @Test func aWideDiagramIsScaledDownToTheColumn() async throws {
+  @Test func aWideDiagramKeepsItsNaturalSizeAndScrollsSidewaysInTheColumn() async throws {
     let renderer = FakeRenderer()
-    renderer.size = CGSize(width: 2_000, height: 400)
+    renderer.size = CGSize(width: 2_000, height: 100)
     let store = DiagramStore { renderer }
     await waitForDiagrams(diagramPage(flowchart, diagrams: store))
     let page = diagramPage(flowchart, diagrams: store)
     let typography = Typography(metrics: LayoutMetrics(widthPx: 1200, scale: 2, zoom: 1))
     let cell = try #require(page.images.first)
-    #expect(cell.cellSize().width == typography.contentWidth.rounded(.down))
-    #expect(abs(cell.cellSize().height - typography.contentWidth * 400 / 2_000) <= 1)
+    #expect(cell.cellSize() == CGSize(width: 4_000, height: 200))
+    var ctx = await drawWholeWithImages(page)
+    let rows = try #require(rows(of: FakeRenderer.fill, in: ctx))
+    #expect(rows.count == 200)
+    let band = rows.lowerBound..<rows.upperBound
+    // It starts at the column's left edge and is cut off at its right edge; its right end is out of sight.
+    let columnLeft = Int(typography.contentX), columnRight = Int(typography.contentX + typography.contentWidth)
+    #expect(columns(of: FakeRenderer.fill, in: ctx, rows: band) == columnLeft...(columnRight - 1))
+    #expect(columns(of: FakeRenderer.edge, in: ctx, rows: band) == nil)
+
+    let y = Double(rows.lowerBound + 50)
+    let block = try #require(page.scrollableCodeBlock(atX: Double(columnLeft + 100), y: y))
+    #expect(page.isDiagram(block) && page.diagramBlock(atX: Double(columnLeft + 100), y: y) == block)
+    #expect(page.codeBlockBox(block) == CGRect(x: columnLeft, y: rows.lowerBound, width: columnRight - columnLeft, height: 200))
+    // Held to its range at both ends: the picture's overhang past the column.
+    #expect(page.scrollCodeBlock(block, byPx: -50).isEmpty && page.codeBlockOffsetPx(block) == 0)
+    let range = Double(4_000 - (columnRight - columnLeft))
+    #expect(!page.scrollCodeBlock(block, byPx: 1_000_000).isEmpty)
+    #expect(page.codeBlockOffsetPx(block) == range)
+    ctx = drawWhole(page)
+    #expect(columns(of: FakeRenderer.edge, in: ctx, rows: band) == (columnRight - FakeRenderer.edgePx)...(columnRight - 1))
+    // The indicator shows over its bottom edge while it scrolls.
+    #expect(!page.showCodeIndicator(block, step: 3).isEmpty)
+  }
+
+  @Test func aWideDiagramsSidewaysOffsetIsKeptOnAnotherPageApartFromCodeWithTheSameText() async throws {
+    let renderer = FakeRenderer()
+    renderer.size = CGSize(width: 2_000, height: 100)
+    let store = DiagramStore { renderer }
+    // The same text as a plain code block above the diagram.
+    let markdown = "```\nflowchart LR\n  A --> B\n```\n\n" + flowchart
+    await waitForDiagrams(diagramPage(markdown, diagrams: store))
+    let page = diagramPage(markdown, diagrams: store)
+    page.ensureLayout(throughY: .infinity)
+    let diagram = try #require((0..<10).first { page.isDiagram($0) })
+    _ = page.scrollCodeBlock(diagram, byPx: 500)
+    let next = diagramPage(markdown, diagrams: store, widthPx: 900)
+    next.restoreCodeScrollPositions(page.codeScrollPositions)
+    next.ensureLayout(throughY: .infinity)
+    #expect(next.codeBlockOffsetPx(diagram) == 500 && next.codeBlockOffsetPx(0) == 0)
+  }
+
+  @Test func diagramPicturesAndSourcesAreNumberedInDocumentOrder() async throws {
+    let markdown = "```mermaid\ngraph TD\n  A-->fail\n```\n\n> ```mermaid\n> graph TD\n>   C-->D\n> ```\n"
+    #expect(MermaidDiagram.sources(in: parseMarkdown(Data(markdown.utf8)).blocks) == ["graph TD\n  A-->fail", "graph TD\n  C-->D"])
+    let store = DiagramStore { FakeRenderer() }
+    await waitForDiagrams(diagramPage(markdown, diagrams: store))
+    let page = diagramPage(markdown, diagrams: store)
+    page.ensureLayout(throughY: .infinity)
+    // The first fails and shows as code, so the drawn one is the second.
+    let block = try #require((0..<10).first { page.isDiagram($0) })
+    let picture = try #require(page.diagramPicture(block))
+    #expect(picture.ordinal == 1 && picture.source == "graph TD\n  C-->D" && picture.scale == 2)
+    #expect(picture.naturalSize == CGSize(width: 200, height: 100) && picture.image.width == 400)
+  }
+
+  @Test func theViewersPicturesAreKeptApartFromThePagesDiagrams() async {
+    let renderer = FakeRenderer()
+    let store = DiagramStore { renderer }
+    let owner = HighlightOwner()
+    await OnceWaiter.wait { resume in
+      store.requestPicture(source: "graph TD", theme: .fallbackDark, scale: 4, owner: owner) { resume() }
+    }
+    #expect(store.picture(source: "graph TD", theme: .fallbackDark, scale: 4)?.width == 800)
+    // More than the viewer keeps: the oldest goes.
+    for scale in [5, 6, 7, 8] as [CGFloat] {
+      await OnceWaiter.wait { resume in
+        store.requestPicture(source: "graph TD", theme: .fallbackDark, scale: scale, owner: owner) { resume() }
+      }
+    }
+    #expect(store.picture(source: "graph TD", theme: .fallbackDark, scale: 4) == nil)
+    #expect(store.picture(source: "graph TD", theme: .fallbackDark, scale: 8) != nil)
+    // A request whose owner is gone before its turn is not drawn.
+    let before = renderer.renders.count
+    do {
+      let gone = HighlightOwner()
+      store.requestPicture(source: "graph LR", theme: .fallbackDark, scale: 2, owner: gone) {}
+      store.requestPicture(source: "graph RL", theme: .fallbackDark, scale: 2, owner: gone) {}
+    }
+    await OnceWaiter.wait { resume in DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { resume() } }
+    #expect(renderer.renders.count == before + 1)
   }
 
   @Test func aDiagramIsAnImageForFindAndShowsAsSourceInTheRawPage() async {

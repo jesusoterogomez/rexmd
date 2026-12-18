@@ -22,6 +22,37 @@ public enum MermaidDiagram {
     }
   }
 
+  /// The source of every Mermaid diagram in `blocks`, inside other blocks too, in document order: the order a page
+  /// builds them in, which `PageDiagram.ordinal` counts.
+  public static func sources(in blocks: [Block]) -> [String] {
+    var found: [String] = []
+    func walk(_ blocks: [Block]) {
+      for block in blocks {
+        switch block.kind {
+        case .codeBlock(let language, let text): if isDiagram(language: language) { found.append(text) }
+        case .blockQuote(let children), .alert(_, let children), .footnoteDefinition(_, let children): walk(children)
+        case .list(_, _, let items): for item in items { walk(item.blocks) }
+        case .heading, .paragraph, .table, .thematicBreak, .frontMatter, .html: break
+        }
+      }
+    }
+    walk(blocks)
+    return found
+  }
+
+  /// The size, in device pixels, a diagram of `natural` points is shown at in the page: its natural size at
+  /// `pixelsPerPoint`, never scaled down to the column, only to the `bitmap` it was drawn into (smaller when the
+  /// renderer held it to its limits) and to `ImageAttachmentCell.maximumHeight`, keeping its aspect ratio, in whole
+  /// pixels.
+  @MainActor static func displaySize(natural: CGSize, pixelsPerPoint: CGFloat, bitmap: CGSize) -> CGSize {
+    let width = natural.width * pixelsPerPoint, height = natural.height * pixelsPerPoint
+    guard width > 0, height > 0 else { return CGSize(width: 1, height: 1) }
+    // A bitmap within a pixel of the natural size, as rounding leaves it, is not held to anything.
+    func share(_ bitmap: CGFloat, of size: CGFloat) -> CGFloat { bitmap >= size.rounded(.down) ? 1 : bitmap / size }
+    let fit = min(share(bitmap.width, of: width), share(bitmap.height, of: height), ImageAttachmentCell.maximumHeight / height)
+    return CGSize(width: max(1, (width * fit).rounded(.down)), height: max(1, (height * fit).rounded(.down)))
+  }
+
   /// The line shown under a diagram's code when the diagram is not drawn.
   static func note(for result: DiagramResult) -> String? {
     switch result {

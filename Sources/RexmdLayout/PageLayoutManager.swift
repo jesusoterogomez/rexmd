@@ -19,6 +19,9 @@ final class BlockDecoration: NSObject {
     case frontMatter(border: CGColor, keyColumnWidth: CGFloat)
     /// Drawn beside the first line of the decoration's range, with its left edge at `indent`.
     case listMarker(ListMarker)
+    /// A drawn Mermaid diagram's paragraph: nothing is drawn. It is never put in the text; it only gives the diagram's
+    /// box (`PageCodeBox`) its characters and left edge, so the diagram scrolls sideways as a code block does.
+    case diagram
   }
 
   let style: Style
@@ -199,7 +202,7 @@ final class PageLayoutManager: NSLayoutManager {
       context.fill(CGRect(x: box.minX, y: y, width: box.width, height: ruleThickness))
     case .frontMatter(let border, let keyColumnWidth):
       drawFrontMatter(in: box, rows: range, keyColumnWidth: keyColumnWidth, color: border, origin: origin, context: context)
-    case .listMarker:
+    case .listMarker, .diagram:
       break
     }
   }
