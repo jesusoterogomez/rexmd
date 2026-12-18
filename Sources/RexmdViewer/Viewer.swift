@@ -930,6 +930,9 @@ import RexmdTerminal
       }
       if let command = zoomCommand(key) { return changeZoom(command) }
     }
+    // Shift-Space pages up. Under the keyboard protocol level the viewer asks for, Rex sends it as a plain space, so
+    // Shift is read from the system's modifier state, as Cmd is for link clicks.
+    if key == .char(" "), NSEvent.modifierFlags.contains(.shift) { key = .pageUp }
     let rowHeight = Double(geometry?.cellHeightPx ?? 0), viewHeight = Double(geometry?.viewHeightPx ?? 0)
     guard let action = keyAction(key, rowHeightPx: rowHeight, viewHeightPx: viewHeight) else { return }
     if action == .quit { terminal.leaveAndExit() }

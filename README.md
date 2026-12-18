@@ -30,7 +30,7 @@ Rex keys. Try it with `rexmd view docs/sample/README.md`.
 | Key | Action |
 | --- | --- |
 | `j` / `k`, arrows | Scroll down or up |
-| Space / `b` | Page down or up |
+| Space / Shift-Space or `b` | Page down or up |
 | `g` / `G` | Top or end |
 | `r` | Preview or raw |
 | Cmd-F | Open find |

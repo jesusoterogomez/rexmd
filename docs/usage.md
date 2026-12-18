@@ -37,7 +37,7 @@ not fetched.
 | `j`, Down | Scroll down three rows |
 | `k`, Up | Scroll up three rows |
 | Space, Page Down | Scroll down most of a screen |
-| `b`, Page Up | Scroll up most of a screen |
+| Shift-Space, `b`, Page Up | Scroll up most of a screen |
 | `g`, Home | Jump to the top of the document |
 | `G`, End | Jump to the end of the document |
 | `r` | Switch between the rendered preview and the raw source |
