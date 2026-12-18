@@ -1,6 +1,7 @@
 import Foundation
 
-/// A leading block of `key: value` lines fenced by `---` lines, split off before cmark runs.
+/// A leading block split off before cmark runs: YAML `key: value` lines fenced by `---` lines, or TOML `key = value`
+/// lines fenced by `+++` lines, as Hugo and Zola write.
 struct FrontMatter {
   var entries: [FrontMatterEntry]
   /// Lines the block covers, both fences included.
@@ -8,20 +9,24 @@ struct FrontMatter {
   /// The text after the closing fence's line.
   var body: Substring
 
-  /// Returns `nil` unless `source` starts with a `---` line that a later `---` line closes, and the lines
-  /// between them hold at least one entry and nothing that is not part of an entry (see `entries(in:)`).
+  /// Returns `nil` unless `source` starts with a `---` or `+++` line that a later line of the same kind closes, and the
+  /// lines between them hold at least one entry and nothing that is not part of an entry (see `entries(in:)` and
+  /// `tomlEntries(in:)`).
   init?(splitting source: String) {
     var inner: [Substring] = []
-    var sawOpeningFence = false
+    var fence: Substring?
     var lineStart = source.startIndex
     while lineStart < source.endIndex {
       let (line, next) = Self.line(in: source, from: lineStart)
-      let isFence = line.hasPrefix("---") && line.dropFirst(3).allSatisfy { $0 == " " || $0 == "\t" }
-      if !sawOpeningFence {
+      let marker = line.prefix(3)
+      let isFence =
+        (marker == "---" || marker == "+++") && line.dropFirst(3).allSatisfy { $0 == " " || $0 == "\t" }
+      if fence == nil {
         guard isFence else { return nil }
-        sawOpeningFence = true
-      } else if isFence {
-        guard let entries = Self.entries(in: inner), !entries.isEmpty else { return nil }
+        fence = marker
+      } else if isFence && marker == fence {
+        let entries = fence == "+++" ? Self.tomlEntries(in: inner) : Self.entries(in: inner)
+        guard let entries, !entries.isEmpty else { return nil }
         self.entries = entries
         lineCount = inner.count + 2
         body = source[next...]
@@ -52,6 +57,33 @@ struct FrontMatter {
       }
       guard let entry = entry(content) else { return nil }
       entries.append(entry)
+    }
+    return entries
+  }
+
+  /// The entries TOML lines spell out, or `nil` when a line is not one of these: a `key = value` line, a `[table]` or
+  /// `[[array]]` header, whose name prefixes the keys under it (`table.key`), a blank line, a `#` comment, or a
+  /// continuation of the value above it, as a multi-line array is, appended with a space. Values are kept as written.
+  private static func tomlEntries(in lines: [Substring]) -> [FrontMatterEntry]? {
+    var entries: [FrontMatterEntry] = []
+    var table = ""
+    for line in lines {
+      let content = line.trimmingCharacters(in: .whitespaces)
+      if content.isEmpty || content.hasPrefix("#") { continue }
+      if content.hasPrefix("[") && content.hasSuffix("]") && !content.contains("=") {
+        table = content.trimmingCharacters(in: CharacterSet(charactersIn: "[] \t"))
+        continue
+      }
+      if let equals = content.firstIndex(of: "="), !content[..<equals].contains("\"") || content.first == "\"" {
+        let key = content[..<equals].trimmingCharacters(in: .whitespaces)
+        if !key.isEmpty, !key.contains(" ") || key.first == "\"" {
+          let value = content[content.index(after: equals)...].trimmingCharacters(in: .whitespaces)
+          entries.append(FrontMatterEntry(key: table.isEmpty ? key : table + "." + key, value: value))
+          continue
+        }
+      }
+      guard let last = entries.indices.last else { return nil }
+      entries[last].value += " " + content
     }
     return entries
   }

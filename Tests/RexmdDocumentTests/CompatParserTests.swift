@@ -49,6 +49,37 @@ import Testing
     #expect(blocks("    one\r\n    two\r\n") == [.codeBlock(language: nil, text: "one\ntwo")])
   }
 
+  @Test func tomlFrontMatterIsATableOfItsKeys() {
+    let markdown = """
+      +++
+      title = "TOML front matter"
+      # a comment
+      tags = [
+        "one",
+        "two",
+      ]
+
+      [params]
+      author = "Someone"
+      +++
+
+      # Body
+      """
+    let document = parseMarkdown(Data(markdown.utf8))
+    #expect(
+      document.blocks.first?.kind == .frontMatter([
+        FrontMatterEntry(key: "title", value: "\"TOML front matter\""),
+        FrontMatterEntry(key: "tags", value: "[ \"one\", \"two\", ]"),
+        FrontMatterEntry(key: "params.author", value: "\"Someone\""),
+      ]))
+    #expect(document.blocks.first?.lines == LineRange(start: 1, end: 11))
+    #expect(document.blocks.dropFirst().first?.kind == .heading(level: 1, content: [.text("Body")], slug: "body"))
+  }
+
+  @Test func plusLinesThatAreNotTOMLStayMarkdown() {
+    #expect(blocks("+++\nnot toml at all\n+++\n").first == .paragraph([.text("+++"), .softBreak, .text("not toml at all"), .softBreak, .text("+++")]))
+  }
+
   @Test func htmlBlockLinesEndWithNewlinesWhateverTheFileUses() {
     #expect(blocks("<div>\r\none\r\n</div>\r\n") == [.html("<div>\none\n</div>")])
   }
