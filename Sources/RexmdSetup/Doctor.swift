@@ -58,11 +58,11 @@ public struct Doctor {
     case .current: break
     case .missing:
       return DoctorLine(
-        .fail, "rexmd's key block (Cmd-A, Cmd-F, Cmd-=/-/0, Cmd-[/]) is missing in \(file.path): run \"rexmd setup\"")
+        .fail, "rexmd's key block (Cmd-A, Cmd-F, Cmd-=/-/0) is missing in \(file.path): run \"rexmd setup\"")
     case .outdated:
       return DoctorLine(
         .fail,
-        "rexmd's key block (Cmd-A, Cmd-F, Cmd-=/-/0, Cmd-[/]) in \(file.path) is out of date, edited or there twice: "
+        "rexmd's key block (Cmd-A, Cmd-F, Cmd-=/-/0) in \(file.path) is out of date, edited or there twice: "
           + "run \"rexmd setup\"")
     }
     guard let rexPath = (try? Config.load(from: paths.configFile))??.rexPath, let keymap = rex.keymap(rexPath: rexPath)
@@ -77,7 +77,7 @@ public struct Doctor {
         "rexmd's key block is in \(file.path), but Rex does not bind \(keys) to it: run \"rex config reload\", "
           + "or \"rexmd setup\" if a later block in the file binds the key")
     }
-    return DoctorLine(.ok, "Rex sends Cmd-A, Cmd-F, Cmd-=/-/0, Cmd-[/] to rexmd panes (key block in \(file.path))")
+    return DoctorLine(.ok, "Rex sends Cmd-A, Cmd-F, Cmd-=/-/0 to rexmd panes (key block in \(file.path))")
   }
 
   func handlerAppLine() -> DoctorLine {
