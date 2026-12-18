@@ -67,8 +67,19 @@ private struct CmarkConverter {
   /// `blankLines[n - 1]` tells whether line `n` of the whole source is blank.
   let blankLines: [Bool]
   var slugger = Slugger()
+  /// The Markdown body cmark reads, for reading task boxes from the source; its bytes and where each of its lines
+  /// starts are found when the first task item is met.
+  private var body: Substring = ""
+  private var bodyBytes: [UInt8] = []
+  private var bodyLineStarts: [Int] = []
+
+  init(lineOffset: Int, blankLines: [Bool]) {
+    self.lineOffset = lineOffset
+    self.blankLines = blankLines
+  }
 
   mutating func parse(_ body: Substring) -> [Block] {
+    self.body = body
     cmark_gfm_core_extensions_ensure_registered()
     guard let parser = cmark_parser_new(CMARK_OPT_FOOTNOTES) else { return [] }
     defer { cmark_parser_free(parser) }
@@ -111,7 +122,7 @@ private struct CmarkConverter {
   private mutating func block(_ node: Node, depth: Int) -> Block? {
     let kind: Block.Kind
     if depth >= Self.maxDepth {
-      let text = textContent(node)
+      let text = textContent(node, keepingImageText: true)
       guard !text.isEmpty else { return nil }
       return Block(kind: .paragraph([.text(text)]), lines: lineRange(node))
     }
@@ -135,7 +146,7 @@ private struct CmarkConverter {
       let ordered = cmark_node_get_list_type(node) == CMARK_ORDERED_LIST
       let items = children(of: node).map { item in
         ListItem(
-          checked: typeString(item) == "tasklist" ? cmark_gfm_extensions_get_tasklist_item_checked(item) : nil,
+          checked: typeString(item) == "tasklist" ? isTicked(item) : nil,
           blocks: blocks(in: item, depth: depth + 1)
         )
       }
@@ -172,6 +183,49 @@ private struct CmarkConverter {
       start = delimiterLine - 1
     }
     return LineRange(start: start, end: end)
+  }
+
+  /// Whether a task list item's box is ticked, read from the item's first line in the source: its marker, spaces, then
+  /// `[x]` or `[X]`. cmark-gfm's own flag is set when `[x]` appears anywhere on that line, so `- [ ] see [x]` would
+  /// read as done; it is used only when the line does not read as a task.
+  private mutating func isTicked(_ item: Node) -> Bool {
+    let flag = cmark_gfm_extensions_get_tasklist_item_checked(item)
+    if bodyLineStarts.isEmpty {
+      bodyBytes = Array(body.utf8)
+      bodyLineStarts = Self.lineStarts(of: bodyBytes)
+    }
+    let line = Int(cmark_node_get_start_line(item)), column = Int(cmark_node_get_start_column(item))
+    guard line >= 1, line <= bodyLineStarts.count, column >= 1 else { return flag }
+    let end = line < bodyLineStarts.count ? bodyLineStarts[line] : bodyBytes.count
+    var index = bodyLineStarts[line - 1] + column - 1
+    func byte(at offset: Int) -> UInt8? { offset < end ? bodyBytes[offset] : nil }
+    guard let first = byte(at: index) else { return flag }
+    if first == UInt8(ascii: "-") || first == UInt8(ascii: "+") || first == UInt8(ascii: "*") {
+      index += 1
+    } else {
+      while let digit = byte(at: index), digit >= UInt8(ascii: "0"), digit <= UInt8(ascii: "9") { index += 1 }
+      guard let delimiter = byte(at: index), delimiter == UInt8(ascii: ".") || delimiter == UInt8(ascii: ")") else {
+        return flag
+      }
+      index += 1
+    }
+    while let space = byte(at: index), space == UInt8(ascii: " ") || space == UInt8(ascii: "\t") { index += 1 }
+    guard byte(at: index) == UInt8(ascii: "["), let mark = byte(at: index + 1), byte(at: index + 2) == UInt8(ascii: "]")
+    else { return flag }
+    return mark == UInt8(ascii: "x") || mark == UInt8(ascii: "X")
+  }
+
+  /// Where each line of `bytes` starts. Lines end at `\n`, `\r\n` or `\r`, as in cmark.
+  private static func lineStarts(of bytes: [UInt8]) -> [Int] {
+    var starts = [0]
+    var index = 0
+    while index < bytes.count {
+      let byte = bytes[index]
+      index += 1
+      if byte == UInt8(ascii: "\r"), index < bytes.count, bytes[index] == UInt8(ascii: "\n") { index += 1 }
+      if byte == UInt8(ascii: "\n") || byte == UInt8(ascii: "\r") { starts.append(index) }
+    }
+    return starts
   }
 
   /// A block quote whose first paragraph starts with `[!KIND]` is an alert; the marker is removed.
@@ -240,7 +294,11 @@ private struct CmarkConverter {
     let type = cmark_node_get_type(node)
     let isLeaf = cmark_node_first_child(node) == nil && type != CMARK_NODE_IMAGE
     if depth >= Self.maxDepth && !isLeaf {
-      appendText(textContent(node), to: &result)
+      if type == CMARK_NODE_IMAGE {
+        result.append(.image(source: string(cmark_node_get_url(node)), alt: textContent(node, keepingImageText: true)))
+      } else {
+        appendText(textContent(node, keepingImageText: true), to: &result)
+      }
       return
     }
     switch type {
@@ -291,7 +349,10 @@ private struct CmarkConverter {
   /// The node's text as a browser's `textContent` reads it: text, code and code block contents, with breaks
   /// as spaces, and without raw HTML or image alt text. Blocks are separated by a space. Walks the tree
   /// with cmark's iterator rather than by recursion, so any nesting depth is safe.
-  private func textContent(_ node: Node) -> String {
+  ///
+  /// With `keepingImageText`, an image's description is kept, as the text that stands for content nested too deep
+  /// to convert.
+  private func textContent(_ node: Node, keepingImageText: Bool = false) -> String {
     guard let iterator = cmark_iter_new(node) else { return "" }
     defer { cmark_iter_free(iterator) }
     var text = ""
@@ -300,7 +361,7 @@ private struct CmarkConverter {
     while case let event = cmark_iter_next(iterator), event != CMARK_EVENT_DONE {
       guard let current = cmark_iter_get_node(iterator) else { continue }
       let type = cmark_node_get_type(current)
-      if type == CMARK_NODE_IMAGE {
+      if type == CMARK_NODE_IMAGE && !keepingImageText {
         imageDepth += event == CMARK_EVENT_ENTER ? 1 : -1
         continue
       }
