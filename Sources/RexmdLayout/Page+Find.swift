@@ -29,7 +29,7 @@ struct PageFind {
 extension Page {
   /// Characters searched in one go; a step checks the clock between them.
   static let findWindow = 32_768
-  /// Up to this many changed matches are redrawn each by itself; more are redrawn as one band.
+  /// Up to this many changed matches are redrawn each by itself; more are redrawn by bands (`changedRects`).
   private static let findRectLimit = 64
 
   /// The matches found so far.
@@ -245,9 +245,9 @@ extension Page {
     let glyph = layoutManager.glyphIndex(for: CGPoint(x: 0, y: containerY), in: container)
     var line = NSRange()
     let fragment = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: &line, withoutAdditionalLayout: true)
+    let characters = layoutManager.characterRange(forGlyphRange: line, actualGlyphRange: nil)
     // A line that starts above `y` belongs to the band above.
-    let start = fragment.minY < containerY ? NSMaxRange(line) : line.location
-    return min(laidCharacters, layoutManager.characterIndexForGlyph(at: start))
+    return min(laidCharacters, fragment.minY < containerY ? characters.upperBound : characters.location)
   }
 
   /// `rects` with those that overlap or touch vertically joined, top to bottom.
