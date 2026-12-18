@@ -47,8 +47,8 @@ extension Viewer {
       layout: layout, path: shownPath, scale: scale, note: barNoteShown(at: t))
   }
 
-  /// A motion report with no button held: what the pointer hovers in the bar, and the pointer's shape: the I-beam over
-  /// the page's text, the default over the bar.
+  /// A motion report with no button held: what the pointer hovers in the bar, and the pointer's shape: the hand over
+  /// the view toggle and the path, the I-beam over the page's text, the default over the rest of the bar.
   func pointerMovedOverBar(x: Int, y: Int) {
     guard let layout = currentChromeLayout else { return }
     barPointer.hover = barHover(x: x, y: y, layout: layout, pathExtent: pathExtent(at: monotonicSeconds()))
@@ -69,13 +69,15 @@ extension Viewer {
     }
   }
 
-  /// A press on the path's text reveals the file in Finder: with Cmd held or without, since a click
-  /// on the path means nothing else and Rex may keep Cmd-clicks for itself. Returns whether the press was on the path.
+  /// A press on the path's text reveals the file in Finder when Cmd is held, as a link that leaves the page opens only
+  /// with Cmd; without it the press does nothing. Returns whether the press was on the path.
   func pressPath(x: Int, y: Int) -> Bool {
     guard let layout = currentChromeLayout,
       barHover(x: x, y: y, layout: layout, pathExtent: pathExtent(at: monotonicSeconds())) == .path
     else { return false }
-    inputTrace?.note("press on the path, Cmd \(NSEvent.modifierFlags.contains(.command) ? "held" : "not held")")
+    let command = NSEvent.modifierFlags.contains(.command)
+    inputTrace?.note("press on the path, Cmd \(command ? "held" : "not held")")
+    guard command else { return true }
     let file = file
     // Off the frame path: Finder's answer can take a moment.
     DispatchQueue.global(qos: .userInitiated).async {

@@ -1,5 +1,6 @@
 import RexmdRender
 import RexmdScroll
+import RexmdTerminal
 @testable import RexmdViewer
 import Testing
 
@@ -17,6 +18,21 @@ import Testing
     #expect(barHover(x: 600, y: 10, layout: layout, pathExtent: path) == nil)
     #expect(barHover(x: 100, y: layout.barHeightPx, layout: layout, pathExtent: path) == nil)
     #expect(barHover(x: 100, y: 10, layout: layout, pathExtent: nil) == nil)
+  }
+
+  @Test func theHandShowsOverWhatAClickActsOn() {
+    func shape(page: Bool = true, bar: Bool = false, copy: Bool = false, drag: Bool = false, link: Bool = false)
+      -> TerminalModes.PointerShape
+    {
+      pointerShape(overPage: page, overBarControl: bar, overCopyButton: copy, dragging: drag, overLink: link)
+    }
+    #expect(shape(page: false, bar: true) == .pointer)
+    #expect(shape(page: false) == .default)
+    #expect(shape(link: true) == .pointer)
+    #expect(shape() == .text)
+    #expect(shape(copy: true) == .default)
+    #expect(shape(drag: true, link: true) == .text)
+    #expect(shape(page: false, bar: true, drag: true) == .default)
   }
 
   @Test func aNoteTakesPriorityOverTheKeyHint() {

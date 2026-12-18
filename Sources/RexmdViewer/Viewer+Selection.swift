@@ -172,13 +172,12 @@ extension Viewer {
     setSelection(drag, on: page)
   }
 
-  /// The pointer's shape (OSC 22): over the page (`text`), the pointing hand on a link and the text I-beam elsewhere,
-  /// the I-beam throughout a selection drag; the default pointer off the page. `force` sends it again even when
-  /// unchanged, as on every motion report of a drag, in case the terminal reset it.
+  /// The pointer's shape (OSC 22), as `pointerShape` picks it. `force` sends it again even when unchanged, as on every
+  /// motion report of a drag, in case the terminal reset it.
   func setPointer(text: Bool, force: Bool = false) {
-    // The copy button on a code block, like the find panel, takes the default arrow.
-    let shape: TerminalModes.PointerShape =
-      !text || codeCopy.isOverButton ? .default : (selecting.drag == nil && links.hovered != nil ? .pointer : .text)
+    let shape = pointerShape(
+      overPage: text, overBarControl: barPointer.hover != nil, overCopyButton: codeCopy.isOverButton,
+      dragging: selecting.drag != nil, overLink: links.hovered != nil)
     guard force || selecting.pointerShape != shape else { return }
     selecting.pointerShape = shape
     terminal.write(TerminalModes.pointerShape(shape))
@@ -345,4 +344,15 @@ extension Viewer {
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(text, forType: .string)
   }
+}
+
+/// The pointer's shape: the pointing hand over what a click acts on (a bar control: the view toggle or the file path;
+/// a link on the page), the text I-beam elsewhere over the page and over links throughout a selection drag, and the
+/// default arrow over the rest (the bar's empty part, the find panel, a code block's copy button, the diagram viewer).
+func pointerShape(
+  overPage: Bool, overBarControl: Bool, overCopyButton: Bool, dragging: Bool, overLink: Bool
+) -> TerminalModes.PointerShape {
+  if overBarControl && !dragging { return .pointer }
+  guard overPage, !overCopyButton else { return .default }
+  return overLink && !dragging ? .pointer : .text
 }

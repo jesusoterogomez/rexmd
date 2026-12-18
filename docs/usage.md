@@ -103,7 +103,7 @@ that `rexmd setup` adds.
   cap, the key that switches too.
 - **Links:** a click on a heading link scrolls to it; other links open with Cmd-click. The pointer over a link
   underlines it and shows where it leads in a small footer at the bottom-left of the page.
-- **File path:** a click or a Cmd-click on the file path in the bar reveals the file in Finder.
+- **File path:** a Cmd-click on the file path in the bar reveals the file in Finder.
 - **Pane divider:** dragging a Rex pane divider re-lays out the page while the divider moves.
 
 ## Selecting and copying
