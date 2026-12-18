@@ -35,6 +35,13 @@ import Testing
     #expect(shape(page: false, bar: true, drag: true) == .default)
   }
 
+  @Test func thePathLightsUpOnlyWhileCmdIsHeld() {
+    #expect(barHoverDrawn(.path, commandHeld: false) == nil)
+    #expect(barHoverDrawn(.path, commandHeld: true) == .path)
+    #expect(barHoverDrawn(.segment(.raw), commandHeld: false) == .segment(.raw))
+    #expect(barHoverDrawn(nil, commandHeld: true) == nil)
+  }
+
   @Test func aNoteTakesPriorityOverTheKeyHint() {
     #expect(barNote(text: nil, hover: nil) == nil)
     #expect(barNote(text: nil, hover: .segment(.raw)) == .keyHint("R"))

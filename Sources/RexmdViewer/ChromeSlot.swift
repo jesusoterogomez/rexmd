@@ -155,6 +155,10 @@ public struct FooterSpec: Equatable, Sendable {
 /// The hint the link footer gives for a link that opens only with Cmd held.
 public let linkCommandHint = "⌘-click to open"
 
+/// What the link footer says while the pointer is over the file path in the bar, and its hint.
+public let pathFooterText = "Open in Finder"
+public let pathCommandHint = "⌘-click"
+
 /// What the progress strip image shows.
 public struct ProgressSpec: Equatable, Sendable {
   public var widthPx, heightPx: Int

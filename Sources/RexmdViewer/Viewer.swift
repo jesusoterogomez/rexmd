@@ -717,7 +717,9 @@ import RexmdTerminal
     let paneWidth = geometry.pane.widthPx
     let barSpec = BarSpec(
       widthPx: paneWidth, heightPx: layout.barHeightPx, path: shownPath, mode: mode, theme: theme, scale: scale,
-      note: barNoteShown(at: t), hover: barPointer.hover)
+      note: barNoteShown(at: t),
+      // Rex sends nothing for Cmd pressed alone, so it is read from the system each frame.
+      hover: barHoverDrawn(barPointer.hover, commandHeld: NSEvent.modifierFlags.contains(.command)))
     show(&bar, .bar, barSpec, at: t) {
       ChromeRenderer.bar(
         layout: layout, widthPx: $0.widthPx, path: $0.path, mode: $0.mode, theme: $0.theme, scale: $0.scale,

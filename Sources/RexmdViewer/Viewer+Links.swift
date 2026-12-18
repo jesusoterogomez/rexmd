@@ -114,10 +114,17 @@ extension Viewer {
     setHoveredLink(pageLink(atX: pointer.x, y: pointer.y))
   }
 
-  /// What the link footer shows now: the hovered link's destination and Cmd hint, in a box at most 60 % of the pane's
-  /// width. Nil (no footer) when no link is hovered, a notice replaces the page, or find is open.
+  /// What the link footer shows now: the hovered link's destination and Cmd hint, or, over the file path in the bar,
+  /// that a Cmd-click opens it in Finder; in a box at most 60 % of the pane's width. Nil (no footer) when neither is
+  /// hovered, a notice replaces the page, or find is open.
   func footerSpecShown(notice: String?, paneWidthPx: Int) -> FooterSpec? {
-    guard let destination = links.status, links.hovered != nil, notice == nil, !find.field.isOpen else { return nil }
+    guard notice == nil, !find.field.isOpen else { return nil }
+    if barPointer.hover == .path {
+      return FooterSpec(
+        destination: pathFooterText, hint: pathCommandHint, hintActive: NSEvent.modifierFlags.contains(.command),
+        maxWidthPx: max(1, paneWidthPx * 6 / 10), theme: theme, scale: scale)
+    }
+    guard let destination = links.status, links.hovered != nil else { return nil }
     // Rex sends nothing for Cmd pressed alone, so it is read from the system while such a link is hovered: the hint
     // lights up while a click would open the link.
     return FooterSpec(

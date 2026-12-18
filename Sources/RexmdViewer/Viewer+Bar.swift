@@ -33,6 +33,12 @@ func barNote(text: String?, hover: BarHover?) -> BarNote? {
   return nil
 }
 
+/// The bar part drawn as hovered: the path lights up (accent, underlined) only while Cmd is held, when a click on it
+/// would reveal the file; a toggle segment shows its hover either way.
+func barHoverDrawn(_ hover: BarHover?, commandHeld: Bool) -> BarHover? {
+  hover == .path && !commandHeld ? nil : hover
+}
+
 /// The bar's pointer: hover, and a click on the path revealing the file in Finder.
 extension Viewer {
   /// What shows left of the toggle at time `t`.
