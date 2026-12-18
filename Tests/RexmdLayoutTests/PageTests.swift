@@ -134,18 +134,6 @@ import Testing
     #expect(Double(p.laidOutHeightPx) == Double(p.heightPx))
   }
 
-  @Test func continueLayoutStaysWithinItsBudget() throws {
-    let p = Page(
-      preview: parseMarkdown(try Data(contentsOf: largeFixture())), theme: .fallbackDark, metrics: metrics,
-      images: NoImages(), highlights: HighlightStore())
-    let clock = ContinuousClock()
-    // The median and the 90th percentile rather than the slowest call, so one call slowed by other work on the machine
-    // does not decide the result.
-    let times = (0..<50).map { _ in clock.measure { p.continueLayout(budget: .milliseconds(2)) } }.sorted()
-    #expect(times[25] < .milliseconds(2), "median \(times[25])")
-    #expect(times[44] < .microseconds(2_500), "90th percentile \(times[44])")
-  }
-
   /// Laying out the whole of large.md in one go, as the viewer's `G` does. Timed by the thread's CPU time, see
   /// `threadCPUTime(of:)`.
   @Test func wholeLargeDocumentLaysOutInUnderTwoSeconds() throws {

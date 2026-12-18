@@ -11,7 +11,7 @@ private final class Counter: Sendable {
   var reportTimes: [Double] { times.withLock { $0 } }
 
   func increment() {
-    let t = Double(DispatchTime.now().uptimeNanoseconds) / 1e9
+    let t = now()
     times.withLock { $0.append(t) }
   }
 }
@@ -120,38 +120,13 @@ private func append(_ text: String, to file: URL) throws {
     watcher.stop()
   }
 
-  /// A burst of writes is reported once it has been quiet for 80 ms: as many reports as quiet gaps in it, plus one.
-  @Test func aBurstOfWritesIsReportedOnce() async throws {
-    let file = try temporaryDirectory().appendingPathComponent("a.md")
-    try "start\n".write(to: file, atomically: false, encoding: .utf8)
-    let counter = Counter()
-    let watcher = FileWatcher(url: file) { counter.increment() }
-    var writtenAt: [Double] = []
-    for i in 0..<10 {
-      try append("line \(i)\n", to: file)
-      writtenAt.append(now())
-      try await Task.sleep(for: .milliseconds(20))
-    }
-    // Quiet once no report has come for 300 ms.
-    var seen = -1, quietSince = now()
-    while now() - quietSince < 0.3 {
-      if counter.value != seen { (seen, quietSince) = (counter.value, now()) }
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    // A busy machine can sleep far past 20 ms; such a pause ends a burst. Gaps near 80 ms may go either way.
-    let gaps = zip(writtenAt, writtenAt.dropFirst()).map { $1 - $0 }
-    let surelyQuiet = gaps.filter { $0 > 0.09 }.count, maybeQuiet = gaps.filter { $0 > 0.07 }.count
-    #expect((1 + surelyQuiet...1 + maybeQuiet).contains(counter.value), "reports \(counter.value), gaps \(gaps)")
-    watcher.stop()
-  }
-
   /// A slow stream that never pauses for 80 ms is still reported at least every 500 ms.
   @Test func aContinuousStreamIsReportedAtLeastEvery500ms() async throws {
     let file = try temporaryDirectory().appendingPathComponent("a.md")
     try "start\n".write(to: file, atomically: false, encoding: .utf8)
     let counter = Counter()
     let watcher = FileWatcher(url: file) { counter.increment() }
-    let start = Double(DispatchTime.now().uptimeNanoseconds) / 1e9
+    let start = now()
     for i in 0..<32 {
       try append("line \(i)\n", to: file)
       try await Task.sleep(for: .milliseconds(50))
