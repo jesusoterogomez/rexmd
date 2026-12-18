@@ -31,10 +31,26 @@ GitHub alerts, fenced code with syntax highlighting, Mermaid diagrams, tables, h
 (YAML between `---` lines, TOML between `+++` lines) and local images (PNG, JPEG, SVG, and the first frame of a GIF).
 Images are read from disk only: `http`, `https` and `data` images are not fetched.
 
+It also renders the HTML that READMEs use, as GitHub does. Nothing in HTML is run or loaded: of a tag's attributes only
+`href`, `alt` and `align` are read.
+
+- **In text:** `<b>` and `<strong>` (bold), `<i>` and `<em>` (italic), `<s>`, `<del>` and `<strike>` (struck through),
+  `<u>` and `<ins>` (underlined), `<code>`, `<kbd>` (a key), `<mark>` (a light highlight), `<small>`, `<sub>` and
+  `<sup>`, `<br>` (a line break), and `<a href="…">`, a link that opens as a Markdown link does (see [Links](#links)).
+  `<img>` shows its alt text; its image is not loaded. Tag names can be in any case.
+- **Comments** (`<!-- -->`) are hidden, inside a paragraph and as a block of their own.
+- **Wrappers:** an HTML block of `<p>`, `<div>`, `<center>`, `<picture>` and `<source>`, around the tags above, shows
+  its content, with each `<p>` or `<div>` a paragraph of its own and `align="center"` centred. `<h1>` to `<h6>` are
+  headings and `<hr>` a rule. Paragraphs and headings in Markdown between a centred `<div>` and its `</div>` are
+  centred too. Text in an HTML block shows as written, entities decoded: Markdown is not read inside HTML, as on GitHub.
+- **Details:** `<details>` is always open: its `<summary>` is a bold line, and its content follows.
+
 Some things are shown as their source rather than rendered, so nothing in the file is hidden:
 
-- **Raw HTML** shows as written: an HTML block in muted monospaced text, its long lines wrapped, and a tag inside a
-  paragraph as text. Comments (`<!-- -->`) show too. Only `<br>` (a line break) and `<kbd>` (a key) are rendered.
+- **Other HTML** shows as written. An HTML block with any other tag (`<table>`, `<pre>`, `<span>`, `<script>`, `<form>`
+  and so on), or a comment that is never closed, is in muted monospaced text, its long lines wrapped. In a paragraph,
+  any other tag shows as text, and so does a tag whose closing tag is missing or out of order (`<b><i>x</b></i>` shows
+  the `<i>` and `</i>`), so no text after it goes missing. Raw view shows every tag as written.
 - **Math:** a paragraph of display math between `$$` shows its TeX in a code block, as a ```` ```math ```` fence does.
   Inline `$…$` math is left as text, so Markdown may still read a `*` or `_` in it as emphasis.
 - **Control characters** show as their symbol (`␋`, `␌`, `␛` and so on), as in raw view. A tab in a paragraph is a
