@@ -1,8 +1,6 @@
 # rexmd
 
-A fast Markdown reader for Rex. Keep the plan, spec or README you are working from open in a pane beside your shell
-or coding agent, and read it as a proper document: clear headings, highlighted code, tables, alerts and images, with
-smooth scrolling and a page that stays current as the file changes.
+A fast and beautiful Markdown viewer for Rex ✨
 
 ![rexmd reading a linked guide in two Rex panes](docs/demo.gif)
 
