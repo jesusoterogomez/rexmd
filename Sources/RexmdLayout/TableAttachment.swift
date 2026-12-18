@@ -75,7 +75,17 @@ final class TableAttachmentCell: NSTextAttachmentCell {
     let room = max(0, maximumWidth - CGFloat(columns + 1) * style.line)
     let share = columns > 0 ? room / CGFloat(columns) : 0
     paddingX = min(style.paddingX, max(2, (share / 4).rounded(.down)), (share / 2).rounded(.down))
-    let widths = Self.fit(natural, into: room - CGFloat(columns) * 2 * paddingX)
+    let available = room - CGFloat(columns) * 2 * paddingX
+    var minimum = [CGFloat](repeating: 0, count: columns)
+    if natural.reduce(0, +) > available {
+      // Only a cell wider than the column's longest word so far can hold a longer one.
+      for (row, sizes) in zip(grid, oneLine) {
+        for column in 0..<columns where sizes[column].width > minimum[column] {
+          minimum[column] = max(minimum[column], Self.longestWordWidth(row[column]))
+        }
+      }
+    }
+    let widths = Self.fit(natural, minimum: minimum, into: available)
     rowHeights = zip(cells, oneLine).map { row, sizes in
       var text: CGFloat = 0
       for column in 0..<columns {
@@ -207,6 +217,53 @@ final class TableAttachmentCell: NSTextAttachmentCell {
     var widths = natural
     for column in flexible { widths[column] = (natural[column] * remaining / total).rounded(.down) }
     return widths
+  }
+
+  /// Column text widths that fit `available`, much as a browser fits an automatic table: no column narrower than its
+  /// longest word (`minimum`) or its natural width, whichever is less, so a short word is not broken while another
+  /// column has room to give; the width left over is shared as `fit(_:into:)` shares it. The longest words take at most
+  /// half of `available`: past that, the widest of them are lowered to one level and only those break, so a column of
+  /// long text keeps room to read.
+  static func fit(_ natural: [CGFloat], minimum: [CGFloat], into available: CGFloat) -> [CGFloat] {
+    let available = max(0, available)
+    guard natural.reduce(0, +) > available else { return natural }
+    var floor = natural.indices.map { min(natural[$0], $0 < minimum.count ? minimum[$0] : 0) }
+    if floor.reduce(0, +) > available / 2 {
+      let level = Self.level(floor, fitting: available / 2)
+      floor = floor.map { min($0, level).rounded(.down) }
+    }
+    let rest = fit(natural.indices.map { natural[$0] - floor[$0] }, into: available - floor.reduce(0, +))
+    return natural.indices.map { floor[$0] + rest[$0] }
+  }
+
+  /// The level at which `values`, each lowered to at most it, add up to `total`.
+  private static func level(_ values: [CGFloat], fitting total: CGFloat) -> CGFloat {
+    var remaining = total, count = values.count
+    for value in values.sorted() {
+      guard value * CGFloat(count) > remaining else {
+        remaining -= value
+        count -= 1
+        continue
+      }
+      return remaining / CGFloat(count)
+    }
+    return values.max() ?? 0
+  }
+
+  /// The width of the longest run of `text` between spaces, rounded up to whole pixels: the narrowest the cell can be
+  /// without breaking a word. The run with the most characters is measured.
+  private static func longestWordWidth(_ text: NSAttributedString) -> CGFloat {
+    let string = text.string as NSString
+    var longest = NSRange(location: 0, length: 0), start = 0
+    for index in 0...string.length {
+      let isEnd = index == string.length
+      if isEnd || [0x20, 0x09, 0x0A, 0x2028].contains(string.character(at: index)) {
+        if index - start > longest.length { longest = NSRange(location: start, length: index - start) }
+        start = index + 1
+      }
+    }
+    guard longest.length > 0 else { return 0 }
+    return text.attributedSubstring(from: longest).size().width.rounded(.up)
   }
 
   /// The size of `text` wrapped to `width`, rounded up to whole pixels. Text with chips is measured by the text system

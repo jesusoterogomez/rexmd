@@ -79,6 +79,18 @@ import Testing
     #expect(cell.rowHeights[1] - 2 * typography.tableCellPaddingY >= needed.rounded(.up))
   }
 
+  @Test func aWideTableKeepsEachColumnAsWideAsItsLongestWordWhileOthersCanGive() {
+    let widths = TableAttachmentCell.fit([400, 60, 600], minimum: [100, 60, 80], into: 500)
+    #expect(widths[0] >= 100 && widths[1] == 60 && widths[2] >= 80 && widths.reduce(0, +) <= 500, "\(widths)")
+    // A column of short words keeps them whole while a long description wraps.
+    #expect(TableAttachmentCell.fit([120, 900], minimum: [120, 90], into: 500) == [120, 380])
+  }
+
+  @Test func whenTheLongestWordsAreTooWideOnlyTheWidestBreak() {
+    let widths = TableAttachmentCell.fit([800, 60, 900], minimum: [700, 60, 800], into: 500)
+    #expect(widths[1] == 60 && widths[0] < 700 && widths[2] < 800 && widths.reduce(0, +) <= 500, "\(widths)")
+  }
+
   @Test func rawHTMLBlockLinesWrapInsteadOfRunningPastTheColumn() {
     let html = "<p><img src=\"" + String(repeating: "a", count: 300) + "\" alt=\"logo\"></p>"
     let style = paragraphStyle(of: "<p>", in: builtText(html + "\n"))
