@@ -46,6 +46,9 @@ struct PageCodeBox {
   var textWidth: CGFloat
   /// Set for a drawn Mermaid diagram.
   var diagram: PageDiagram?
+  /// The code as written, when the page shows it otherwise (tabs expanded, controls as symbols); `nil` when the page
+  /// shows it as written.
+  var source: String?
 
   var characters: NSRange { decoration.range }
 }
@@ -244,6 +247,7 @@ struct AttributedBuilder: PageTextBuilder {
   /// the size it is shown, when it is first drawn. Any other provider's `image(source:)` is called here, and the
   /// cell resamples what it returns when first drawn.
   private mutating func appendImage(source: String, alt: String, _ style: TextStyle, _ context: Context) {
+    let alt = DisplayText.prose(alt)
     var muted = style
     muted.color = theme.muted.packed
     let natural: CGSize?, decode: (CGSize) -> @Sendable () -> CGImage?
@@ -286,11 +290,13 @@ struct AttributedBuilder: PageTextBuilder {
   }
 
   /// A code block: monospaced lines in a rounded, outlined box, not wrapped. A line wider than the box is cut off at
-  /// the box's padding when drawn, and the box scrolls sideways (Page+CodeScroll.swift).
-  private mutating func appendCodeBox(_ text: String, language: String?, lines: LineRange, _ context: Context) {
+  /// the box's padding when drawn, and the box scrolls sideways (Page+CodeScroll.swift). The code is shown as
+  /// `shownCode(_:)` makes it, and highlighted as shown; the copy button copies it as written.
+  private mutating func appendCodeBox(_ source: String, language: String?, lines: LineRange, _ context: Context) {
     flushMarker(context)
     let block = beginDecoratedBlock(padding: typography.codePaddingY)
     let style = TextStyle(size: typography.codeSize, color: theme.foreground, monospaced: true)
+    let text = Self.shownCode(source)
     var textWidth: CGFloat = 0
     for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
       let start = output.length
@@ -324,7 +330,9 @@ struct AttributedBuilder: PageTextBuilder {
     let decoration = finishDecoratedBlock(
       block, style: .codeBox(fill: theme.codeBackground.cgColor, border: theme.border.cgColor),
       padding: typography.codePaddingY, indent: context.indent)
-    if let decoration { codeBoxes.append(PageCodeBox(decoration: decoration, textWidth: textWidth)) }
+    if let decoration {
+      codeBoxes.append(PageCodeBox(decoration: decoration, textWidth: textWidth, source: text == source ? nil : source))
+    }
   }
 
   /// A Mermaid diagram: once drawn, its picture at its natural size, centred in the column when it fits and otherwise
@@ -399,26 +407,43 @@ struct AttributedBuilder: PageTextBuilder {
     endParagraph(start: start, spec: spec, newlineStyle: style, lines: lines)
   }
 
-  /// How wide a line of code is drawn: printable ASCII at the font's one advance per character, anything else (tabs,
-  /// other scripts, emoji) measured. Tabs are measured with no tab stops, as code paragraphs have none.
+  /// How wide a line of code is drawn: printable ASCII at the font's one advance per character, anything else (other
+  /// scripts, emoji) measured.
   private mutating func codeLineWidth(_ line: Substring, _ style: TextStyle) -> CGFloat {
     if line.utf8.allSatisfy({ $0 >= 0x20 && $0 < 0x7F }) {
-      let advance =
-        codeAdvance ?? NSAttributedString(string: "0", attributes: attributes(style)).size().width
+      let advance = codeAdvance ?? NSAttributedString(string: "0", attributes: attributes(style)).size().width
       codeAdvance = advance
       return CGFloat(line.utf8.count) * advance
     }
-    var measured = attributes(style)
-    measured[.paragraphStyle] = Self.measuringStyle
-    return NSAttributedString(string: String(line), attributes: measured).size().width
+    return NSAttributedString(string: String(line), attributes: attributes(style)).size().width
   }
 
-  /// No tab stops, as code paragraphs have.
-  private static let measuringStyle: NSParagraphStyle = {
-    let style = NSMutableParagraphStyle()
-    style.tabStops = []
-    return style
-  }()
+  /// Columns between tab stops in code and raw HTML, as in the raw page.
+  private static let tabColumns = 4
+
+  /// Code or raw HTML as the page shows it: each line's tabs expanded to spaces up to the next multiple of `tabColumns`
+  /// columns, counting a Unicode scalar as a column, as the raw page does (a tab TextKit places itself collapses once
+  /// it is past the box's right edge), and controls as `DisplayText.code` shows them.
+  static func shownCode(_ code: String) -> String {
+    guard code.utf8.contains(where: { $0 < 0x20 || $0 == 0x7F || $0 == 0xC2 || $0 == 0xE2 }) else { return code }
+    var result = String.UnicodeScalarView()
+    var column = 0
+    for scalar in code.unicodeScalars {
+      switch scalar {
+      case "\n":
+        result.append(scalar)
+        column = 0
+      case "\t":
+        let spaces = tabColumns - column % tabColumns
+        result.append(contentsOf: repeatElement(" ", count: spaces))
+        column += spaces
+      default:
+        result.append(scalar)
+        column += 1
+      }
+    }
+    return DisplayText.code(String(result))
+  }
 
   private mutating func appendQuote(_ blocks: [Block], _ context: Context) {
     flushMarker(context)
@@ -565,8 +590,8 @@ struct AttributedBuilder: PageTextBuilder {
       spec.tabStop = spec.headIndent
       spec.tailIndent = -paddingX
       spec.gap = 2 * paddingY
-      append(entry.key + "\t", keyStyle)
-      append(entry.value, valueStyle)
+      append(DisplayText.prose(entry.key) + "\t", keyStyle)
+      append(DisplayText.prose(entry.value), valueStyle)
       endParagraph(start: start, spec: spec, newlineStyle: valueStyle, lines: nil)
     }
     recordSpan(from: block.start, lines: lines)
@@ -576,15 +601,15 @@ struct AttributedBuilder: PageTextBuilder {
       indent: context.indent)
   }
 
-  /// Raw HTML is shown as its source, monospaced and muted.
+  /// Raw HTML is shown as its source, monospaced and muted. A line longer than the column wraps: the block does not
+  /// scroll sideways as code does, so nothing of it is out of reach.
   private mutating func appendHTML(_ html: String, lines: LineRange, _ context: Context) {
     flushMarker(context)
     let style = TextStyle(size: typography.codeSize, color: theme.muted, monospaced: true)
     let blockStart = output.length
-    for line in html.split(separator: "\n", omittingEmptySubsequences: false) {
+    for line in Self.shownCode(html).split(separator: "\n", omittingEmptySubsequences: false) {
       let start = output.length
       var spec = beginParagraph(context)
-      spec.clips = true
       spec.gap = 0
       append(String(line), style)
       endParagraph(start: start, spec: spec, newlineStyle: style, lines: nil)
@@ -607,7 +632,7 @@ struct AttributedBuilder: PageTextBuilder {
       followsBreakTag = false
       switch inline {
       case .text(let text):
-        append(text, style)
+        append(DisplayText.prose(text), style)
       case .html(let html):
         switch InlineHTML.tag(html) {
         case .lineBreak:
@@ -616,20 +641,22 @@ struct AttributedBuilder: PageTextBuilder {
         case .keyOpen:
           let close = inlines[index...].firstIndex { if case .html(let tag) = $0 { InlineHTML.tag(tag) == .keyClose } else { false } }
           guard let close else {
-            append(html, style)
+            append(DisplayText.prose(html), style)
             break
           }
           let content = Array(inlines[index..<close])
           if !content.isEmpty { appendChip(.key, style) { builder, keyStyle in builder.appendInlines(content, keyStyle) } }
           index = close + 1
         case .keyClose, .other:
-          append(html, style)
+          append(DisplayText.prose(html), style)
         }
       case .code(let code) where isBuildingChip:
         // Code inside a key is part of the key, already in its monospaced style.
-        append(code, style)
+        append(DisplayText.prose(code), style)
       case .code(let code):
-        if !code.isEmpty { appendChip(.code, style) { builder, codeStyle in builder.append(code, codeStyle) } }
+        if !code.isEmpty {
+          appendChip(.code, style) { builder, codeStyle in builder.append(DisplayText.prose(code), codeStyle) }
+        }
       case .softBreak:
         if !wasBreakTag { append(" ", style) }
       case .lineBreak:
@@ -655,12 +682,12 @@ struct AttributedBuilder: PageTextBuilder {
       case .image(_, let alt):
         var inner = style
         inner.color = theme.muted.packed
-        append(alt, inner)
+        append(DisplayText.prose(alt), inner)
       case .footnoteReference(let label):
         var inner = style
         inner.color = theme.accent.packed
         inner.superscript = true
-        append(footnoteNumbers[label].map(String.init) ?? label, inner)
+        append(footnoteNumbers[label].map(String.init) ?? DisplayText.prose(label), inner)
       }
     }
   }

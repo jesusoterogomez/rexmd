@@ -1,0 +1,73 @@
+import AppKit
+import Foundation
+import RexmdDocument
+@testable import RexmdLayout
+import RexmdTerminal
+import Testing
+
+/// Layout cases found by the compatibility corpus (`Tests/Fixtures/compat`).
+@MainActor @Suite struct CompatLayoutTests {
+  private let typography = Typography(metrics: LayoutMetrics(widthPx: 1200, scale: 2, zoom: 1))
+
+  /// The paragraph style of the paragraph holding the first `needle` in `text`.
+  private func paragraphStyle(of needle: String, in text: NSAttributedString) -> NSParagraphStyle? {
+    let location = (text.string as NSString).range(of: needle).location
+    guard location != NSNotFound else { return nil }
+    return text.attribute(.paragraphStyle, at: location, effectiveRange: nil) as? NSParagraphStyle
+  }
+
+  /// The laid-out bounds of the first `needle` on `page`, from the left of the text column.
+  private func bounds(of needle: String, in page: Page) -> CGRect? {
+    page.ensureLayout(throughY: .infinity)
+    let characters = (page.storage.string as NSString).range(of: needle)
+    guard characters.location != NSNotFound else { return nil }
+    let glyphs = page.layoutManager.glyphRange(forCharacterRange: characters, actualCharacterRange: nil)
+    return page.layoutManager.boundingRect(forGlyphRange: glyphs, in: page.container)
+  }
+
+  // MARK: Characters
+
+  @Test func controlCharactersInTextShowAsSymbolsAndNeverBreakTheParagraph() {
+    let text = builtText("a\u{0B}b\u{0C}c\u{85}d\u{2028}e\u{2029}f\u{07}g\u{1B}h\u{7F}i\n").string
+    #expect(text == "a\u{240B}b\u{240C}c d e f\u{2407}g\u{241B}h\u{2421}i\n")
+  }
+
+  @Test func aTabInTextIsASpace() {
+    #expect(builtText("one\ttwo\n\n| a\tb |\n|---|\n").string.hasPrefix("one two\n"))
+  }
+
+  @Test func controlCharactersInCodeShowAsSymbolsAndKeepTheirLine() {
+    let text = builtText("```\na\u{0C}b\u{0B}c\n```\n\nInline `x\u{0B}y`\n").string
+    #expect(text.contains("a\u{240C}b\u{240B}c\n"))
+    #expect(text.contains("x\u{240B}y"))
+  }
+
+  @Test func aTabInCodeIndentsToTheNextStopOfFourColumns() throws {
+    let page = page("```\n\tx\n    y\nab\tz\n    w\n```\n")
+    let x = try #require(bounds(of: "x", in: page)), y = try #require(bounds(of: "y", in: page))
+    let z = try #require(bounds(of: "z", in: page)), w = try #require(bounds(of: "w", in: page))
+    #expect(abs(x.minX - y.minX) < 1)
+    #expect(abs(z.minX - w.minX) < 1)
+    #expect(page.codeBlockText(0) == "\tx\n    y\nab\tz\n    w")
+  }
+
+  @Test func aCodeLineWithTabsIsMeasuredAsWideAsItsColumns() throws {
+    let page = page("```\n" + String(repeating: "\t", count: 10) + "x\n```\n")
+    let box = try #require(page.codeBoxes.first)
+    let x = try #require(bounds(of: "x", in: page))
+    #expect(abs(box.textWidth - (x.maxX - typography.codePaddingX)) < 2)
+  }
+
+  @Test func tabsPastTheRightEdgeOfACodeBoxStillMoveTheTextOn() {
+    let page = page("```\n" + String(repeating: "\t", count: 100) + "x\n```\n")
+    #expect(page.storage.string.contains(String(repeating: " ", count: 400) + "x"))
+  }
+
+  // MARK: Blocks
+
+  @Test func rawHTMLBlockLinesWrapInsteadOfRunningPastTheColumn() {
+    let html = "<p><img src=\"" + String(repeating: "a", count: 300) + "\" alt=\"logo\"></p>"
+    let style = paragraphStyle(of: "<p>", in: builtText(html + "\n"))
+    #expect(style?.lineBreakMode == .byWordWrapping || style?.lineBreakMode == .byCharWrapping)
+  }
+}

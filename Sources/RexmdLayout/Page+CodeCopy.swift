@@ -28,6 +28,7 @@ extension Page {
   /// and for a diagram.
   public func codeBlockText(_ index: Int) -> String? {
     guard codeBoxes.indices.contains(index), codeBoxes[index].diagram == nil else { return nil }
+    if let source = codeBoxes[index].source { return source }
     let shown = codeText(index)
     // Each line of the box ends with a newline, the last one's included; that one is not part of the code.
     return shown.hasSuffix("\n") ? String(shown.dropLast()) : shown
