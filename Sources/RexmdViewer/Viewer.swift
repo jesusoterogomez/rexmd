@@ -9,7 +9,8 @@ import RexmdTerminal
 /// `rexmd view FILE`: shows a Markdown file in the terminal pane it runs in, drawn with the kitty graphics protocol.
 ///
 /// The bar (path, `raw | preview` toggle, progress strip) runs across the top, `ChromeLayout.barHeightPx` tall; the
-/// page shows below it as tiles, from the bar's bottom (`ViewerGeometry.viewTopPx`), with an overlay scrollbar. Nothing is painted until the pane has its real size (`StartupGate`). Every 8 ms a frame reads
+/// page shows below it as tiles, from the bar's bottom (`ViewerGeometry.viewTopPx`), with an overlay scrollbar. Nothing is painted until the pane has its real size (`StartupGate`). Every 8 ms while
+/// anything moves, works or was just touched (less often otherwise: Viewer+Loop.swift) a frame reads
 /// the pane size, does any layout step due (`LayoutScheduler`), steps the scroll model, makes any missing visible tile
 /// (a frame that scrolls the view makes them only within `tileStartSeconds`, leaving the rest to the next frames) and
 /// writes one synchronized update, or nothing when nothing changed; idle frames prepare the next tile each way. Writes
@@ -127,7 +128,7 @@ import RexmdTerminal
   private var lastFrame: FrameKey?
   var lastDrawnOffset: Int?
   /// When the last tick started.
-  private var lastTickAt = -Double.infinity
+  private(set) var lastTickAt = -Double.infinity
   /// Whether the last tick started after the first paint, so the gap after it counts as a stall.
   private var lastTickWasPainted = false
   /// The display scale measured at launch, off the main thread, while the file is parsed.
@@ -164,6 +165,13 @@ import RexmdTerminal
   // Input and diagnostics.
   private var monitor: NativeScrollMonitor?
   private var sources: [any DispatchSourceProtocol] = []
+  /// The frame timer and its rate (Viewer+Loop.swift).
+  var loop = FrameLoop()
+  /// Since when, before the gate opens, the pane has had no size of its own; whether this frame wrote a frame or made a
+  /// tile in spare time, so the next frame looks again.
+  private var paneSizeMissingSince: Double?
+  private var frameWasWritten = false
+  private var preparedTile = false
   private var firstPaintMs: Double?
   /// When the size the gate opened on was first seen, on the monotonic clock.
   private var realSizeSeenAt: Double?
@@ -266,11 +274,8 @@ import RexmdTerminal
     let input = DispatchSource.makeReadSource(fileDescriptor: STDIN_FILENO, queue: .main)
     input.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.readInput() } }
     input.resume()
-    let timer = DispatchSource.makeTimerSource(flags: .strict, queue: .main)
-    timer.schedule(deadline: .now(), repeating: .milliseconds(8), leeway: .milliseconds(1))
-    timer.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.tick() } }
-    timer.resume()
-    sources += [input, timer]
+    sources.append(input)
+    startFrameLoop()
   }
 
   private func readInput() {
@@ -280,13 +285,25 @@ import RexmdTerminal
     let events = parser.feed(Array(inputBuffer[0..<count]), at: monotonicSeconds())
     inputTrace?.record(inputBuffer[0..<count], events: events)
     for event in events { handle(event) }
-    if framesAfterInput(now: monotonicSeconds(), lastFrameAt: lastTickAt) { tick() }
+    // Colour answers that change nothing and graphics `OK`s need no frame.
+    if events.contains(where: isReaderInput) { noteInput(at: monotonicSeconds()) }
+    if events.contains(where: wantsFrame) || pendingTheme != nil { frameNow() }
   }
 
   /// One frame.
-  private func tick() {
+  func tick() {
     let t = monotonicSeconds()
-    if lastTickWasPainted { longestFrameGap = max(longestFrameGap, t - lastTickAt) }
+    // A gap counts only after a frame that left the loop at full rate: a resting loop is not a stall.
+    if lastTickWasPainted, loop.rate == .frames { longestFrameGap = max(longestFrameGap, t - lastTickAt) }
+    beginFrame()
+    frameWasWritten = false
+    preparedTile = false
+    defer {
+      let settled = geometry != nil && t - (realSizeSeenAt ?? t) >= LoopRate.startupPatienceSeconds
+      endFrame(
+        at: t, workLeft: frameWorkLeft, isPainted: firstPaintMs != nil || settled,
+        paneSizeMissingSince: geometry == nil ? paneSizeMissingSince : nil)
+    }
     lastTickAt = t
     lastTickWasPainted = firstPaintMs != nil
     followTheme(at: t)
@@ -294,6 +311,7 @@ import RexmdTerminal
     if geometry == nil {
       let size = PaneSize.read(fd: STDOUT_FILENO)
       lastPaneRead = size
+      paneSizeMissingSince = size == nil || size!.isRexDefault ? paneSizeMissingSince ?? t : nil
       let opened = gate.observe(size, at: t)
       // The first paint waits a little for the terminal's colours, so that it is not painted in others.
       let waitingForTheme = waitsForTheme(isComplete: themeWatcher.isComplete, queriedAt: themeFirstQueriedAt, at: t)
@@ -317,16 +335,21 @@ import RexmdTerminal
       useLaunchScale(at: t)
       apply(opened)
     } else {
-      // The display scale is measured off the main thread, as it can take tens of milliseconds, once a second.
-      if t - lastScaleCheck >= 1, !isMeasuringScale {
+      // The display scale is measured off the main thread, as it can take tens of milliseconds, once a second (every
+      // few seconds while the loop rests, and at once after a new pane size). As for the theme's query, a resting
+      // loop's frame a little early for it counts.
+      if t - lastScaleCheck >= loop.rate.scaleCheckSeconds - loop.rate.leeway, !isMeasuringScale {
         lastScaleCheck = t
         isMeasuringScale = true
         DispatchQueue.global(qos: .utility).async { @Sendable [weak self] in
           let measured = DisplayScale.measure()
           DispatchQueue.main.async {
             MainActor.assumeIsolated {
-              self?.isMeasuringScale = false
-              self?.finishedScaleCheck = .some(measured)
+              guard let self else { return }
+              self.isMeasuringScale = false
+              self.finishedScaleCheck = .some(measured)
+              // The next frame takes a new scale; an unchanged one waits for it.
+              if DisplayScale.afterCheck(current: self.scale, measured: measured) != self.scale { self.wake() }
             }
           }
         }
@@ -342,6 +365,8 @@ import RexmdTerminal
       let size = PaneSize.read(fd: STDOUT_FILENO)
       lastPaneRead = size ?? lastPaneRead
       if let size, scaleChanged || size != geometry?.pane {
+        // A pane moved to a display of another scale gets a new size from Rex: the next frame measures the scale.
+        if !scaleChanged { lastScaleCheck = min(lastScaleCheck, t - 60) }
         inputTrace?.recordSize(size)
         apply(size)
       }
@@ -392,6 +417,14 @@ import RexmdTerminal
     if frameIsMeasured, frameMovedView { frameWork.record(seconds: monotonicSeconds() - t) }
     writeDebugState(at: t)
     if let debugCrash, firstPaintMs != nil { crashForTesting(debugCrash) }
+  }
+
+  /// Whether this frame left work for the next ones (the loop's rate, Viewer+Loop.swift): a visible tile waiting for
+  /// layout, commands or a frame the terminal has not taken yet, a frame just written or a tile just prepared (the next
+  /// frame looks again), `G` heading for the end, or a debug state not written yet.
+  private var frameWorkLeft: Bool {
+    (needsCatchUp && !tooSmall) || !pending.isEmpty || terminal.isWriting || frameWasWritten || preparedTile
+      || scheduler.follower.isFollowing || debugWriter?.isBehind == true
   }
 
   /// Builds the page for `size` before the gate opens. Nothing is drawn.
@@ -669,6 +702,7 @@ import RexmdTerminal
 
   /// Draws the tiles under `rects` of page `pageIndex` again, leaving a sliding block's picture as it is.
   func redrawTiles(_ rects: [CGRect], pageIndex: Int) {
+    if !rects.isEmpty { wake() }
     tilePainter.markChanged(rects, pageIndex: pageIndex)
     let (stale, deleted) = invalidateTiles(covering: rects, pageIndex: pageIndex, cache: &cache, placed: placedTiles)
     staleTiles.formUnion(stale)
@@ -948,6 +982,7 @@ import RexmdTerminal
       pending = output
       placedTiles = placed
       lastFrame = key
+      frameWasWritten = true
       frameMovedView = movesView
       if firstPaintMs == nil, !slices.isEmpty, let startTime {
         firstPaintMs = (Date().timeIntervalSince1970 - startTime) * 1000
@@ -981,6 +1016,7 @@ import RexmdTerminal
         canDrawTile(index: index, laidOutHeightPx: page.laidOutHeightPx, isLayoutComplete: page.isLayoutComplete)
       else { continue }
       makeTile(key, protecting: visible.union([key]), at: t)
+      preparedTile = true
     }
   }
 
@@ -1074,7 +1110,10 @@ import RexmdTerminal
   }
 
   /// Queues `commands` for the terminal, written with the next frame.
-  func appendPending(_ commands: String) { pending += commands }
+  func appendPending(_ commands: String) {
+    pending += commands
+    wake()
+  }
 
   /// A whole chrome image `id` placed at `box`'s top-left corner.
   private func wholeImage(id: UInt32, box: CGRect) -> FrameImage {
@@ -1241,13 +1280,23 @@ import RexmdTerminal
     let t = monotonicSeconds()
     noteSwipeGesture(event, at: t)
     // The diagram viewer pans with the trackpad; the page behind it stays put.
-    if diagramViewer != nil { return receiveDiagramViewerNative(event, at: t) }
+    if diagramViewer != nil {
+      receiveDiagramViewerNative(event, at: t)
+      return frameNow()
+    }
     // A sideways gesture over a wide code block scrolls it; the rest, even 0, goes to the scroll model with the phases.
+    let inputBefore = inputSinceLastTick
+    inputSinceLastTick = false
     let vertical = receiveNative(event, at: t)
-    let before = scroll.offset
+    let before = scroll.offset, wasAnimating = scroll.isAnimating
     scroll.nativeScroll(deltaPx: vertical, phase: event.phase, momentum: event.momentum, at: t)
     // A gesture that moved this page is scroll input.
     if scroll.offset != before { noteRelativeScroll() }
+    // A gesture elsewhere on the system changes nothing here and runs no frame.
+    let isInput = inputSinceLastTick
+    inputSinceLastTick = isInput || inputBefore
+    if isInput { noteInput(at: t) }
+    if isInput || scroll.isAnimating != wasAnimating { frameNow() }
   }
 
   // MARK: Debug state
@@ -1265,7 +1314,7 @@ import RexmdTerminal
       waitingFor: waitingFor, diagramRenderers: diagrams.renderersMade, diagramsShownMs: diagramsShownMs,
       diagramColdStart: startTime.map { start in
         diagrams.coldStartMarks.mapValues { (($0 - start) * 1000).rounded() }
-      } ?? [:])
+      } ?? [:], loopRate: "\(loop.rate)")
     debugWriter?.update(state, at: t)
   }
 }

@@ -18,7 +18,8 @@ extension Viewer {
       pendingTheme = nil
       applyTheme(newTheme)
     }
-    if themePoll.isDue(at: t) { queryTheme(at: t) }
+    // A resting loop's frames may come up to its leeway late, so one up to that much early for the query counts.
+    if themePoll.isDue(at: t + loop.rate.leeway) { queryTheme(at: t) }
   }
 
   /// Before the gate opens the pages are made again in `newTheme`; after, new pages replace the shown ones.
@@ -67,6 +68,7 @@ extension Viewer {
   /// The file as read after a change; nil when it could not be read.
   private func reloaded(_ newDocument: Document?) {
     isReloading = false
+    wake()
     if hasUnreadChange { fileChanged() }
     guard let newDocument else {
       // Missing is newer than any change on its way: none of them ends it.
@@ -132,6 +134,7 @@ extension Viewer {
   func submit(_ change: PageChange) {
     guard let start = changes.submit(change, whileReplacing: incoming != nil) else { return }
     incoming = Incoming(change: start, place: placeToKeep())
+    wake()
   }
 
   /// The place new pages keep: the place the reader wants, or else the view's. The view's is exact where the shown page

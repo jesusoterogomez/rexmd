@@ -138,7 +138,10 @@ extension Viewer {
     ) { [weak self] note in
       let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
       let isRex = isRexApp(bundleID: app?.bundleIdentifier)
-      MainActor.assumeIsolated { self?.rexIsFrontmost = isRex }
+      MainActor.assumeIsolated {
+        self?.rexIsFrontmost = isRex
+        self?.wake()
+      }
     }
   }
 

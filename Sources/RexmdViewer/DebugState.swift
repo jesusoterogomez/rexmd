@@ -20,7 +20,8 @@ public struct DebugState: Codable, Equatable {
   public var layoutComplete: Bool
   /// Whether `G`/End is still heading for the end.
   public var followingEnd: Bool
-  /// The longest time between the starts of two frames since the first paint: how long the main thread stalled.
+  /// The longest time between the starts of two frames since the first paint, after a frame that left the loop at full
+  /// rate: how long the main thread stalled. A resting loop's slow frames are not stalls.
   public var longestFrameGapMs: Double
   /// Milliseconds from the latest `G`/End to the view resting at the true end; nil before one completes.
   public var lastEndFollowMs: Double?
@@ -42,17 +43,22 @@ public struct DebugState: Codable, Equatable {
   /// `webView` (web view made), `script` (library evaluated), `render` (first diagram drawn and decoded). Empty until
   /// a renderer is made.
   public var diagramColdStart: [String: Double]
+  /// The frame loop's rate when the state was written, as the frame before chose it: `frames`, `watch` or `rest`
+  /// (`LoopRate`). A switch to a slower rate shows with the next write, up to a second later.
+  public var loopRate: String
 
   public init(
     mode: String, offset: Double, pageHeightPx: Int, widthPx: Int, tiles: Int, tooSmall: Bool,
     firstPaintMs: Double?, layoutComplete: Bool = false, followingEnd: Bool = false, longestFrameGapMs: Double = 0,
     lastEndFollowMs: Double? = nil, replacing: Bool = false, firstPaintAfterSizeMs: Double? = nil,
     frameWork: FrameWorkSummary = FrameWorkSummary(), pane: String = "", waitingFor: String? = nil,
-    diagramRenderers: Int = 0, diagramsShownMs: Double? = nil, diagramColdStart: [String: Double] = [:]
+    diagramRenderers: Int = 0, diagramsShownMs: Double? = nil, diagramColdStart: [String: Double] = [:],
+    loopRate: String = ""
   ) {
     self.diagramRenderers = diagramRenderers
     self.diagramsShownMs = diagramsShownMs
     self.diagramColdStart = diagramColdStart
+    self.loopRate = loopRate
     self.frameWork = frameWork
     self.pane = pane
     self.waitingFor = waitingFor
@@ -151,10 +157,15 @@ public struct DebugStateWriter {
     }
   }
 
+  /// Whether the latest state given has not been written yet, held back by the interval.
+  public private(set) var isBehind = false
+
   public mutating func update(_ state: DebugState, at t: Double) {
-    guard state != written, t - writtenAt >= minimumInterval else { return }
+    isBehind = state != written
+    guard isBehind, t - writtenAt >= minimumInterval else { return }
     write(state)
     written = state
     writtenAt = t
+    isBehind = false
   }
 }

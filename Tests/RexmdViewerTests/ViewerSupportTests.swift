@@ -22,6 +22,17 @@ import Testing
     #expect(written == [0, 5, 6])
   }
 
+  /// A change held back by the interval keeps the loop running frames until it is written.
+  @Test func debugStateSaysWhenAChangeIsHeldBack() {
+    var writer = DebugStateWriter { _ in }
+    writer.update(state(offset: 0), at: 10)
+    #expect(!writer.isBehind)
+    writer.update(state(offset: 5), at: 10.05)
+    #expect(writer.isBehind)
+    writer.update(state(offset: 5), at: 10.15)
+    #expect(!writer.isBehind)
+  }
+
   @Test func debugStateJSON() throws {
     let data = try JSONEncoder().encode(state(offset: 12.5))
     let text = String(decoding: data, as: UTF8.self)

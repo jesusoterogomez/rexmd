@@ -387,8 +387,25 @@ echo "$passed checks passed"
 
 # --- Performance on Tests/Fixtures/large.md -------------------------------------------------------------------------
 
-echo "Performance on Tests/Fixtures/large.md:"
 held=0
+
+# A small document left alone: the loop rests (or only watches a pointer resting over the pane) and costs next to
+# nothing.
+echo "Performance at rest on Tests/Fixtures/sample.md:"
+check="idle loop"
+open_viewer "$root/Tests/Fixtures/sample.md" "$check"
+expect_within "$check" '.layoutComplete' 10 'layoutComplete' '.layoutComplete'
+expect_within "$check" '.loopRate == "rest" or .loopRate == "watch"' 5 'loopRate "rest" or "watch"' '.loopRate'
+cpu_start=$(cpu_seconds "$pid")
+sleep 10
+cpu_end=$(cpu_seconds "$pid")
+idle_percent=$(awk -v a="$cpu_start" -v b="$cpu_end" 'BEGIN { printf "%.2f", (b - a) * 10 }')
+awk -v p="$idle_percent" 'BEGIN { exit !(p < 1) }' || fail "$check" "under 1 % over 10 s" "$idle_percent %"
+echo "ok   idle CPU over 10 s on a small document: $idle_percent % (limit 1 %), loop rate $(st '.loopRate')"
+held=$((held + 1))
+close_viewer
+
+echo "Performance on Tests/Fixtures/large.md:"
 
 # G one second after the first paint, while the page is still being laid out: the view must rest at the true end
 # within 6 s, without the main thread stalling a frame for 60 ms or more.

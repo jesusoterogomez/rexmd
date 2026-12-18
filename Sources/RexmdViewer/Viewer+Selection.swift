@@ -285,6 +285,7 @@ extension Viewer {
   func showNote(_ text: String) {
     selecting.note = text
     selecting.notedAt = monotonicSeconds()
+    wake()
   }
 
   /// Puts the selection on the pasteboard as plain text. A selection reaching past the built text waits for the rest
