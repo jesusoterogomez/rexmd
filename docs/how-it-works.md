@@ -75,7 +75,7 @@ memory, still mapped), drawing only the rows that changed.
 
 ## Frames and placements
 
-A timer runs a frame every 8 ms. A frame reads the pane size, runs any layout step that is due, steps the scroll model,
+A timer runs the frames. A frame reads the pane size, runs any layout step that is due, steps the scroll model,
 makes any missing visible tile, and writes one synchronized update (mode 2026), or nothing when nothing changed. The
 view is a set of kitty placements: each one shows a slice of a tile at a row of the pane, shifted by a pixel offset
 inside the cell, so scrolling moves placements and uploads nothing new. Idle frames prepare the next tile above and
@@ -89,6 +89,34 @@ images placed over the page.
 
 Nothing is painted until the pane has its real size: a new Rex pane reports 80x24 cells at first, and the viewer waits
 until a different size has held steady, so a document never flashes at the wrong size.
+
+### The run loop
+
+A viewer left open costs next to nothing: the timer's rate follows what the viewer is doing, decided at the end of
+each frame by one function (`loopRate`, FrameLoop.swift) from what the frame found.
+
+| Rate | When |
+| --- | --- |
+| Every 8 ms | Something moves (a spring, momentum, the rubber band, `G` heading for the end, a fade, a code block or diagram sliding sideways, a diagram coasting after a drag, a drag, a note in the bar); input came in during the last 0.5 s; work is left (layout, pages being replaced, a search, a diagram being drawn or read from disk, tiles to make or prepare, an update the terminal has not taken yet); or before the first paint |
+| Every 0.25 s | The pointer rests over the pane: its leaving, which the terminal does not report, and the swipe guard's lease are checked |
+| Once a second | Otherwise: the theme's colour query, and every 5 s the display scale |
+
+The slow rates let macOS coalesce their wakeups. Anything that changes the viewer's state between frames wakes the
+loop for a frame at once, which then sets the rate again: input from the terminal, a trackpad gesture that moves the
+page, a new pane size (SIGWINCH), a changed file, a finished highlight, image or diagram, a picture made off the main
+thread, a colour answer that completes a new theme, the app in front changing. While the pointer is over the pane, a
+global `NSEvent` monitor for pointer motion (which, like the scroll monitor, needs no permission) wakes the loop on
+any move, so the pointer leaving the pane is seen at once; between moves nothing needs looking at. Rex sends nothing
+for Cmd pressed alone, so a monitor for modifier changes wakes the loop while a hint that lights up with Cmd shows; until
+that monitor has reported a change, the hint's frames read Cmd every 8 ms instead. A pane that a new size moves to
+another display is checked for its scale at once. Before the first paint frames run at full rate, so it comes as soon
+as the size holds, except in a pane that has had no size of its own for 2 s (its window not on screen), which waits
+for SIGWINCH and looks a few times a second.
+
+Measured on `docs/demo/gear.md` and `docs/demo/brew-flow.md` left alone for 30 s: about 0.1 % CPU and one or two
+idle wakeups a second, where an 8 ms timer that never stopped took about 1 % to 1.7 % and 60 to 200 wakeups a second.
+While a Mermaid web view is kept (up to 20 seconds after the last diagram was drawn), WebKit's own threads add about
+0.6 %.
 
 ## Scrolling
 
@@ -185,6 +213,7 @@ rows:
 | `G` on the large file, from the key to resting at the true end | under 6 s |
 | Longest main-thread gap between frames while `G` runs on the large file | under 60 ms |
 | Idle CPU over 10 s after the large file is laid out | under 5 % |
+| Idle CPU over 10 s on a small document, with the loop resting | under 1 % |
 | Resident memory after paging through the large file from top to end | under 400 MB |
 | Median work per frame while paging through the large file | under 2 ms |
 | 99th-percentile work per frame while paging through the large file | under 4 ms |

@@ -44,7 +44,8 @@ scripts/e2e.sh
 `scripts/e2e.sh` builds a release and drives the real viewer in Rex. It opens one viewer pane at a time to the right
 of the pane it runs in, sends it keys with `rex send`, reads its state from `--debug-state`, and closes it. It runs
 eleven checks (open, first paint, first paint from the process start, large file, scroll, toggle, toggle keeps the
-place, resize, reload, empty file, quit) and then measures performance on `Tests/Fixtures/large.md` against the limits
+place, resize, reload, empty file, quit) and then measures performance, at rest on `Tests/Fixtures/sample.md` and on
+`Tests/Fixtures/large.md`, against the limits
 listed in [How it works](how-it-works.md#performance-limits). It stops at the first failure and prints the expected
 and actual values. It needs `jq`.
 
