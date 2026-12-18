@@ -396,15 +396,8 @@ import RexmdTerminal
     // link led to, shown where the link said.
     if let latest = changes.takeHeld() ?? incoming?.change {
       sameText = latest.file == file && latest.document.source == document.source
-      // Sideways positions of code blocks belong to the file they were set in.
-      if latest.file != file { codeScroll.carried = [:] } else { keepCodeOffsets() }
-      document = latest.document
-      theme = latest.theme
-      adoptFile(latest.file)
+      take(latest)
       if let place = latest.place { anchor = place }
-      if let target = latest.mode { mode = target }
-      if latest.endsMissing { fileMissing = false }
-      forgetLinkHover()
     } else {
       keepCodeOffsets()
     }

@@ -118,12 +118,10 @@ import Testing
     #expect(p.feed(Array("\u{1b}[<0;11;21M".utf8)) == [.mouse(MouseEvent(kind: .press, xPx: 10, yPx: 20))])
   }
 
-  @Test func loneEscapeWaitsForNextByteOrFlush() {
+  @Test func loneEscapeWaitsForNextByte() {
     var p = InputParser()
     #expect(p.feed([0x1b]) == [])
     #expect(p.feed(Array("j".utf8)) == [.key(.escape), .key(.char("j"))])
-    #expect(p.feed([0x1b]) == [])
-    #expect(p.flush() == [.key(.escape)])
     #expect(p.feed(Array("\u{1b}[27u".utf8)) == [.key(.escape)])
   }
 
@@ -143,10 +141,9 @@ import Testing
     #expect(p.feed(Array("\u{1b}[<32;512;470M".utf8)) == [.mouse(.init(kind: .move, xPx: 511, yPx: 469))])
   }
 
-  @Test func flushKeepsIncompleteSequence() {
+  @Test func incompleteSequenceWaitsForTheRest() {
     var p = InputParser()
     #expect(p.feed(Array("\u{1b}[<0;1".utf8)) == [])
-    #expect(p.flush() == [])
     #expect(p.feed(Array(";1M".utf8)) == [.mouse(.init(kind: .press, xPx: 0, yPx: 0))])
   }
 

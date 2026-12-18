@@ -221,23 +221,27 @@ extension Viewer {
     swapIn(next)
   }
 
+  /// Takes `change`'s text, theme, file and mode for the pages about to replace the shown ones. Sideways positions of
+  /// code blocks belong to the file they were set in: they are kept for the same file only.
+  func take(_ change: PageChange) {
+    if change.file != file { codeScroll.carried = [:] } else { keepCodeOffsets() }
+    document = change.document
+    theme = change.theme
+    adoptFile(change.file)
+    if let target = change.mode { mode = target }
+    if change.endsMissing { fileMissing = false }
+    forgetLinkHover()
+  }
+
   /// Shows `next`'s pages in place of the current ones, at the reader's place, then starts any change held meanwhile.
   /// The frame drawn next makes every visible tile and the chrome in the new theme, and writes them with the deletes of
   /// the old tiles in one update.
   private func swapIn(_ next: Incoming) {
     incoming = nil
     deleteAllTiles()
-    document = next.change.document
-    theme = next.change.theme
-    let isOtherFile = next.change.file != file
-    // Sideways positions of code blocks belong to the file they were set in.
-    if isOtherFile { codeScroll.carried = [:] } else { keepCodeOffsets() }
-    adoptFile(next.change.file)
-    if let target = next.change.mode { mode = target }
+    take(next.change)
     pages = next.pages
     giveCodeOffsets(to: pages[ViewMode.preview.pageIndex])
-    forgetLinkHover()
-    if next.change.endsMissing { fileMissing = false }
     if let page = activePage {
       syncScrollBounds()
       // Shown within this page (a shorter page clamps it), but still the place the reader wants: a later, longer

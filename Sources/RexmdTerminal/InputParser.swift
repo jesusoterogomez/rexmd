@@ -160,15 +160,6 @@ public struct InputParser {
     return nil
   }
 
-  /// A lone ESC cannot be told apart from the start of a sequence until more
-  /// bytes arrive. Call this once no more bytes have come for a while: a
-  /// pending lone ESC becomes `.key(.escape)`. Other incomplete sequences are kept.
-  public mutating func flush() -> [InputEvent] {
-    guard pending == [esc] else { return [] }
-    pending = []
-    return [.key(.escape)]
-  }
-
   /// An event (nil to drop the bytes) and how many bytes it used.
   private typealias Step = (event: InputEvent?, length: Int)
 
