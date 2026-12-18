@@ -78,4 +78,4 @@ size, so the viewer never paints and every check fails.
 | `Support/Info.plist` | The handler app's bundle information |
 | `Tests/` | One test target per module, and `Tests/Fixtures` with the sample document and reference images |
 | `docs/sample/` | A small linked document set for trying the viewer |
-| `docs/internal/` | Development history: the design spec, the Phase 1 plan and early probes |
+| `docs/demo/` | The linked guide shown in the README's demo |
