@@ -89,6 +89,10 @@ import Testing
         == "link to x\\n2026-01-01T00:00:00Z [1] forged\\r\\u{202E}txt.exe\\u{07}\\ttab café\n")
     let permissions = try FileManager.default.attributesOfItem(atPath: log.path)[.posixPermissions] as? Int
     #expect(permissions == 0o600)
+    // A log written before, readable by others, is made private at the next line.
+    try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path)
+    appendLogLine("next", to: log)
+    #expect(try FileManager.default.attributesOfItem(atPath: log.path)[.posixPermissions] as? Int == 0o600)
   }
 
   @Test func theHandlerAppDeclaresTheMarkdownType() throws {

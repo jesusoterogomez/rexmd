@@ -93,10 +93,14 @@ public final class TimedProcess: @unchecked Sendable {
 /// Failures are ignored: there is nowhere else to report them.
 public func appendLogLine(_ line: String, to url: URL, maximumBytes: Int = 1_000_000) {
   let manager = FileManager.default
-  if let size = (try? manager.attributesOfItem(atPath: url.path))?[.size] as? Int, size > maximumBytes {
+  let attributes = try? manager.attributesOfItem(atPath: url.path)
+  if let size = attributes?[.size] as? Int, size > maximumBytes {
     let old = url.appendingPathExtension("1")
     try? manager.removeItem(at: old)
     try? manager.moveItem(at: url, to: old)
+  } else if let permissions = attributes?[.posixPermissions] as? Int, permissions & 0o077 != 0 {
+    // A log made before logs were private.
+    try? manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
   }
   if !manager.fileExists(atPath: url.path) {
     manager.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])
