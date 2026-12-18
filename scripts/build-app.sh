@@ -1,13 +1,16 @@
 #!/bin/sh
-# Builds rexmd-handler.app beside the release rexmd binary (.build/release/rexmd-handler.app), where "rexmd setup"
-# looks for it. Only the repository's build directory is written: the app is not opened, registered or installed.
+# Builds rexmd-handler.app beside the release rexmd binary (in "swift build -c release --show-bin-path"), where
+# "rexmd setup" looks for it. Only the repository's build directory is written: the app is not opened, registered or installed.
 # The handler's local symbols are stripped (global ones stay, so a crash report still names most functions), and the
 # bundle is then signed ad hoc so LaunchServices accepts it when setup registers the installed copy.
+#
+# Options are passed to swift build, as scripts/release.sh does with "--arch arm64 --arch x86_64": build rexmd with
+# the same ones, since both builds share one output directory.
 set -eu
 cd "$(dirname "$0")/.."
 
-swift build -c release --product RexmdHandler
-bin=$(swift build -c release --show-bin-path)
+swift build -c release --product RexmdHandler "$@"
+bin=$(swift build -c release "$@" --show-bin-path)
 app="$bin/rexmd-handler.app"
 staging="$bin/rexmd-handler.app.partial"
 
