@@ -56,6 +56,16 @@ import Testing
         == "viewer line\nsecond viewer line\n")
   }
 
+  @Test func theHandlerAppHasRexmdsVersion() throws {
+    let plist = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+      .appendingPathComponent("Support/Info.plist")
+    let info = try #require(
+      try PropertyListSerialization.propertyList(from: Data(contentsOf: plist), format: nil) as? [String: Any])
+    #expect(info["CFBundleShortVersionString"] as? String == RexmdVersion.current)
+    #expect(RexmdVersion.current.split(separator: ".").count == 3)
+  }
+
   @Test func theHandlerAppDeclaresTheMarkdownType() throws {
     let plist = URL(fileURLWithPath: #filePath)
       .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

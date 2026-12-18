@@ -10,6 +10,7 @@ let usage = """
          rexmd setup
          rexmd uninstall
          rexmd doctor
+         rexmd --version
 
   """
 
@@ -118,6 +119,10 @@ case SwipeWatchdog.command:
 case "doctor":
   guard arguments.count == 1 else { exitWithUsage() }
   runDoctor()
+case "--version", "version":
+  guard arguments.count == 1 else { exitWithUsage() }
+  print("rexmd \(RexmdVersion.current)")
+  exit(0)
 default:
   exitWithUsage()
 }
