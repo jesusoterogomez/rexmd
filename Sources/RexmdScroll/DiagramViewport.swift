@@ -10,8 +10,9 @@ import CoreGraphics
 /// edges) and pans, held to the canvas, so the picture can never be lost off an edge.
 ///
 /// Each axis is a `ScrollModel`, the page's own, so a trackpad pans it 1:1 with the system's momentum and a rubber band
-/// at the canvas's edges, a terminal wheel tick claims the gesture for this pane as it does for the page, and a plain
-/// wheel tick moves it a step through the spring. A mouse drag moves it with the pointer, held to the canvas.
+/// at the canvas's edges. A gesture made with the system pointer over the pane pans from its first event; otherwise a
+/// terminal wheel tick claims it for this pane as it does for the page. A plain wheel tick moves it a step through the
+/// spring. A mouse drag moves it with the pointer, held to the canvas.
 ///
 /// Zoom runs from 25 % to 400 %, and further held so the picture stays within `maximumSidePx` a side and
 /// `maximumPixels` in all, the largest image sent to the terminal; a step keeps the point at the view's centre where
@@ -148,13 +149,15 @@ public struct DiagramViewport: Sendable {
   // MARK: Panning
 
   /// A precise trackpad event, as `NativeScrollEvent` gives it: `deltaXPx` positive shows more of the right side,
-  /// `deltaYPx` positive more of the bottom.
+  /// `deltaYPx` positive more of the bottom. With `overPane` (the system pointer is over this pane) it pans at once,
+  /// with no terminal tick needed to claim the gesture: Rex may send none for a sideways swipe.
   public mutating func nativeScroll(
-    deltaXPx: Double, deltaYPx: Double, phase: GesturePhase, momentum: GesturePhase, at t: Double
+    deltaXPx: Double, deltaYPx: Double, phase: GesturePhase, momentum: GesturePhase, overPane: Bool = false,
+    at t: Double
   ) {
     if t.isFinite { lastNative = max(lastNative, t) }
-    x.nativeScroll(deltaPx: deltaXPx, phase: phase, momentum: momentum, at: t)
-    y.nativeScroll(deltaPx: deltaYPx, phase: phase, momentum: momentum, at: t)
+    x.nativeScroll(deltaPx: deltaXPx, phase: phase, momentum: momentum, overPane: overPane, at: t)
+    y.nativeScroll(deltaPx: deltaYPx, phase: phase, momentum: momentum, overPane: overPane, at: t)
   }
 
   /// A terminal wheel tick: `horizontal` is +1 right and -1 left, `vertical` +1 down and -1 up. Within 0.15 s of a

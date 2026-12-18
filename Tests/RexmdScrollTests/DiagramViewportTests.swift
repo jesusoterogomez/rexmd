@@ -73,6 +73,45 @@ import Testing
     #expect(viewport.origin.x == 48)
   }
 
+  @Test func aGestureWithThePointerOverThePanePansFromItsFirstEventWithNoTerminalTick() {
+    var viewport = wide(height: 3_000)
+    viewport.nativeScroll(deltaXPx: 10, deltaYPx: 4, phase: .began, momentum: .none, overPane: true, at: 0)
+    #expect(viewport.origin == (48 - 10, 48 - 4))
+    viewport.nativeScroll(deltaXPx: 6, deltaYPx: 0, phase: .changed, momentum: .none, overPane: true, at: 0.008)
+    #expect(viewport.origin == (48 - 16, 48 - 4))
+  }
+
+  @Test func aLongSwipeOverThePaneFollowsTheFingersAndItsMomentumWithoutAnyTick() {
+    // A horizontal swipe of 60 events, 10 px each, 8 ms apart, then 40 momentum events, with no terminal tick at all
+    // (Rex can take horizontal swipes for its own gesture).
+    var viewport = wide()
+    var t = 0.0
+    var moved: [Double] = []
+    viewport.nativeScroll(deltaXPx: 10, deltaYPx: 0, phase: .began, momentum: .none, overPane: true, at: t)
+    for _ in 1..<60 {
+      t += 0.008
+      viewport.nativeScroll(deltaXPx: 10, deltaYPx: 0, phase: .changed, momentum: .none, overPane: true, at: t)
+      moved.append(48 - viewport.origin.x)
+    }
+    viewport.nativeScroll(deltaXPx: 0, deltaYPx: 0, phase: .ended, momentum: .none, overPane: true, at: t)
+    #expect(48 - viewport.origin.x == 600)
+    // Every event moved it, by its own distance: no pause, no jump.
+    #expect(zip(moved, moved.dropFirst()).allSatisfy { $1 - $0 == 10 })
+    viewport.nativeScroll(deltaXPx: 8, deltaYPx: 0, phase: .none, momentum: .began, overPane: true, at: t + 0.008)
+    for i in 1..<40 {
+      viewport.nativeScroll(
+        deltaXPx: 8, deltaYPx: 0, phase: .none, momentum: i == 39 ? .ended : .changed, overPane: true,
+        at: t + 0.008 * Double(i + 1))
+    }
+    #expect(48 - viewport.origin.x == 600 + 40 * 8)
+  }
+
+  @Test func aGestureWithThePointerElsewhereStillWaitsForATick() {
+    var viewport = wide(height: 3_000)
+    viewport.nativeScroll(deltaXPx: 10, deltaYPx: 4, phase: .began, momentum: .none, overPane: false, at: 0)
+    #expect(viewport.origin == (48, 48))
+  }
+
   @Test func aPlainWheelTickMovesAStepAndShiftOrASidewaysTickMovesSideways() {
     var viewport = wide(height: 3_000)
     viewport.wheelTick(horizontal: 0, vertical: 1, at: 10)

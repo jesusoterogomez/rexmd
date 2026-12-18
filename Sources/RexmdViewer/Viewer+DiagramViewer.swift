@@ -163,6 +163,8 @@ extension Viewer {
   func handleDiagramViewerMouse(_ mouse: MouseEvent, at t: Double) {
     guard diagramViewer != nil, let geometry else { return }
     let x = mouse.xPx, y = mouse.yPx
+    // Every report places the pointer over the pane, for trackpad gestures (`receiveDiagramViewerNative`).
+    noteCodePointer(x: x, y: y)
     switch mouse.kind {
     case .wheelUp, .wheelDown, .wheelLeft, .wheelRight:
       let horizontal =
@@ -208,10 +210,15 @@ extension Viewer {
     }
   }
 
-  /// A precise trackpad event while the viewer is open: it pans the picture, not the page.
+  /// A precise trackpad event while the viewer is open: it pans the picture, not the page. While the system pointer is
+  /// over the pane the gesture is this pane's from its first event, with no terminal tick to wait for (Rex may take a
+  /// sideways swipe for its own gesture and send none); elsewhere a tick still has to claim it.
   func receiveDiagramViewerNative(_ event: NativeScrollEvent, at t: Double) {
+    guard diagramViewer != nil else { return }
+    let overPane = pointerStillOverPane()
     diagramViewer?.viewport.nativeScroll(
-      deltaXPx: event.deltaXPx, deltaYPx: event.deltaPx, phase: event.phase, momentum: event.momentum, at: t)
+      deltaXPx: event.deltaXPx, deltaYPx: event.deltaPx, phase: event.phase, momentum: event.momentum,
+      overPane: overPane, at: t)
   }
 
   // MARK: Zoom

@@ -58,8 +58,12 @@ public struct ScrollModel: Sendable {
 
   public init() {}
 
-  /// A precise trackpad event. `deltaPx` is positive when the content moves up (scrolling down the page).
-  public mutating func nativeScroll(deltaPx: Double, phase: GesturePhase, momentum: GesturePhase, at t: Double) {
+  /// A precise trackpad event. `deltaPx` is positive when the content moves up (scrolling down the page). With
+  /// `overPane`, the caller knows the pointer is over this pane: the event claims its gesture as a tick would (applying
+  /// the backlog), and keeps it from being released, so no terminal tick is needed.
+  public mutating func nativeScroll(
+    deltaPx: Double, phase: GesturePhase, momentum: GesturePhase, overPane: Bool = false, at t: Double
+  ) {
     let now = advanceTime(to: t)
     let delta = deltaPx.isFinite ? deltaPx : 0
     if phase != .none {
@@ -84,6 +88,18 @@ public struct ScrollModel: Sendable {
       fingersDown = false
     }
     lastNative = now
+    if overPane {
+      // Known to be over this pane: claimed as a tick would claim it, and held as though ticks kept arriving.
+      lastTick = now
+      sinceTick = 0
+      if !isGestureClaimed {
+        isGestureClaimed = true
+        forgetOldUnclaimed(at: now)
+        let backlog = unclaimed.reduce(0) { $0 + $1.delta }
+        unclaimed.removeAll()
+        apply(backlog, stretching: fingersDown)
+      }
+    }
     if isGestureClaimed {
       sinceTick += abs(delta)
       if now - lastTick > Self.releaseAfter, sinceTick > rowHeight * Self.releaseRows {

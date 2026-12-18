@@ -48,6 +48,26 @@ func claim(_ m: inout ScrollModel, delta: Double, at t: Double) {
     #expect(m.offset == 75)
   }
 
+  @Test func aGestureKnownToBeOverThePaneMovesFromItsFirstEventAndIsNeverLetGo() {
+    var m = model()
+    m.nativeScroll(deltaPx: 40, phase: .began, momentum: .none, overPane: true, at: 0)
+    #expect(m.offset == 40 && m.isGestureClaimed)
+    // Two seconds of fingers with no tick: every delta still moves the page.
+    for i in 1...250 { m.nativeScroll(deltaPx: 2, phase: .changed, momentum: .none, overPane: true, at: Double(i) * 0.008) }
+    #expect(m.offset == 540)
+    // An event known only as unclaimed keeps the old rule; one from the same gesture after a known one is still claimed.
+    m.nativeScroll(deltaPx: 2, phase: .changed, momentum: .none, at: 2.01)
+    #expect(m.offset == 542)
+  }
+
+  @Test func anUnclaimedBacklogIsAppliedWhenThePointerIsFoundOverThePane() {
+    var m = model()
+    m.nativeScroll(deltaPx: 30, phase: .began, momentum: .none, at: 0)
+    #expect(m.offset == 0)
+    m.nativeScroll(deltaPx: 10, phase: .changed, momentum: .none, overPane: true, at: 0.01)
+    #expect(m.offset == 40)
+  }
+
   @Test func releasedWhenPointerLeaves() {
     var m = model()
     m.nativeScroll(deltaPx: 10, phase: .began, momentum: .none, at: 0)

@@ -71,6 +71,10 @@ one, with the system's momentum and a rubber band at the edges. A tick with no t
 mouse wheel, moves the page one row through a spring. When the monitor cannot be installed, the viewer scrolls from the
 ticks alone.
 
+The diagram viewer and wide code blocks do not wait for a tick: a gesture made while the system pointer is over the pane,
+placed there by the terminal's latest report of it, is this pane's from its first event. Rex can take a sideways swipe
+for its own gesture and send no ticks for it.
+
 ## Theme and live reload
 
 - **Theme.** The viewer asks the terminal for its foreground, background and 16 ANSI colours (OSC 10, 11 and 4) when it
