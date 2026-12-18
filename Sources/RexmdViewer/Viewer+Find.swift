@@ -24,7 +24,7 @@ struct FindState {
   var pendingReveal: Int?
 }
 
-/// Finding text on the page: Cmd-F and `/` open the field in the bar, typing searches as it goes, Enter and Shift-Enter
+/// Finding text on the page: Cmd-F opens the field in the bar, typing searches as it goes, Enter and Shift-Enter
 /// step through the matches and Escape clears them (`findCommand`). The matches are drawn in the page (Page+Find.swift).
 extension Viewer {
   /// The search this long per frame: about a millisecond of the page's text, searched in windows.

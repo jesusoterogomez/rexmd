@@ -99,7 +99,7 @@ public enum FindCommand: Equatable, Sendable {
   case close
 }
 
-/// The find command for `key`. Cmd-F opens the field always, and `/` when it is closed. While it is open every printable
+/// The find command for `key`. Cmd-F opens the field. While it is open every printable
 /// key goes into it, and Enter steps to the next match, Shift-Enter to the previous, Tab commits, Escape closes; the
 /// arrows and paging keys keep scrolling and Ctrl-C quits. With the field closed and matches kept (`hasMatches`), `n` and
 /// `N` step and Escape clears them. Nil for any other key.
@@ -120,7 +120,6 @@ public func findCommand(for key: Key, isOpen: Bool, hasMatches: Bool) -> FindCom
     }
   }
   switch key {
-  case .char("/"): return .open
   case .char("n") where hasMatches: return .next
   case .char("N") where hasMatches: return .previous
   case .escape where hasMatches: return .close

@@ -41,7 +41,7 @@ not fetched.
 | `g`, Home | Jump to the top of the document |
 | `G`, End | Jump to the end of the document |
 | `r` | Switch between the rendered preview and the raw source |
-| Cmd-F, `/` | Open [find](#find) in the bar |
+| Cmd-F | Open [find](#find) in the bar |
 | `n`, `N` | Next or previous match, while find's matches are kept |
 | Cmd-= or Cmd-+ | Zoom the page in one step |
 | Cmd-- | Zoom the page out one step |
@@ -54,7 +54,7 @@ not fetched.
 `q` does nothing. Closing the pane in Rex also quits it.
 
 Cmd-A, Cmd-F and the three zoom keys reach the viewer only through the [Rex key block](#rex-key-block)
-that `rexmd setup` adds. `/` needs no setup.
+that `rexmd setup` adds.
 
 ## Mouse and trackpad
 
@@ -98,7 +98,7 @@ a frame, while the bar shows `Copying…`.
 
 ## Find
 
-Cmd-F or `/` opens a find field in the middle of the bar; the file path shortens to make room. The field shows what you
+Cmd-F opens a find field in the middle of the bar; the file path shortens to make room. The field shows what you
 type, a caret, and the count at its right end: `3 of 17`, `3 of 17+` while the rest of a long document is still being
 searched, or `No matches`. Every match is highlighted in the page, the current one in the theme's accent colour.
 
@@ -240,8 +240,7 @@ line removes.
 - **Cmd+click opens another app.** Run `rexmd doctor` to see which app holds the Markdown default, then `rexmd setup`
   again from a Rex pane.
 - **Cmd-A, Cmd-F or the zoom keys do nothing, or Rex's action, in a rexmd pane.** Check that the key
-  block is in Rex's `init.lua`, and run `rexmd setup` again to restore it or bring it up to date. `/` opens find with no
-  setup.
+  block is in Rex's `init.lua`, and run `rexmd setup` again to restore it or bring it up to date.
 - **A key or click does nothing.** `REXMD_INPUT_TRACE=1 rexmd view FILE` logs everything the viewer receives to
   `~/Library/Application Support/rexmd/input-trace.log`. [Diagnostics](development.md#diagnostics) lists this and the
   other diagnostic settings.

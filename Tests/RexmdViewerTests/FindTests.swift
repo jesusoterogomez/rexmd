@@ -109,10 +109,10 @@ import Testing
     findCommand(for: key, isOpen: open, hasMatches: matches)
   }
 
-  @Test func cmdFAndSlashOpenTheField() {
+  @Test func cmdFOpensTheField() {
     #expect(command(.command("f")) == .open && command(.command("f"), open: true) == .open)
-    #expect(command(.char("/")) == .open)
-    // Open, `/` is a character of the query.
+    // `/` does not open find; open, it is a character of the query.
+    #expect(command(.char("/")) == nil)
     #expect(command(.char("/"), open: true) == .type("/"))
   }
 
