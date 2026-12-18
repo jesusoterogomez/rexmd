@@ -42,6 +42,7 @@ print(water_for(18))        # 288.0 g of water for an 18 g dose at 1:16, the usu
 1. [Pour-over](recipes/pour-over.md): bright and clean, the everyday cup.
 2. [French press](recipes/french-press.md): heavy body, almost no technique.
 3. [Cold brew](recipes/cold-brew.md): make it tonight, drink it all week.
+4. [Brew flow](brew-flow.md): the whole pour-over as a diagram.
 
 Not sure which to buy for? See the [gear notes](gear.md).
 

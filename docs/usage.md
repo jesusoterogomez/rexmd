@@ -30,11 +30,30 @@ GitHub alerts, fenced code with syntax highlighting, Mermaid diagrams, tables, h
 and local images (PNG, JPEG, SVG, and the first frame of a GIF). Images are read from disk only: `http`, `https` and
 `data` images are not fetched.
 
-A fenced block whose language is `mermaid` is drawn as its diagram, centred and scaled down to fit the column, in the
-pane's theme colours. While the diagram is being drawn, and in raw mode, the block shows its source. A diagram Mermaid
-cannot read stays as code with its error on one line under it. If the Mermaid library is missing from the install, the
-block stays as code with the note "Mermaid diagram: renderer not installed"; run `scripts/install.sh` again (and
-`rexmd setup` for the copy in Application Support) to put it back.
+A fenced block whose language is `mermaid` is drawn as its diagram, at its natural size, in the pane's theme colours. A
+diagram that fits the column is centred in it; a wider one starts at the column's left edge and scrolls sideways like a
+wide code block (see [Mouse and trackpad](#mouse-and-trackpad)), so its text stays readable. A click on a diagram opens
+it in the [diagram viewer](#diagram-viewer). While the diagram is being drawn, and in raw mode, the block shows its
+source. A diagram Mermaid cannot read stays as code with its error on one line under it. If the Mermaid library is
+missing from the install, the block stays as code with the note "Mermaid diagram: renderer not installed"; run
+`scripts/install.sh` again (and `rexmd setup` for the copy in Application Support) to put it back.
+
+### Diagram viewer
+
+A click on a diagram (press and release without dragging; a drag selects as usual), or on the expand button in its
+top-right corner, shows the diagram over the whole page area at 100 %, the size the page draws it at: centred when it
+fits, otherwise from its top-left corner. The bar stays. The page waits behind it, exactly where you left it.
+
+- **Pan:** swipe on the trackpad in any direction, with momentum, or drag with the mouse. The mouse wheel moves it a
+  step, sideways with Shift. The diagram stops a small margin past its edges, so it can't be lost.
+- **Zoom:** Cmd-= and Cmd-- zoom in and out by steps, from 25 % to 400 %, keeping the middle of the view in place; Cmd-0
+  fits the whole diagram in the view (never past 100 %). A very large diagram may stop short of 400 %. The `−` and `+`
+  buttons in the pill at the bottom right, and the fit button beside them, do the same; the pill shows the zoom. Right
+  after a zoom the diagram is a little soft, until it has been drawn again at the new size a moment later.
+- **Close:** Escape, or the ✕ button at the top right. `r` closes it and switches to the raw source; a click on `raw`
+  in the bar does too.
+- **Reload:** when the file changes, the viewer stays on the same diagram, wherever it has moved, or on the edited one
+  in its place; when the diagram is gone, the viewer closes.
 
 ## Keys
 
@@ -49,12 +68,12 @@ block stays as code with the note "Mermaid diagram: renderer not installed"; run
 | `r` | Switch between the rendered preview and the raw source |
 | Cmd-F | Open [find](#find) |
 | Enter, Shift-Enter | Next or previous match, while find is open (the panel's ▼ and ▲ buttons do the same) |
-| Cmd-= or Cmd-+ | Zoom the page in one step |
-| Cmd-- | Zoom the page out one step |
-| Cmd-0 | Reset the zoom to 100 % |
+| Cmd-= or Cmd-+ | Zoom the page in one step (in the [diagram viewer](#diagram-viewer), the diagram) |
+| Cmd-- | Zoom the page out one step (in the diagram viewer, the diagram) |
+| Cmd-0 | Reset the zoom to 100 % (in the diagram viewer, fit the diagram in the view) |
 | Cmd-C | Copy the selection as plain text |
 | Cmd-A | Select the whole document |
-| Escape | Close find (the panel's ✕ button does the same) and clear its matches; else clear the selection |
+| Escape | Close the diagram viewer; else close find (the panel's ✕ button does the same) and clear its matches; else clear the selection |
 | Ctrl-C | Quit; a pane opened by rexmd closes with it |
 
 `q` does nothing. Closing the pane in Rex also quits it.
@@ -67,16 +86,18 @@ that `rexmd setup` adds.
 - **Trackpad:** scrolls the page with the system's own distances and momentum, and stretches at the top and bottom
   edges while the fingers are down.
 - **Mouse wheel:** scrolls the page one row per tick.
-- **Wide code blocks:** a code block with a line wider than its box scrolls sideways on its own. Swipe sideways on
-  the trackpad, or turn the wheel with Shift held (or tilt it sideways), with the pointer over the block. A swipe that
-  starts mostly up or down scrolls the page as usual. A thin bar near the bottom of the block shows where it is while
-  it scrolls, then fades. Each block keeps its place through zoom, resize and reload; a block whose code a reload
-  changed starts again at its left edge.
+- **Wide code blocks and diagrams:** a code block with a line wider than its box, or a diagram wider than the column,
+  scrolls sideways on its own. Swipe sideways on the trackpad, or turn the wheel with Shift held (or tilt it sideways),
+  with the pointer over the block. A swipe that starts mostly up or down scrolls the page as usual. A thin bar near the
+  bottom of the block shows where it is while it scrolls, then fades. Each block keeps its place through zoom, resize
+  and reload; a block whose code a reload changed starts again at its left edge.
 - **Copy button:** with the pointer over a code block, a small copy button shows in the block's top-right corner. A
   click copies the whole block, every line in full, without the fences, and the button reads `Copied` for a moment.
   The button stays at the corner of what you can see: it does not scroll sideways with the code, and a block that
   starts above the top of the page shows it at the top of the visible part. A click on it never selects text or moves
   the page.
+- **Expand button:** with the pointer over a diagram, the same corner holds an expand button (two diagonal arrows)
+  instead; a click opens the [diagram viewer](#diagram-viewer), as a click on the diagram itself does.
 - **Scrollbar:** dragging the thumb moves the page; a click on the track beside the thumb jumps there.
 - **View toggle:** a click on `raw` or `preview` in the bar switches the view. Hovering the toggle shows the `R` key
   cap, the key that switches too.
@@ -165,7 +186,8 @@ at the same source line in the other mode.
 ## Zoom
 
 Cmd-=, Cmd-- and Cmd-0 step the page through 50, 67, 80, 90, 100, 110, 125, 150, 175, 200, 250 and 300 %. The bar
-shows the new level for a moment. Zoom changes the page only; Rex's own font size stays as it is.
+shows the new level for a moment. Zoom changes the page only; Rex's own font size stays as it is. While the
+[diagram viewer](#diagram-viewer) is open the same keys zoom the diagram instead, and Cmd-0 fits it in the view.
 
 ## Install and setup
 
@@ -262,5 +284,6 @@ line removes.
 - A link inside a table cell is drawn but does nothing when clicked.
 - Links are not followed in raw view.
 - An animated GIF shows its first frame only.
+- The diagram viewer does not zoom with a trackpad pinch; use Cmd-= and Cmd-- or its buttons.
 - Find does not look inside tables or image descriptions in preview, and does not search across line breaks.
 - While find counts through a long document, stepping past the last match found stays there instead of wrapping.

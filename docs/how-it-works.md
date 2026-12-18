@@ -27,6 +27,13 @@ swapped in at the reader's place, as for a file change. Results are kept by sour
 reload or a new width draws nothing again, while a zoom or theme change does. The web view is let go three minutes
 after its last diagram, or as soon as the file no longer has one.
 
+A diagram is drawn at its natural size; one wider than the column gets a box in the same sideways-scrolling machinery
+as a wide code block. The full-pane diagram viewer holds one image of the diagram at the current zoom, made off the
+main thread straight into shared memory on the page's background, and panning only moves its placement. A zoom step
+first shows the drawing in hand scaled to the new size, then, once the zoom rests, Mermaid draws the diagram at that
+scale; those drawings are kept apart from the page's, the latest four only. No image passes 10,000 px a side or 16
+million pixels, which bounds the zoom of a large diagram.
+
 ## Tiles in shared memory
 
 Each tile is drawn into a POSIX shared memory object (`/rexmd-<pid>-<n>`) and handed to the terminal with a kitty

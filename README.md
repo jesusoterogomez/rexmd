@@ -11,7 +11,8 @@ A fast and beautiful Markdown viewer for Rex ✨
 - **Smooth scrolling:** trackpad momentum and rubber band; wide code blocks scroll sideways on their own.
 - **Find, select, copy:** Cmd-F highlights every match, in preview and raw; drag, double- or triple-click, then Cmd-C.
   Hover a code block for its copy button.
-- **Mermaid diagrams:** a `mermaid` block is drawn as its diagram, in the colours of your theme.
+- **Mermaid diagrams:** a `mermaid` block is drawn as its diagram, in the colours of your theme. A wide one scrolls
+  sideways like wide code, and a click opens it full-pane to pan and zoom.
 - **Links:** heading links jump; Cmd-click opens URLs and files, and Markdown files in a new pane.
 - **At home in Rex:** follows the pane's theme, light or dark; Cmd-= and Cmd-- zoom the page.
 
