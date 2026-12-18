@@ -607,6 +607,12 @@ private final class FakeRex: RexCommands, @unchecked Sendable {
   #expect(taken.status == .fail && taken.text.contains("Cmd-F") && !taken.text.contains("Cmd-A and"))
   #expect(taken.text.contains("rex config reload") && taken.text.contains("rexmd setup"))
   #expect(keysLine(FakeRex(keymap: nil)).status == .fail)
+  // A second block (an earlier version's) is out of date even beside the current one.
+  let installed = try String(contentsOf: initLua, encoding: .utf8)
+  try (installed + "\n-- >>> rexmd: Cmd-A and Cmd-=/-/0 in rexmd panes >>>\nlocal x = 1\n-- <<< rexmd <<<\n").write(
+    to: initLua, atomically: true, encoding: .utf8)
+  let twice = keysLine(FakeRex(keymap: bound))
+  #expect(twice.status == .fail && twice.text.contains("out of date") && twice.text.contains("rexmd setup"))
   // Without an init.lua to check, doctor keeps its three lines.
   #expect(Doctor(paths: box.paths, launchServices: ls).checks().count == 3)
 }

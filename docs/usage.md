@@ -184,8 +184,8 @@ two marker lines to Rex's `init.lua` (`$REX_CONFIG`, else `$XDG_CONFIG_HOME/rex/
 `~/.config/rex/init.lua`). For each of those keys the block checks whether the pane's foreground process is `rexmd`: in
 a rexmd pane it sends the key to the viewer; in every other pane it runs Rex's own action (Select All, Find, the font
 size, Focus Previous Pane and Focus Next Pane). A block left behind, for example after rexmd was deleted, changes
-nothing outside rexmd panes. Setup replaces the block whole, so edits inside the markers are lost; `rexmd uninstall`
-removes it.
+nothing outside rexmd panes. Setup replaces the block whole, so edits inside the markers are lost; a block an earlier
+rexmd wrote, and any second rexmd block, is replaced too, leaving one. `rexmd uninstall` removes every rexmd block.
 
 - **Cmd-F in other panes:** the block is written after any block already in the file, so its Cmd-F binding wins.
   Outside rexmd panes it runs the find action an earlier block bound to Cmd-F when one exists, and Rex's Find when
@@ -193,8 +193,8 @@ removes it.
   wins and Cmd-F stops reaching rexmd; run `rexmd setup` again.
 - **Reload:** setup and uninstall run `rex config reload` after changing the block, so the running Rex takes the
   change at once. When that fails they print the command to run by hand.
-- **Check:** `rexmd doctor` reports whether the current block is in `init.lua` (a block from an earlier rexmd counts as
-  out of date) and whether Rex binds Cmd-A and Cmd-F to it.
+- **Check:** `rexmd doctor` reports whether the current block is in `init.lua` (a block from an earlier rexmd, an
+  edited block, or a second rexmd block counts as out of date) and whether Rex binds Cmd-A and Cmd-F to it.
 
 ## Checking the installation
 

@@ -103,6 +103,96 @@ import Testing
     #expect(RexKeyBlock.removed(from: broken) == broken)
   }
 
+  /// The block an earlier setup wrote (a98ba1b), whose begin line named the keys.
+  private static let firstBlock = """
+    -- >>> rexmd: Cmd-A and Cmd-=/-/0 in rexmd panes (managed by rexmd setup; edits are replaced) >>>
+    local function rexmd_pane(block)
+      if block == nil then return false end
+      local process = rex.block.call("com.superlogical.terminal", "process", { block_id = block })
+      return process ~= nil and process.foreground ~= nil and process.foreground.name == "rexmd"
+    end
+
+    local function rexmd_key(name, title, sequence, fallback)
+      rex.action{
+        name = name,
+        title = title,
+        description = "Sends the key to rexmd in a rexmd pane and runs Rex's own action everywhere else.",
+        run = function(ctx, args)
+          if rexmd_pane(ctx.block_id) then
+            local _, err = rex.block.call(
+              "com.superlogical.terminal", "write", { block_id = ctx.block_id, data = sequence })
+            if err == nil then return { target = "rexmd" } end
+          end
+          rex.client.queue(fallback)
+          return { target = "rex" }
+        end,
+      }
+    end
+
+    rexmd_key("rexmd_select_all", "Select All (rexmd aware)", "\\27[97;9u", "pane.select_all")
+    rexmd_key("rexmd_zoom_in", "Zoom In (rexmd aware)", "\\27[61;9u", "client.font.increase")
+    rexmd_key("rexmd_zoom_out", "Zoom Out (rexmd aware)", "\\27[45;9u", "client.font.decrease")
+    rexmd_key("rexmd_zoom_reset", "Actual Size (rexmd aware)", "\\27[48;9u", "client.font.reset")
+    rex.bind("cmd+a", "rexmd_select_all")
+    rex.bind("cmd+=", "rexmd_zoom_in")
+    rex.bind("cmd+-", "rexmd_zoom_out")
+    rex.bind("cmd+0", "rexmd_zoom_reset")
+    -- <<< rexmd <<<
+
+    """
+
+  /// The begin line the block had before this one (45397eb to c2058b6).
+  private static let secondBegin =
+    "-- >>> rexmd: Cmd-A, Cmd-F, Cmd-=/-/0 and Cmd-[/] in rexmd panes (managed by rexmd setup; edits are replaced) >>>"
+
+  private func blockCount(_ text: String) -> Int { RexKeyBlock.blockRanges(in: text).count }
+
+  /// Setup over the block an earlier version wrote replaces it: one block afterwards, the current one, and doctor
+  /// calls the old one out of date. Uninstall removes it, leaving the rest of the file as it was.
+  @Test func setupReplacesTheBlockOfAnEarlierVersion() throws {
+    let user = "rex.bind(\"cmd+n\", \"new_session_here\")\n"
+    let file = try temporaryConfig(user + "\n" + Self.firstBlock + "rex.bind(\"cmd+t\", \"tab_new\")\n")
+    #expect(RexKeyBlock.state(of: file) == .outdated && !RexKeyBlock.isInstalled(in: file))
+    #expect(try RexKeyBlock.install(in: file))
+    let installed = try String(contentsOf: file, encoding: .utf8)
+    #expect(blockCount(installed) == 1 && RexKeyBlock.isInstalled(in: file))
+    #expect(!installed.contains("Cmd-A and Cmd-=/-/0"))
+    #expect(installed.hasPrefix(user) && installed.contains("rex.bind(\"cmd+t\", \"tab_new\")\n"))
+    // Installing again changes nothing.
+    #expect(try !RexKeyBlock.install(in: file))
+    #expect(try String(contentsOf: file, encoding: .utf8) == installed)
+    #expect(try RexKeyBlock.uninstall(from: file))
+    #expect(try String(contentsOf: file, encoding: .utf8) == user + "\nrex.bind(\"cmd+t\", \"tab_new\")\n")
+  }
+
+  /// A file holding two blocks (an old one and the current one, as setup on 45397eb left it) has one after setup and
+  /// none after uninstall; doctor calls two blocks out of date even when one is current.
+  @Test func twoBlocksBecomeOneAndUninstallRemovesBoth() throws {
+    let user = "rex.bind(\"cmd+n\", \"new_session_here\")\n"
+    let second = RexKeyBlock.block.replacingOccurrences(of: RexKeyBlock.begin, with: Self.secondBegin)
+    for text in [user + "\n" + Self.firstBlock + "\n" + RexKeyBlock.block, user + "\n" + Self.firstBlock + "\n" + second] {
+      let file = try temporaryConfig(text)
+      #expect(RexKeyBlock.state(of: file) == .outdated)
+      #expect(try RexKeyBlock.install(in: file))
+      let installed = try String(contentsOf: file, encoding: .utf8)
+      #expect(blockCount(installed) == 1 && RexKeyBlock.isInstalled(in: file))
+      #expect(installed == user + "\n" + RexKeyBlock.block)
+      // Uninstall from the file with both blocks removes both.
+      try text.write(to: file, atomically: true, encoding: .utf8)
+      #expect(try RexKeyBlock.uninstall(from: file))
+      #expect(try String(contentsOf: file, encoding: .utf8) == user)
+    }
+  }
+
+  @Test func theBlocksStateIsMissingCurrentOrOutdated() {
+    #expect(RexKeyBlock.state(of: "rex.bind(\"cmd+n\", \"new_session_here\")\n") == .missing)
+    #expect(RexKeyBlock.state(of: "x\n\n" + RexKeyBlock.block) == .current)
+    #expect(RexKeyBlock.state(of: RexKeyBlock.block + "\n" + RexKeyBlock.block) == .outdated)
+    // md-viewer's block is not rexmd's.
+    let mdViewer = "-- >>> md-viewer: Cmd-F binding (managed by md-viewer setup; edits are replaced) >>>\nx\n-- <<< md-viewer <<<\n"
+    #expect(RexKeyBlock.state(of: mdViewer) == .missing)
+  }
+
   @Test func aMissingConfigIsCreated() throws {
     let file = try temporaryConfig(nil)
     #expect(try RexKeyBlock.install(in: file))

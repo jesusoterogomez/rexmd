@@ -67,9 +67,12 @@ extension RexKeyBlock {
     }.map(\.0)
   }
 
-  /// Whether `file` holds the current block, as setup writes it: an older one, from before a key was added, is not.
-  static func isInstalled(in file: URL) -> Bool {
-    guard let text = try? String(contentsOf: file, encoding: .utf8) else { return false }
-    return text.contains(block)
+  /// Whether `file` holds the current block, as setup writes it, and no other rexmd block: an older block, an edited
+  /// one, or a second one is out of date.
+  static func state(of file: URL) -> State {
+    guard let text = try? String(contentsOf: file, encoding: .utf8) else { return .missing }
+    return state(of: text)
   }
+
+  static func isInstalled(in file: URL) -> Bool { state(of: file) == .current }
 }

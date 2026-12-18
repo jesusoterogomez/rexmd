@@ -54,10 +54,16 @@ public struct Doctor {
 
   /// The key block is in init.lua, and `rex keymap` shows Cmd-A and Cmd-F bound to rexmd's actions.
   func rexKeysLine(_ file: URL) -> DoctorLine {
-    guard RexKeyBlock.isInstalled(in: file) else {
+    switch RexKeyBlock.state(of: file) {
+    case .current: break
+    case .missing:
+      return DoctorLine(
+        .fail, "rexmd's key block (Cmd-A, Cmd-F, Cmd-=/-/0, Cmd-[/]) is missing in \(file.path): run \"rexmd setup\"")
+    case .outdated:
       return DoctorLine(
         .fail,
-        "rexmd's key block (Cmd-A, Cmd-F, Cmd-=/-/0, Cmd-[/]) is missing or out of date in \(file.path): run \"rexmd setup\"")
+        "rexmd's key block (Cmd-A, Cmd-F, Cmd-=/-/0, Cmd-[/]) in \(file.path) is out of date, edited or there twice: "
+          + "run \"rexmd setup\"")
     }
     guard let rexPath = (try? Config.load(from: paths.configFile))??.rexPath, let keymap = rex.keymap(rexPath: rexPath)
     else {
