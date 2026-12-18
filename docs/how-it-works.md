@@ -16,7 +16,12 @@ draws the page itself, as pixels, and shows them with the kitty graphics protoco
 3. **Rasterize.** `RexmdRender` draws the page as tiles: bands 512 px tall and as wide as the page's drawn columns.
    The preview's reading column is at most 760 pt wide, so in a pane much wider than that a tile covers only the
    column and a margin either side (`Page.drawnColumns`), and one background image fills the margins beside it. On a
-   pane 4,560 px wide a tile is 3.3 MB instead of 9.3 MB. The raw view and narrower panes use the whole width.
+   pane 4,560 px wide a tile is 3.3 MB instead of 9.3 MB. The raw view's tiles reach from the gutter through its
+   widest line (`RawColumns`, without wrapping any differently): lines of characters the monospaced font has are
+   counted in advances, and the few with others (symbols, CJK, emoji) are measured with Core Text; a document whose
+   longest line wraps, or with more than 200 lines to measure, uses the whole width, as narrower panes do. In that
+   pane a raw tile of `README.md` is 4.5 MB, of `docs/usage.md` 4.9 MB and of `Tests/Fixtures/large.md` 3.5 MB,
+   instead of 9.3 MB.
 
 ## Mermaid diagrams
 
@@ -82,7 +87,8 @@ memory, still mapped), drawing only the rows that changed.
 
 ## Frames and placements
 
-A timer runs the frames. A frame reads the pane size, runs any layout step that is due, steps the scroll model,
+The display's refresh runs the frames while anything moves, and a timer the rest (the run loop, below). A frame reads
+the pane size, runs any layout step that is due, steps the scroll model,
 makes any missing visible tile, and writes one synchronized update (mode 2026), or nothing when nothing changed. The
 view is a set of kitty placements: each one shows a slice of a tile at a row of the pane, shifted by a pixel offset
 inside the cell, so scrolling moves placements and uploads nothing new. Idle frames prepare the next tile above and
@@ -104,9 +110,19 @@ each frame by one function (`loopRate`, FrameLoop.swift) from what the frame fou
 
 | Rate | When |
 | --- | --- |
-| Every 8 ms | Something moves (a spring, momentum, the rubber band, `G` heading for the end, a fade, a code block or diagram sliding sideways, a diagram coasting after a drag, a drag, a note in the bar); input came in during the last 0.5 s; work is left (layout, pages being replaced, a search, a diagram being drawn or read from disk, tiles to make or prepare, an update the terminal has not taken yet); or before the first paint |
+| Every refresh of the display (every 8 ms until it is known) | Something moves (a spring, momentum, the rubber band, `G` heading for the end, a fade, a code block or diagram sliding sideways, a diagram coasting after a drag, a drag, a note in the bar); input came in during the last 0.5 s; work is left (layout, pages being replaced, a search, a diagram being drawn or read from disk, tiles to make or prepare, an update the terminal has not taken yet); or before the first paint |
 | Every 0.25 s | The pointer rests over the pane: its leaving, which the terminal does not report, and the swipe guard's lease are checked |
 | Once a second | Otherwise: the theme's colour query, and every 5 s the display scale |
+
+At full rate a display link of the display showing Rex's window (the one the scale check finds) runs one frame right
+after each refresh, drawn for the time of that refresh: 120 a second on a ProMotion display, 60 on a 60 Hz one. Every
+refresh then shows the page as far along as the time since the last, where an 8 ms timer beat against the refresh,
+now and then showing a frame twice or skipping one, and on a 60 Hz display drew frames that were never shown. A
+display check that finds Rex on another display moves the link there; while the link is quiet (its display asleep),
+the timer runs frames every 50 ms. Layout gets time per frame in proportion to the time between frames, so a page is
+laid out as fast at 60 Hz as at 120 Hz. Measured in a pty against the display's own refreshes while `j` was held on
+`Tests/Fixtures/large.md`, the refreshes whose step was uneven by more than 2 ms fell from 13 % to 4 % at 120 Hz, and
+at 60 Hz (asked of the display link on a 120 Hz display) from 17 % to 4 %, with half the frames.
 
 The slow rates let macOS coalesce their wakeups. Anything that changes the viewer's state between frames wakes the
 loop for a frame at once, which then sets the rate again: input from the terminal, a trackpad gesture that moves the
@@ -115,7 +131,7 @@ thread, a colour answer that completes a new theme, the app in front changing. W
 global `NSEvent` monitor for pointer motion (which, like the scroll monitor, needs no permission) wakes the loop on
 any move, so the pointer leaving the pane is seen at once; between moves nothing needs looking at. Rex sends nothing
 for Cmd pressed alone, so a monitor for modifier changes wakes the loop while a hint that lights up with Cmd shows; until
-that monitor has reported a change, the hint's frames read Cmd every 8 ms instead. A pane that a new size moves to
+that monitor has reported a change, the hint's frames read Cmd every frame instead. A pane that a new size moves to
 another display is checked for its scale at once. Before the first paint frames run at full rate, so it comes as soon
 as the size holds, except in a pane that has had no size of its own for 2 s (its window not on screen), which waits
 for SIGWINCH and looks a few times a second.

@@ -37,16 +37,19 @@ import Testing
 }
 
 @MainActor @Suite struct LayoutSchedulingTests {
-  /// Runs frames every 8 ms (later when a step overran) until `until` is true or `limit` seconds pass. Returns the time.
+  /// Runs frames every `frame` seconds, 8 ms by default (later when a step overran), until `until` is true or `limit`
+  /// seconds pass. Returns the time.
   private func run(
     _ scheduler: inout LayoutScheduler, page: FakePage, scroll: inout ScrollModel, from start: Double, limit: Double,
-    idle: Bool = false, until: (LayoutScheduler, ScrollModel) -> Bool
+    idle: Bool = false, frame: Double = 0.008, until: (LayoutScheduler, ScrollModel) -> Bool
   ) -> Double {
     var t = start
     while t < start + limit {
-      t = max(t + 0.008, page.clock.now)
+      t = max(t + frame, page.clock.now)
       page.clock.now = t
-      scheduler.frame(page: page, other: nil, scroll: &scroll, viewHeightPx: 1_000, needsCatchUp: false, isIdle: idle, at: t)
+      scheduler.frame(
+        page: page, other: nil, scroll: &scroll, viewHeightPx: 1_000, needsCatchUp: false, isIdle: idle,
+        frameSeconds: frame, at: t)
       _ = scroll.step(to: t)
       if until(scheduler, scroll) { break }
     }
@@ -116,6 +119,30 @@ import Testing
     #expect(busy > 0.5 * 2 && busy <= 2.0 / 3 * 2 + 0.006)
   }
 
+  /// Frames paced to a 60 Hz display come half as often as the timer's: each gets twice the layout, so a page is laid
+  /// out as fast, idle or while the reader waits, and still within the same share of the time.
+  @Test func layoutGoesAsFastPerSecondAtAnyFrameRate() {
+    func steps(frame: Double, idle: Bool, stepCost: Double) -> Int {
+      let clock = FakeClock()
+      let page = FakePage(clock: clock, finalHeight: 100_000_000, batchPx: 1_000, stepCost: stepCost)
+      var scheduler = LayoutScheduler(clock: { clock.now })
+      var scroll = ScrollModel()
+      scroll.viewHeight = 1_000
+      if !idle { scheduler.follower.start(at: 0) }
+      _ = run(&scheduler, page: page, scroll: &scroll, from: 0, limit: 2, idle: idle, frame: frame) { _, _ in false }
+      return page.budgets.count
+    }
+    for (idle, cost) in [(true, 0.0005), (true, 0.001), (false, 0.001)] {
+      let timer = Double(steps(frame: 0.008, idle: idle, stepCost: cost))
+      let display60 = Double(steps(frame: 1.0 / 60, idle: idle, stepCost: cost))
+      let display120 = Double(steps(frame: 1.0 / 120, idle: idle, stepCost: cost))
+      #expect(display60 > 0.85 * timer && display60 < 1.15 * timer, "idle \(idle), step \(cost): \(display60) vs \(timer)")
+      #expect(display120 > 0.85 * timer && display120 < 1.15 * timer, "idle \(idle), step \(cost): \(display120) vs \(timer)")
+      // The share of the time stays within the scheduler's: a quarter idle, two thirds while the reader waits.
+      #expect(display60 * cost <= (idle ? 0.25 : 2.0 / 3) * 2 + 0.02)
+    }
+  }
+
   @Test func noIdleLayoutWhileFramesAreBusy() {
     let clock = FakeClock()
     let page = FakePage(clock: clock, finalHeight: 100_000, batchPx: 1_000, stepCost: 0.001)
@@ -137,6 +164,9 @@ import Testing
     // Two thirds of the time while the reader waits.
     pacer.ran(frameTime: 0.2, endedAt: 0.24, took: 0.04, costMultiple: 0.5)
     #expect(!pacer.mayRun(at: 0.259) && pacer.mayRun(at: 0.26))
+    // Frames 16.7 ms apart: a short step lets the next one run, which may come a little early.
+    pacer.ran(frameTime: 1, endedAt: 1.001, took: 0.001, costMultiple: 3, frameSeconds: 1.0 / 60)
+    #expect(!pacer.mayRun(at: 1.008) && pacer.mayRun(at: 1.0157))
   }
 
   @Test func synchronousLayoutStopsWhenDoneOrOutOfTime() {

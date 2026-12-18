@@ -51,8 +51,9 @@ public func startsTile(scrolls: Bool, madeOne: Bool, elapsed: Double, limit: Dou
   !scrolls || !madeOne || elapsed < limit
 }
 
-/// Whether input read at `now` runs a frame at once. The 8 ms timer runs one soon anyway, so a frame that ran less
-/// than one period ago leaves the input to it: input still reaches the screen within one period.
+/// Whether input read at `now` runs a frame at once. The next refresh (or the 8 ms timer) runs one soon anyway, so a
+/// frame that ran less than `period` ago (`FramePacing.inputPeriod`) leaves the input to it: input still reaches the
+/// screen within one period.
 public func framesAfterInput(now: Double, lastFrameAt: Double, period: Double = 0.008) -> Bool {
   now - lastFrameAt >= period
 }

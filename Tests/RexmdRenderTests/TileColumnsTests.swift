@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import RexmdDocument
 import RexmdLayout
 import RexmdRender
 import Testing
@@ -34,6 +35,50 @@ import Testing
         }
         #expect(outside == 0, "tile \(index), selection \(String(describing: selection))")
       }
+    }
+  }
+
+  /// A raw page of lines shorter than the pane draws nothing right of its widest line, line numbers, headings,
+  /// punctuation of the font and a selection of everything included.
+  @Test func aRawPageDrawsNothingRightOfItsWidestLine() {
+    // Characters of other fonts and widths (symbols, CJK, emoji, a combining mark, a control character) make lines
+    // that are measured; some are the widest.
+    let others = "▲ ▼ ✕ ✨ ⌘ 漢字 🙂 e\u{301} \u{7} "
+    let lines = (1...120).map { n in
+      n % 11 == 0 ? "## \(others)\(String(repeating: others, count: n / 30))"
+        : n % 7 == 0 ? "## Heading \(n) — “quoted”"
+        : "\t- item \(n): café, naïve, Ωμέγα \(String(repeating: "w", count: n % 40))"
+    }
+    let page = Page(
+      raw: parseMarkdown(Data(lines.joined(separator: "\n").utf8)), theme: .fallbackDark,
+      metrics: LayoutMetrics(widthPx: Self.widthPx, scale: 2, zoom: 1))
+    page.ensureLayout(throughY: .infinity)
+    let columns = page.drawnColumns
+    #expect(columns.lowerBound == 0 && columns.count < Self.widthPx / 2)
+    let background = Theme.fallbackDark.background
+    for selection in [nil, NSRange(location: 0, length: 100_000)] {
+      page.selection = selection
+      var lastColumnDrawn = 0
+      for index in 0..<TileRasterizer.tileCount(pageHeightPx: page.heightPx) {
+        var whole = [UInt8](repeating: 0, count: Self.widthPx * TileRasterizer.tileHeightPx * 4)
+        whole.withUnsafeMutableBytes {
+          TileRasterizer.draw(page: page, index: index, widthPx: Self.widthPx, into: $0.baseAddress!)
+        }
+        var outside = 0
+        for y in 0..<TileRasterizer.tileHeightPx {
+          for x in 0..<Self.widthPx {
+            let at = (y * Self.widthPx + x) * 4
+            guard whole[at] != background.r || whole[at + 1] != background.g || whole[at + 2] != background.b else {
+              continue
+            }
+            lastColumnDrawn = max(lastColumnDrawn, x)
+            if !columns.contains(x) { outside += 1 }
+          }
+        }
+        #expect(outside == 0, "tile \(index), selection \(String(describing: selection))")
+      }
+      // The columns end close to what is drawn: the widest line, a selection's end mark and the right margin.
+      #expect(columns.upperBound - lastColumnDrawn < 80, "selection \(String(describing: selection))")
     }
   }
 

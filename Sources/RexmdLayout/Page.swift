@@ -37,6 +37,9 @@ public final class Page {
   public let kind: PageKind
   public let theme: Theme
   let typography: Typography
+  /// The raw page's widest line, from the content column's left edge to the end of its text (`RawColumns`); nil for
+  /// the preview, or when it is not known.
+  private var rawTextWidth: CGFloat?
   let storage = NSTextStorage()
   let layoutManager = PageLayoutManager()
   let container: NSTextContainer
@@ -181,6 +184,12 @@ public final class Page {
     self.init(
       kind: .raw, theme: theme, typography: typography, lineCount: document.lineCount,
       builder: RawBuilder(document: document, theme: theme, typography: typography), initialLines: initialLines)
+    let regular = typography.font(size: typography.codeSize, bold: false, italic: false, monospaced: true)
+    let bold = typography.font(size: typography.codeSize, bold: true, italic: false, monospaced: true)
+    if let widest = RawColumns.widestLine(of: Array(document.source.utf8), fonts: [regular, bold]) {
+      rawTextWidth =
+        RawColumns.textX(lineCount: document.lineCount, font: regular, gutterGap: typography.gutterGap) + widest
+    }
   }
 
   private init(
@@ -220,11 +229,17 @@ public final class Page {
   }
 
   /// The page's columns that anything is ever drawn in, in pixels from its left edge: the preview's content column with
-  /// a margin either side (`drawnColumns(widthPx:contentX:contentWidth:marginPx:)`), the raw page's whole width. Every
-  /// other pixel of the page is its background, so a picture of the page needs only these columns.
+  /// a margin either side (`drawnColumns(widthPx:contentX:contentWidth:marginPx:)`); the raw page's from its left edge
+  /// through its widest line, the mark a selection draws past a line's end and the right margin
+  /// (`rawDrawnColumns`), or its whole width when that line is not known. Every other pixel of the page is its
+  /// background, so a picture of the page needs only these columns.
   public var drawnColumns: Range<Int> {
     let widthPx = max(1, Int(typography.widthPx))
-    guard kind == .preview else { return 0..<widthPx }
+    guard kind == .preview else {
+      return rawDrawnColumns(
+        widthPx: widthPx, contentX: typography.contentX, contentWidth: typography.contentWidth,
+        textWidth: rawTextWidth, endPx: typography.px(4) + typography.rawMarginRight)
+    }
     return RexmdLayout.drawnColumns(
       widthPx: widthPx, contentX: Int(typography.contentX), contentWidth: Int(typography.contentWidth.rounded(.up)),
       marginPx: Int(typography.margin.rounded(.up)))

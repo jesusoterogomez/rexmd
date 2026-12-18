@@ -9,8 +9,8 @@ import RexmdTerminal
 /// `rexmd view FILE`: shows a Markdown file in the terminal pane it runs in, drawn with the kitty graphics protocol.
 ///
 /// The bar (path, `raw | preview` toggle, progress strip) runs across the top, `ChromeLayout.barHeightPx` tall; the
-/// page shows below it as tiles, from the bar's bottom (`ViewerGeometry.viewTopPx`), with an overlay scrollbar. Nothing is painted until the pane has its real size (`StartupGate`). Every 8 ms while
-/// anything moves, works or was just touched (less often otherwise: Viewer+Loop.swift) a frame reads
+/// page shows below it as tiles, from the bar's bottom (`ViewerGeometry.viewTopPx`), with an overlay scrollbar. Nothing is painted until the pane has its real size (`StartupGate`). On every display refresh
+/// while anything moves, works or was just touched (less often otherwise: Viewer+Loop.swift) a frame reads
 /// the pane size, does any layout step due (`LayoutScheduler`), steps the scroll model, makes any missing visible tile
 /// (a frame that scrolls the view makes them only within `tileStartSeconds`, leaving the rest to the next frames) and
 /// writes one synchronized update, or nothing when nothing changed; idle frames prepare the next tile each way. Writes
@@ -47,7 +47,7 @@ import RexmdTerminal
   private var lastScaleCheck = -Double.infinity
   private var isMeasuringScale = false
   /// A scale check finished off the main thread, for the next frame: `.some(nil)` when it found no Rex window.
-  private var finishedScaleCheck: Double??
+  private var finishedScaleCheck: DisplayReading??
   private var tooSmall = false
 
   // Pages, by `ViewMode.pageIndex`; built when first shown, for `pagesBuiltFor`.
@@ -295,9 +295,10 @@ import RexmdTerminal
     if events.contains(where: wantsFrame) || pendingTheme != nil { frameNow() }
   }
 
-  /// One frame.
-  func tick() {
-    let t = monotonicSeconds()
+  /// One frame, for the time of the display refresh that ran it (`refreshedAt`, from `displayRefreshed`) or for now
+  /// (`FramePacing.frameTime`).
+  func tick(refreshedAt: Double? = nil) {
+    let t = FramePacing.frameTime(refreshedAt: refreshedAt, now: monotonicSeconds(), lastFrameAt: lastTickAt)
     // A gap counts only after a frame that left the loop at full rate: a resting loop is not a stall.
     if lastTickWasPainted, loop.rate == .frames { longestFrameGap = max(longestFrameGap, t - lastTickAt) }
     beginFrame()
@@ -354,7 +355,7 @@ import RexmdTerminal
               self.isMeasuringScale = false
               self.finishedScaleCheck = .some(measured)
               // The next frame takes a new scale; an unchanged one waits for it.
-              if DisplayScale.afterCheck(current: self.scale, measured: measured) != self.scale { self.wake() }
+              if DisplayScale.afterCheck(current: self.scale, measured: measured?.scale) != self.scale { self.wake() }
             }
           }
         }
@@ -362,9 +363,11 @@ import RexmdTerminal
       var scaleChanged = false
       if let check = finishedScaleCheck {
         finishedScaleCheck = nil
-        let next = DisplayScale.afterCheck(current: scale, measured: check)
+        let next = DisplayScale.afterCheck(current: scale, measured: check?.scale)
         scaleChanged = next != scale
         scale = next
+        // Frames follow the refreshes of the display Rex's window is on.
+        followDisplay(check?.display)
       }
       // A changed scale is handled exactly like a changed pane size.
       let size = PaneSize.read(fd: STDOUT_FILENO)
@@ -389,10 +392,12 @@ import RexmdTerminal
       let ranLayout = scheduler.frame(
         page: page, other: pages[1 - mode.pageIndex], scroll: &scroll, viewHeightPx: geometry.viewHeightPx,
         needsCatchUp: needsCatchUp || readerPlace.isPending,
-        isIdle: lastTickWasIdle && !scroll.isAnimating && incoming == nil && !inputSinceLastTick, at: t)
+        isIdle: lastTickWasIdle && !scroll.isAnimating && incoming == nil && !inputSinceLastTick,
+        frameSeconds: frameSeconds, at: t)
       settlePendingPlace()
       // Layout of incoming pages shares the frame's layout time with the shown page's, which comes first.
-      stepIncoming(at: t, layoutSeconds: Self.incomingLayoutSeconds - (monotonicSeconds() - layoutStart))
+      let incomingSeconds = Self.incomingLayoutSeconds * LayoutScheduler.frameShare(frameSeconds: frameSeconds)
+      stepIncoming(at: t, layoutSeconds: incomingSeconds - (monotonicSeconds() - layoutStart))
       // Frames that lay out pages are left out of the frame-work figures, as urgent layout has its own allowance.
       frameIsMeasured = !ranLayout && incoming == nil
       stepSelectionAutoscroll()
@@ -457,7 +462,9 @@ import RexmdTerminal
   /// Takes the scale measured at launch, the first time one is needed.
   private func useLaunchScale(at t: Double) {
     guard lastScaleCheck == -.infinity else { return }
-    scale = launchScale.value()
+    let reading = launchScale.value()
+    scale = reading?.scale ?? DisplayScale.fallback
+    followDisplay(reading?.display)
     lastScaleCheck = t
   }
 
