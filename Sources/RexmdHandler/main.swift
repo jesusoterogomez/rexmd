@@ -1,12 +1,6 @@
 import AppKit
 import RexmdSetup
 
-/// What an open needs from the config, read once per batch of files.
-private struct OpenContext {
-  var previousHandler: String?
-  var rexmdPath: String?
-}
-
 /// rexmd-handler.app: the background app macOS asks to open Markdown files. An open sent by Rex becomes a rexmd pane
 /// (`rexmd open`); any other goes to the app that handled Markdown before rexmd. A file whose open fails falls back
 /// (`nextOpenStep`) until something opens it. It quits once every file is done, or 5 seconds after launch when none
@@ -32,6 +26,7 @@ private struct OpenContext {
   func application(_ application: NSApplication, open urls: [URL]) {
     quitGeneration += 1
     let sender = senderBundleID()
+    // Read once per batch of files.
     let config: Config?
     do {
       config = try Config.load(from: paths.configFile)
@@ -39,12 +34,10 @@ private struct OpenContext {
       log("cannot read \(paths.configFile.path): \(error.localizedDescription)")
       config = nil
     }
-    let context = OpenContext(previousHandler: config?.previousHandler, rexmdPath: config?.rexmdPath)
-    let decision = route(
-      senderBundleID: sender, previousHandler: context.previousHandler, handlerExists: handlerExists)
+    let decision = route(senderBundleID: sender, previousHandler: config?.previousHandler, handlerExists: handlerExists)
     // Every file counts before any starts, so an early failure cannot quit before the rest are tried.
     pending += urls.count
-    for url in urls { attempt(decision, file: url, context: context) }
+    for url in urls { attempt(decision, file: url, config: config) }
   }
 
   private func handlerExists(_ bundleID: String) -> Bool {
@@ -62,38 +55,38 @@ private struct OpenContext {
 
   // MARK: Attempts
 
-  private func attempt(_ way: OpenRoute, file: URL, context: OpenContext) {
+  private func attempt(_ way: OpenRoute, file: URL, config: Config?) {
     switch way {
     case .rexPreview:
-      guard let rexmdPath = context.rexmdPath else {
+      guard let rexmdPath = config?.rexmdPath else {
         log("no config at \(paths.configFile.path), so no rexmd to run for \(file.path): run \"rexmd setup\"")
-        finished(way, file: file, outcome: .failed, context: context)
+        finished(way, file: file, outcome: .failed, config: config)
         return
       }
-      runRexmdOpen(rexmdPath: rexmdPath, file: file, context: context)
+      runRexmdOpen(rexmdPath: rexmdPath, file: file, config: config)
     case .forward(let bundleID):
       guard let app = launchServices.appURL(forBundleID: bundleID) else {
         log("\(bundleID) is no longer installed, so \(file.path) cannot go to it")
-        finished(way, file: file, outcome: .failed, context: context)
+        finished(way, file: file, outcome: .failed, config: config)
         return
       }
-      open(file, with: app, as: way, context: context)
+      open(file, with: app, as: way, config: config)
     case .textEdit:
       let textEdit =
         launchServices.appURL(forBundleID: HandlerIdentity.textEditBundleID)
         ?? URL(fileURLWithPath: "/System/Applications/TextEdit.app")
-      open(file, with: textEdit, as: way, context: context)
+      open(file, with: textEdit, as: way, config: config)
     }
   }
 
-  private func finished(_ way: OpenRoute, file: URL, outcome: OpenOutcome, context: OpenContext) {
+  private func finished(_ way: OpenRoute, file: URL, outcome: OpenOutcome, config: Config?) {
     switch nextOpenStep(
-      after: way, outcome: outcome, previousHandler: context.previousHandler, handlerExists: handlerExists)
+      after: way, outcome: outcome, previousHandler: config?.previousHandler, handlerExists: handlerExists)
     {
     case .done:
       fileDone()
     case .retry(let next):
-      attempt(next, file: file, context: context)
+      attempt(next, file: file, config: config)
     case .giveUp:
       log("nothing could open \(file.path)")
       fileDone()
@@ -101,7 +94,7 @@ private struct OpenContext {
   }
 
   /// Runs `rexmd open`, giving up on it after `openTimeoutSeconds` (a hung `rex`), which counts as a failed open.
-  private func runRexmdOpen(rexmdPath: String, file: URL, context: OpenContext) {
+  private func runRexmdOpen(rexmdPath: String, file: URL, config: Config?) {
     TimedProcess.run(
       executable: URL(fileURLWithPath: rexmdPath), arguments: ["open", file.path], timeout: Self.openTimeoutSeconds
     ) { [weak self] result in
@@ -122,19 +115,19 @@ private struct OpenContext {
           opened = false
           self.log("cannot run \(rexmdPath): \(reason)")
         }
-        self.finished(.rexPreview, file: file, outcome: opened ? .opened : .failed, context: context)
+        self.finished(.rexPreview, file: file, outcome: opened ? .opened : .failed, config: config)
       }
     }
   }
 
-  private func open(_ file: URL, with app: URL, as way: OpenRoute, context: OpenContext) {
+  private func open(_ file: URL, with app: URL, as way: OpenRoute, config: Config?) {
     NSWorkspace.shared.open([file], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()) {
       [weak self] _, error in
       let description = error?.localizedDescription
       Task { @MainActor in
         guard let self else { return }
         if let description { self.log("cannot open \(file.path) with \(app.path): \(description)") }
-        self.finished(way, file: file, outcome: description == nil ? .opened : .failed, context: context)
+        self.finished(way, file: file, outcome: description == nil ? .opened : .failed, config: config)
       }
     }
   }
