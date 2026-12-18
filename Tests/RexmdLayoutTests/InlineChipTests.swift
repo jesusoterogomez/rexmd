@@ -154,7 +154,7 @@ import Testing
 
   @Test func unbalancedKbdAndOtherTagsShowAsSource() {
     #expect(builtText("a <kbd>b\n").string == "a <kbd>b\n")
-    #expect(builtText("a <em>b</em> <span>c</span>\n").string == "a <em>b</em> <span>c</span>\n")
+    #expect(builtText("a <span>c</span> <abbr>d</abbr>\n").string == "a <span>c</span> <abbr>d</abbr>\n")
   }
 
   /// Text that only spells a tag, with a backslash or entities, is shown as written.

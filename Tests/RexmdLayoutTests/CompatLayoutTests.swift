@@ -92,8 +92,8 @@ import Testing
   }
 
   @Test func rawHTMLBlockLinesWrapInsteadOfRunningPastTheColumn() {
-    let html = "<p><img src=\"" + String(repeating: "a", count: 300) + "\" alt=\"logo\"></p>"
-    let style = paragraphStyle(of: "<p>", in: builtText(html + "\n"))
+    let html = "<table><tr><td><img src=\"" + String(repeating: "a", count: 300) + "\" alt=\"logo\"></td></tr></table>"
+    let style = paragraphStyle(of: "<table>", in: builtText(html + "\n"))
     #expect(style?.lineBreakMode == .byWordWrapping || style?.lineBreakMode == .byCharWrapping)
   }
 
