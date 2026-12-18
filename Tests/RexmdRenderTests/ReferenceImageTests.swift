@@ -18,6 +18,19 @@ import Testing
     #expect(try staleReferences(in: directory, prefix: "sample-dark-", tileCount: 11).isEmpty)
   }
 
+  /// The references in the folder itself are for the macOS its `macos-version` names; another macOS has a folder of
+  /// its own, and so does every macOS when no version is named.
+  @Test func eachMajorMacOSHasItsOwnReferences() throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    #expect(referencesFolder(in: directory, macOS: 26) == directory.appendingPathComponent("macos-26"))
+    try Data("26\n".utf8).write(to: directory.appendingPathComponent("macos-version"))
+    #expect(referencesFolder(in: directory, macOS: 26) == directory)
+    #expect(referencesFolder(in: directory, macOS: 27) == directory.appendingPathComponent("macos-27"))
+    // A version with no folder yet has no stale references.
+    #expect(try staleReferences(in: directory.appendingPathComponent("macos-27"), prefix: "sample-", tileCount: 0) == [])
+  }
+
   @Test func passingComparisonDeletesTheDrawingLeftByAnEarlierMismatch() throws {
     // Under `REXMD_RECORD=1` every comparison records instead, which this test does not cover.
     guard !isRecordingReferences else { return }

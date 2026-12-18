@@ -121,8 +121,22 @@ func pixel(_ image: CGImage, x: Int, y: Int) -> RGB {
   return Pixels(width: widthPx, height: TileRasterizer.tileHeightPx, bytes: bytes)
 }
 
-/// `Tests/Fixtures/references`, where the reference images are.
-let referencesDirectory = fixturesDirectory.appendingPathComponent("references")
+/// Where the reference images for the running macOS are: `referencesFolder(in:macOS:)` for its major version.
+let referencesDirectory = referencesFolder(
+  in: fixturesDirectory.appendingPathComponent("references"),
+  macOS: ProcessInfo.processInfo.operatingSystemVersion.majorVersion)
+
+/// The folder in `base` (`Tests/Fixtures/references`) with the reference images for macOS `major`.
+///
+/// Each major version of macOS draws text a little differently: the same page differs from one to the next in a few
+/// dozen pixels along the edges of some glyphs. So each has references of its own, compared just as strictly. Those in
+/// `base` itself were drawn on the version its `macos-version` file names; those of any other version are in
+/// `base/macos-<major>` (CI's runner is on a newer macOS than development is, at times).
+func referencesFolder(in base: URL, macOS major: Int) -> URL {
+  let recorded = (try? String(contentsOf: base.appendingPathComponent("macos-version"), encoding: .utf8))
+    .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+  return recorded == major ? base : base.appendingPathComponent("macos-\(major)")
+}
 
 /// Whether `REXMD_RECORD=1` is set, so reference images are written rather than compared.
 var isRecordingReferences: Bool { ProcessInfo.processInfo.environment["REXMD_RECORD"] == "1" }
@@ -130,6 +144,8 @@ var isRecordingReferences: Bool { ProcessInfo.processInfo.environment["REXMD_REC
 /// The names of reference images `<prefix><n>.png` in `directory` with an `n` of `tileCount` or more: references for
 /// tiles a page no longer has. Sorted by `n`.
 func staleReferences(in directory: URL, prefix: String, tileCount: Int) throws -> [String] {
+  // A macOS with no references yet has no folder: nothing is stale, and every reference is missing.
+  guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
   let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
   let stale = names.compactMap { name -> (Int, String)? in
     guard name.hasPrefix(prefix), name.hasSuffix(".png") else { return nil }
@@ -159,8 +175,11 @@ func expectMatchesReference(
     return
   }
   guard FileManager.default.fileExists(atPath: url.path) else {
+    try writePNG(pixels, to: actual)
+    let advice = "run the test with REXMD_RECORD=1 to record it, or, for a macOS you do not run, look at the drawing CI "
+      + "keeps and copy it there"
     Issue.record(
-      "Reference \(url.path) is missing; run the test with REXMD_RECORD=1 to record it", sourceLocation: sourceLocation)
+      "Reference \(url.path) is missing; the drawing is at \(actual.path). \(advice)", sourceLocation: sourceLocation)
     return
   }
   let expected = try readPNG(url)

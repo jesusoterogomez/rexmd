@@ -13,7 +13,12 @@ revision in `Package.swift`. Tests use Swift Testing.
 - **Reference images.** `RexmdRenderTests` compares drawn tiles of `Tests/Fixtures/sample.md` with the PNGs in
   `Tests/Fixtures/references/`. A mismatch writes `<name>.actual.png` beside the reference (git-ignored). After an
   intended change in drawing, run `REXMD_RECORD=1 swift test` once to record new references, then run `swift test`
-  again without the variable; a run with it set always fails, so it cannot be left on by mistake.
+  again without the variable; a run with it set always fails, so it cannot be left on by mistake. Each major macOS
+  draws glyph edges a little differently, so each has its own references, compared as strictly: those in
+  `references/` are for the version named in `references/macos-version` (26), and another version's are in
+  `references/macos-<major>/` (`macos-27/` for CI's runner). After recording on your Mac, CI fails on the other
+  version and keeps its drawings as the `reference-mismatches` artifact (`gh run download RUN -n
+  reference-mismatches`); look at them, then copy each `<name>.actual.png` to `references/macos-27/<name>.png`.
 - **Large fixture.** `Tests/Fixtures/large.md` (50,000 lines) is git-ignored. `PageTests` writes it when it is missing,
   and `scripts/make-large-fixture.sh` writes it by hand.
 - **Compatibility corpus.** `CompatibilityTests` parses, lays out and draws every file in `Tests/Fixtures/compat/`
