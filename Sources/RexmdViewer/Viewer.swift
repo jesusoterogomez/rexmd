@@ -26,6 +26,7 @@ import RexmdTerminal
 @MainActor public final class Viewer {
   /// The file shown.
   let file: URL
+  /// The file's path as the bar shows it: home-relative, invisible characters escaped.
   let shownPath: String
   private var debugWriter: DebugStateWriter?
   let terminal = TerminalSession()
@@ -200,7 +201,8 @@ import RexmdTerminal
 
   public init(file: URL, debugStatePath: String?) {
     self.file = file.standardizedFileURL
-    shownPath = homeRelativePath(self.file.path, home: NSHomeDirectory())
+    // A name with a bidi override or a line break shows them escaped, as the link footer does.
+    shownPath = visibleText(homeRelativePath(self.file.path, home: NSHomeDirectory()))
     debugWriter = debugStatePath.map { DebugStateWriter(path: $0) }
     images = FileImageProvider(baseDirectory: self.file.deletingLastPathComponent())
   }

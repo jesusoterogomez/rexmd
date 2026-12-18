@@ -25,9 +25,9 @@ public enum LinkAction: Equatable, Sendable {
   }
 }
 
-/// The action for `target` while `file` is shown. A link to the file shown is a jump within it; a file that is missing,
-/// or that could run something when opened (`inspect` gives the reason, `whyOpeningRuns` by default), is refused
-/// (logged only, nothing shows).
+/// The action for `target` while `file` is shown. A link to the file shown is a jump within it. Refused (logged, and
+/// the bar says it was not opened): a file that is missing, or that could run something when opened (`inspect` gives
+/// the reason, `whyOpeningRuns` by default), and a URL that is not `http`, `https` or `mailto` (`whyURLIsRefused`).
 public func linkAction(
   for target: LinkTarget, shownFile file: URL, inspect: (URL) -> String? = whyOpeningRuns(fileAt:)
 ) -> LinkAction {
@@ -39,12 +39,32 @@ public func linkAction(
     return anchor.map { .scrollToAnchor($0) } ?? .scrollToTop
   case .missing(let url): return .refuse("link to \(url.path): no such file")
   case .external(let text):
-    guard text.hasPrefix("/") else { return .openExternally(text) }
+    // A path, absolute and standardized, starts with one slash; `//host/x` is a URL with no scheme.
+    guard text.hasPrefix("/"), !text.hasPrefix("//") else {
+      if let reason = whyURLIsRefused(text) { return .refuse("link to \(text): not opened, as \(reason)") }
+      return .openExternally(text)
+    }
     if let reason = inspect(URL(fileURLWithPath: text)) {
       return .refuse("link to \(text): not opened, as opening it could run something (\(reason))")
     }
     return .openExternally(text)
   }
+}
+
+/// The URL schemes a link may open: web pages and new mail. Any other could start an app with arguments the document
+/// chose (`vscode:`, `zoommtg:`, `x-apple.systempreferences:`), run script (`javascript:`, `data:`), or reach a
+/// share or a host (`smb:`, `ssh:`, `vnc:`).
+let openableSchemes: Set<String> = ["http", "https", "mailto"]
+
+/// Why the URL `text` is not opened, or nil when it may be: its scheme is not in `openableSchemes`, or it is an `http`
+/// or `https` URL with no host.
+func whyURLIsRefused(_ text: String) -> String? {
+  let refusal = "only http, https and mailto links open"
+  guard let scheme = scheme(of: text), openableSchemes.contains(scheme), let url = URL(string: text) else {
+    return refusal
+  }
+  if scheme != "mailto", url.host?.isEmpty ?? true { return refusal + ", with a host" }
+  return nil
 }
 
 private func runnableExtensionReason(_ url: URL) -> String? {

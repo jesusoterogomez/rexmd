@@ -73,7 +73,9 @@ extension Viewer {
     case .scrollToTop: jump(toPlace:SourceAnchor(line: 1, fraction: -1))
     case .openInNewPane(let url): links.opener.openInNewPane(url)
     case .openExternally(let text): links.opener.open(text)
-    case .refuse(let message): ViewerLog.write(message)
+    case .refuse(let message):
+      ViewerLog.write(message)
+      showNote(linkRefusedNote)
     }
   }
 

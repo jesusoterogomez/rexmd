@@ -32,8 +32,11 @@ public struct LinkOpener: Sendable {
             openWithSystem(target)
             return
           }
-          TimedProcess.run(executable: URL(fileURLWithPath: rexPath), arguments: ["open", target], timeout: timeout) {
-            result in
+          let run = rexOpenInvocation(target)
+          TimedProcess.run(
+            executable: URL(fileURLWithPath: rexPath), arguments: run.arguments, directory: run.directory,
+            timeout: timeout
+          ) { result in
             switch openFallback(after: result) {
             case .none: return
             case .log:
@@ -65,6 +68,14 @@ public struct LinkOpener: Sendable {
         }
       })
   }
+}
+
+/// How `rex open` is run for `target`: its arguments, and the folder it runs in, `/`. Rex reads an argument that names a
+/// file in its working folder as that file, so in the viewer's folder (often the root of a cloned repository) a URL
+/// such as `https://host/x.command` could name a file the repository holds at `https:/host/x.command`. In `/`, only an
+/// administrator could put one there.
+func rexOpenInvocation(_ target: String) -> (arguments: [String], directory: URL) {
+  (["open", target], URL(fileURLWithPath: "/", isDirectory: true))
 }
 
 /// What follows a `rex open` that ended with `result`.

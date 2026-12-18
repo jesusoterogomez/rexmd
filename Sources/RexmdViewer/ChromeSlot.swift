@@ -155,6 +155,10 @@ public struct FooterSpec: Equatable, Sendable {
 /// The hint the link footer gives for a link that opens only with Cmd held.
 public let linkCommandHint = "⌘-click to open"
 
+/// The bar's note when a followed link is refused (a missing file, a file that could run something, a URL that is not
+/// web or mail); the viewer log says why.
+public let linkRefusedNote = "Not opened"
+
 /// What the link footer says while the pointer is over the file path in the bar, and its hint.
 public let pathFooterText = "Open in Finder"
 public let pathCommandHint = "⌘-click"

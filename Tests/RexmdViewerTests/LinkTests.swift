@@ -76,8 +76,75 @@ import Testing
   @Test func schemesAreExternal() {
     for text in ["https://example.com/a?b#c", "http://x.org", "mailto:a@b.c", "tel:+123", "obsidian://open?vault=x"] {
       #expect(resolve(text) == .external(text), "\(text)")
-      #expect(linkAction(for: resolve(text), shownFile: file) == .openExternally(text))
     }
+  }
+
+  /// Only web and mail links leave the page: every other scheme could start an app, run a script or reach a share.
+  @Test func onlyHttpHttpsAndMailtoOpen() {
+    for text in [
+      "https://example.com/a?b#c", "http://x.org", "HTTPS://EXAMPLE.COM/", "mailto:a@b.c", "MailTo:a@b.c?subject=hi",
+    ] {
+      #expect(linkAction(for: resolve(text), shownFile: file) == .openExternally(text), "\(text)")
+    }
+    for text in [
+      "javascript:alert(1)", "JavaScript:alert(1)", "data:text/html,<script>alert(1)</script>",
+      "vbscript:msgbox", "vscode://file/etc/passwd", "zoommtg://zoom.us/join?confno=1",
+      "x-apple.systempreferences:com.apple.preference.security", "ssh://host", "smb://server/share", "afp://server",
+      "vnc://host", "ftp://host/file", "tel:+123", "facetime:a@b.c", "obsidian://open?vault=x", "itms-services://?x",
+      "help:anchor=x", "applescript://com.apple.scripteditor?action=new&script=x", "//example.com/x",
+      "https:", "https://", "http:/no-host", "https:example.com",
+    ] {
+      guard case .refuse(let message) = linkAction(for: resolve(text), shownFile: file) else {
+        Issue.record("\(text) should be refused, got \(linkAction(for: resolve(text), shownFile: file))")
+        continue
+      }
+      #expect(message.contains("only http, https and mailto links open"), "\(message)")
+    }
+  }
+
+  /// Rex treats an argument that names a file in its working folder as that file, so `rex open` runs in `/`, where a
+  /// URL such as `https://host/x` cannot name a file a cloned repository put beside the document.
+  @Test func rexOpenRunsInTheRootFolder() {
+    let run = rexOpenInvocation("https://example.com/x.command")
+    #expect(run.arguments == ["open", "https://example.com/x.command"])
+    #expect(run.directory.path == "/")
+  }
+
+  /// A refusal names the destination in the viewer log: as one line, however the destination was written.
+  @Test func aRefusalIsLoggedAsOneLine() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("rexmd-log-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let log = directory.appendingPathComponent("viewer.log")
+    guard case .refuse(let message) = linkAction(for: resolve("vscode://x\n[1] forged"), shownFile: file) else {
+      Issue.record("not refused")
+      return
+    }
+    ViewerLog.write(message, to: log)
+    let text = try String(contentsOf: log, encoding: .utf8)
+    #expect(text.split(separator: "\n").count == 1 && text.contains("vscode://x\\n[1] forged"))
+    #expect(try FileManager.default.attributesOfItem(atPath: log.path)[.posixPermissions] as? Int == 0o600)
+  }
+
+  /// The footer shows control characters, bidi overrides and other invisible format characters escaped, so a
+  /// destination cannot pass for another; the text and emoji around them are kept.
+  @Test func theFooterShowsInvisibleCharactersEscaped() {
+    #expect(visibleText("https://example.com/\u{202E}fdp.exe") == "https://example.com/%E2%80%AEfdp.exe")
+    #expect(visibleText("a\u{0007}b\u{000A}c\u{007F}d\u{0085}e") == "a%07b%0Ac%7Fd%C2%85e")
+    for invisible in ["\u{200E}", "\u{200F}", "\u{202A}", "\u{202B}", "\u{202C}", "\u{202D}", "\u{2066}", "\u{2067}",
+      "\u{2068}", "\u{2069}", "\u{061C}", "\u{200B}", "\u{FEFF}", "\u{2028}", "\u{2029}", "\u{00AD}"]
+    {
+      #expect(!visibleText("x\(invisible)y").unicodeScalars.contains { $0 == invisible.unicodeScalars.first! })
+    }
+    #expect(visibleText("café 👩‍💻 — ok") == "café 👩‍💻 — ok")
+    // Through the footer's text: a URL as written, and a file whose name was decoded from the link.
+    #expect(
+      linkStatusText(for: resolve("https://a.b/\u{202E}x"), destination: "https://a.b/\u{202E}x", home: "/Users/j")
+        == "https://a.b/%E2%80%AEx")
+    let decoded = "/docs/guide/a\u{202E}fdp.txt"
+    #expect(
+      linkStatusText(for: resolve("a%E2%80%AEfdp.txt", existing: [decoded]), destination: "a%E2%80%AEfdp.txt",
+        home: "/Users/j") == "/docs/guide/a%E2%80%AEfdp.txt")
+    #expect(linkStatusText(for: resolve("#a%E2%80%8Fb"), destination: "#a%E2%80%8Fb", home: "/Users/j") == "#a%E2%80%8Fb")
   }
 
   /// These paths do not exist: the inspection of the file is replaced (`LinkSafetyTests` checks real files).
@@ -227,6 +294,26 @@ import Testing
     try bundle("Thing.prefPane")
     try bundle("Script.scptd")
     for name in ["settings.mobileconfig", "Thing.prefPane", "Script.scptd"] { expectRefused(name) }
+  }
+
+  /// Installers, archives that unpack themselves into apps, certificates and profiles that install, and Windows and
+  /// Java launchers: refused by name, whatever the system makes of them.
+  @Test func otherLaunchableFilesAreRefusedByTheirName() throws {
+    let names = [
+      "Xcode.xip", "App.ipa", "start.jnlp", "page.webarchive", "run.ps1", "run.vbs", "run.cmd", "setup.msi",
+      "short.lnk", "app.desktop", "cert.cer", "cert.crt", "id.p12", "id.pfx", "dev.mobileprovision",
+      "dev.provisionprofile", "ext.vsix", "ext.xpi", "ext.crx", "flow.alfredworkflow", "Terminal.terminal",
+      "setup.command", "tool.tool", "site.webloc", "place.inetloc", "app.fileloc", "x.pkg", "x.dmg",
+    ]
+    for name in names { try file(name) }
+    for name in names { expectRefused(name) }
+  }
+
+  /// A `file:` URL is a path like any other: one to an app is refused.
+  @Test func aFileURLToAnAppIsRefused() throws {
+    let app = try bundle("Calculator.app")
+    expectRefused(app.absoluteString)
+    expectRefused("file://" + app.path)
   }
 
   @Test func foldersAndBundlesAreRefused() throws {
