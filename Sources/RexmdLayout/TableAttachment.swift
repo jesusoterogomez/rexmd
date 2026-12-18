@@ -27,7 +27,7 @@ final class TableAttachmentCell: NSTextAttachmentCell {
   private static let measuring: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
 
   /// Row 0 is the header. Every row has one cell per column.
-  private let cells: [[NSAttributedString]]
+  let cells: [[NSAttributedString]]
   /// Cells holding inline code, as `row * columns + column`. Only a `PageLayoutManager` draws inline code's chips, so
   /// these cells are drawn through text systems of their own, made when each is first drawn.
   private let cellsWithChips: Set<Int>

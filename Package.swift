@@ -44,7 +44,12 @@ let package = Package(
     .testTarget(name: "RexmdLayoutTests", dependencies: ["RexmdLayout"]),
     .testTarget(
       name: "RexmdRenderTests",
-      dependencies: ["RexmdRender", "RexmdLayout", "RexmdDocument", "RexmdTerminal", "RexmdScroll"]),
+      dependencies: [
+        "RexmdRender", "RexmdLayout", "RexmdDocument", "RexmdTerminal", "RexmdScroll",
+        // For the compatibility harness's independent plain-text reading of each document.
+        .product(name: "cmark-gfm", package: "swift-cmark"),
+        .product(name: "cmark-gfm-extensions", package: "swift-cmark"),
+      ]),
     .testTarget(name: "RexmdScrollTests", dependencies: ["RexmdScroll"]),
     .testTarget(name: "RexmdViewerTests", dependencies: ["RexmdViewer"]),
     .testTarget(name: "RexmdSetupTests", dependencies: ["RexmdSetup"]),

@@ -31,7 +31,7 @@ final class ImageAttachmentCell: NSTextAttachmentCell {
   private let size: CGSize
   private let placeholder: CGColor
   /// Drawn when the decode yields no image.
-  private let alt: NSAttributedString
+  let alt: NSAttributedString
   /// Decodes the image; dropped once the decode starts, so whatever it holds is released with it.
   private var decode: (@Sendable () -> CGImage?)?
   /// Set when the cell is freed, so a decode still queued for it (its page was replaced, as on every frame of a
