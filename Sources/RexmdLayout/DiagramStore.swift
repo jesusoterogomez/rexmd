@@ -26,8 +26,18 @@ import Foundation
 @MainActor public final class DiagramStore {
   /// The bitmap bytes kept; the newest result is kept even when it alone is larger.
   static let cacheBytes = 128 * 1024 * 1024
-  /// How long the renderer is kept with nothing to draw.
-  static let idleRelease: TimeInterval = 180
+  /// How long the renderer is kept with nothing to draw. Its web view keeps three WebKit processes up (web content, GPU
+  /// and networking, about 45 MB together), and a diagram drawn again later is usually on disk, or costs a cold start
+  /// of a few hundred milliseconds.
+  static let idleRelease: TimeInterval = 20
+
+  /// Runs `body` on the main actor after `delay` seconds: the store's only clock, so tests can run it by hand.
+  typealias Timer = @MainActor (_ delay: TimeInterval, _ body: @escaping @MainActor () -> Void) -> Void
+
+  /// `Timer` on the main queue.
+  static let mainQueueTimer: Timer = { delay, body in
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { body() } }
+  }
 
   private struct Waiter {
     weak var owner: HighlightOwner?
@@ -39,6 +49,7 @@ import Foundation
 
   private let makeRenderer: @MainActor () -> (any DiagramRendering)?
   private let idleRelease: TimeInterval
+  private let timer: Timer
   private var renderer: (any DiagramRendering)?
   /// Set once the renderer could not be made because the library is not installed.
   private var isUnavailable = false
@@ -85,10 +96,12 @@ import Foundation
   /// installed.
   init(
     idleRelease: TimeInterval = DiagramStore.idleRelease, disk: DiagramDiskCache? = nil,
+    after timer: @escaping Timer = DiagramStore.mainQueueTimer,
     makeRenderer: @escaping @MainActor () -> (any DiagramRendering)?
   ) {
     self.idleRelease = idleRelease
     self.disk = disk
+    self.timer = timer
     self.makeRenderer = makeRenderer
   }
 
@@ -180,6 +193,8 @@ import Foundation
     if forViewer { viewerOnly.insert(key) }
     waiting[key] = [waiter]
     releasesWhenIdle = false
+    // A release timer running now does nothing: the next starts once this is done.
+    idleGeneration += 1
     guard let disk, !forViewer else {
       queued.append(key)
       renderNext()
@@ -194,10 +209,10 @@ import Foundation
     reading.remove(key)
     if let result {
       deliver(key, result)
-      return
+    } else if waiting[key] != nil {
+      queued.append(key)
     }
-    guard waiting[key] != nil else { return }
-    queued.append(key)
+    // Draws what is queued, or else starts the release timer again.
     renderNext()
   }
 
@@ -310,18 +325,18 @@ import Foundation
     }
   }
 
-  /// Lets the renderer go `idleRelease` from now, unless another diagram is drawn first.
+  /// Lets the renderer go `idleRelease` from now, unless another diagram is asked for first.
   private func scheduleRelease() {
     guard renderer != nil else { return }
     idleGeneration += 1
     let generation = idleGeneration
-    DispatchQueue.main.asyncAfter(deadline: .now() + idleRelease) { [weak self] in
-      MainActor.assumeIsolated { self?.releaseIfIdle(since: generation) }
-    }
+    timer(idleRelease) { [weak self] in self?.releaseIfIdle(since: generation) }
   }
 
+  /// Lets the renderer go, and with it its web view and WebKit's processes, unless a diagram was asked for since
+  /// `generation` (`request` starts a new one) or one is being drawn.
   private func releaseIfIdle(since generation: Int) {
-    guard generation == idleGeneration, !isRendering else { return }
+    guard generation == idleGeneration, !isRendering, queued.isEmpty, reading.isEmpty else { return }
     renderer = nil
   }
 }

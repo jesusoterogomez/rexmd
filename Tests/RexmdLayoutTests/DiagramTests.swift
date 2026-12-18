@@ -32,6 +32,24 @@ import UniformTypeIdentifiers
   }
 }
 
+/// Draws nothing until `finish()`, which completes the render in hand with a small picture.
+@MainActor private final class HeldRenderer: DiagramRendering {
+  var isUsable = true
+  private var completion: (@MainActor (DiagramResult) -> Void)?
+
+  func render(
+    source: String, colors: DiagramColors, scale: CGFloat, completion: @escaping @MainActor (DiagramResult) -> Void
+  ) {
+    self.completion = completion
+  }
+
+  func finish() {
+    let completion = completion
+    self.completion = nil
+    completion?(.image(solidImage(width: 4, height: 2, FakeRenderer.fill), size: CGSize(width: 2, height: 1)))
+  }
+}
+
 /// A picture in `color`, its rightmost `FakeRenderer.edgePx` pixels in `FakeRenderer.edge`.
 private func solidImage(width: Int, height: Int, _ color: RGB) -> CGImage {
   let context = CGContext(
@@ -417,6 +435,37 @@ private let flowchart = """
     #expect(store.hasRenderer && store.renderersMade == 2)
   }
 
+  @Test func theRendererIsLetGoTwentySecondsAfterItsLastDiagramButNeverWhileDrawing() async {
+    #expect(DiagramStore.idleRelease == 20)
+    // The store's timer, run by hand: each call is a delay and what runs after it.
+    var timers: [(delay: TimeInterval, run: @MainActor () -> Void)] = []
+    var renderers: [HeldRenderer] = []
+    let store = DiagramStore(after: { delay, run in timers.append((delay, run)) }) {
+      renderers.append(HeldRenderer())
+      return renderers.last
+    }
+    store.request(DiagramKey(source: "graph TD", colors: DiagramColors(.fallbackDark), scale: 2), owner: nil) {}
+    #expect(store.hasRenderer && renderers.count == 1)
+    // No timer while it draws; the 20 s start once it has finished.
+    #expect(timers.isEmpty)
+    renderers[0].finish()
+    await OnceWaiter.wait { resume in DispatchQueue.main.async { resume() } }
+    #expect(timers.map(\.delay) == [20])
+    // Another diagram asked for before the 20 s are up: the timer goes off while it is drawn and does nothing.
+    store.request(DiagramKey(source: "graph LR", colors: DiagramColors(.fallbackDark), scale: 2), owner: nil) {}
+    timers.removeFirst().run()
+    #expect(store.hasRenderer && renderers.count == 1)
+    renderers[0].finish()
+    await OnceWaiter.wait { resume in DispatchQueue.main.async { resume() } }
+    // 20 s with nothing asked for: let go.
+    #expect(timers.count == 1)
+    timers.removeFirst().run()
+    #expect(!store.hasRenderer)
+    // Asked again: a new one.
+    store.request(DiagramKey(source: "graph RL", colors: DiagramColors(.fallbackDark), scale: 2), owner: nil) {}
+    #expect(store.hasRenderer && renderers.count == 2)
+  }
+
   @Test func theRendererIsLetGoWhenIdle() async {
     let store = DiagramStore(idleRelease: 0.05) { FakeRenderer() }
     await waitForDiagrams(diagramPage(flowchart, diagrams: store))
@@ -425,6 +474,15 @@ private let flowchart = """
   }
 
   // MARK: A real render
+
+  /// A data store kept in memory only, so WebKit's networking process ends with the web view.
+  @Test(.enabled(if: CGSessionCopyCurrentDictionary() != nil, "needs a window server"))
+  func theWebViewKeepsNoDataOnDisk() throws {
+    #expect(WebKitRuntime.load())
+    let webView = try #require(WebKitRuntime.makeWebView())
+    #expect(webView.value(forKeyPath: "configuration.websiteDataStore.persistent") as? Bool == false)
+    #expect((webView as? NSView)?.frame.size == CGSize(width: 800, height: 600))
+  }
 
   /// One diagram and one error drawn by the vendored Mermaid in a web view. Set `REXMD_DIAGRAM_PNG` to a path to keep
   /// the image for a look.

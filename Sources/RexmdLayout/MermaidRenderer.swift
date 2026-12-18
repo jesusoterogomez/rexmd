@@ -313,6 +313,11 @@ enum MermaidLibrary {
     """
 }
 
+/// `WKWebView`'s initializer with a configuration, which the runtime cannot reach through `NSView`.
+@objc private protocol WebViewMaking: AnyObject {
+  init(frame: CGRect, configuration: NSObject)
+}
+
 /// WebKit, loaded when first needed and driven through the Objective-C runtime, so the binary does not link it.
 @MainActor enum WebKitRuntime {
   private nonisolated static let path = "/System/Library/Frameworks/WebKit.framework/WebKit"
@@ -322,10 +327,21 @@ enum MermaidLibrary {
     dlopen(path, RTLD_NOW) != nil
   }
 
-  /// A new `WKWebView` with the default configuration, never shown; `nil` when WebKit is not loaded.
+  /// A new `WKWebView`, never shown, with a data store of its own kept in memory only; `nil` when WebKit is not
+  /// loaded. With no persistent data store, WebKit's networking process ends soon after the web view is let go, as its
+  /// web content process does, instead of living as long as the viewer.
   static func makeWebView() -> NSObject? {
-    guard let type = NSClassFromString("WKWebView") as? NSView.Type else { return nil }
-    return type.init(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+    guard let type = NSClassFromString("WKWebView") as? NSView.Type,
+      let configurationType = NSClassFromString("WKWebViewConfiguration") as? NSObject.Type,
+      let storeType = NSClassFromString("WKWebsiteDataStore") as AnyObject?,
+      let store = storeType.perform(NSSelectorFromString("nonPersistentDataStore"))?.takeUnretainedValue()
+    else { return nil }
+    let configuration = configurationType.init()
+    configuration.setValue(store, forKey: "websiteDataStore")
+    // `-[WKWebView initWithFrame:configuration:]`, called through a protocol that declares it, so the usual
+    // alloc/init memory rules apply.
+    let maker = unsafeBitCast(type as AnyClass, to: WebViewMaking.Type.self)
+    return maker.init(frame: CGRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration) as? NSObject
   }
 
   private typealias Completion = @convention(block) (AnyObject?, NSError?) -> Void

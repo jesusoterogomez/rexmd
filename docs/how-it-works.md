@@ -31,7 +31,10 @@ another theme), or else as an estimate from its kind and shape (the longest path
 messages of a sequence diagram); its source shows only if Mermaid cannot draw it. When the image arrives, new pages are
 laid out and swapped in at the reader's place, as for a file change. Results are kept in memory by source text, theme
 colours and scale, so a reload or a new width draws nothing again, while a zoom or theme change does. The web view is
-let go three minutes after its last diagram, or as soon as the file no longer has one.
+let go 20 seconds after the last diagram was asked for, never while one is being drawn, or as soon as the file no
+longer has one; the next diagram to draw makes it again. Its data store is kept in memory only, so WebKit's web
+content and networking processes end with it (about 50 MB together with the memory rexmd gives back), and its GPU
+process on WebKit's own timer a minute or so later.
 
 Drawn diagrams are also kept on disk, in `~/Library/Caches/rexmd/diagrams`: one file per diagram with its PNG and its
 natural size (or Mermaid's error), named by a hash of the source, the theme colours and the Mermaid configuration made
