@@ -209,15 +209,20 @@ handles inside the app. So the viewer runs Rex's own setting action with `osascr
 (`tell application id "com.superlogical.rex" to perform "client.setting.interface.window.sidebar_swipe"`). AppleScript
 passes the action no value, so each run steps the setting on, `swipe` to `option_swipe` to `off` and round again: a
 pause runs it twice, a restore once. After each run the viewer reads the value Rex stores (`Workspace.sidebarSwipe` in
-Rex's preferences, where Option-Swipe is written `optionSwipe`), waiting up to 0.3 s for it as Rex writes it a moment
-later; it never runs the action more than three times for one switch, and it stops, leaving the record as for any
-failed switch, when the value doesn't move or lands off the plan. It never steps from a setting it didn't make: a pause
-starts only from `swipe`, a restore only from `off`. Earlier versions ran two init.lua actions from the key block
-instead, but performed through AppleScript while a detached window (a tab moved out to a window of its own) is the one
-used last, an init.lua action makes Rex open a new window; Rex's built-in action doesn't. When AppleScript can't reach
-Rex (macOS denies it Automation for Rex, say), the viewer falls back to `rex api call client.perform` with the setting
-action and the value, which works but shows the notice. Nothing is run while Rex.app isn't running, since
-`tell application` would launch it.
+Rex's preferences, where Option-Swipe is written `optionSwipe`), waiting up to 1.5 s for it as Rex writes it a moment
+later (usually within 0.3 s); it never runs the action more than three times for one switch. It never steps from a
+setting it didn't make: a pause starts only from `swipe`, a restore only from `off`. When the value doesn't move it
+stops on `swipe` or `off`, but not on `option_swipe`, which only its own steps lead to: it runs the action again
+there. Before the first step it marks the shared record (below) `switching`, under the lock, and a switch that fails
+leaves the mark. An `option_swipe` under a marked record is the guard's own, never the user's choice: the owner
+finishes the pause, or the owner leaving, the helper or the next viewer to start turns it round to `swipe`. A marked
+record over `swipe`, a step that may still land, is kept until its 3-second lease runs out.
+
+Earlier versions ran two init.lua actions from the key block instead, but performed through AppleScript while a
+detached window (a tab moved out to a window of its own) is the one used last, an init.lua action makes Rex open a new
+window; Rex's built-in action doesn't. When AppleScript can't reach Rex (macOS denies it Automation for Rex, say), the
+viewer falls back to `rex api call client.perform` with the setting action and the value, which works but shows the
+notice. Nothing is run while Rex.app isn't running, since `tell application` would launch it.
 
 Several panes share one record, `~/Library/Application Support/rexmd/swipe-guard.json`: the setting to restore, the
 process that owns the pause, and when it last confirmed the pointer was still over a target. Changes to it are made

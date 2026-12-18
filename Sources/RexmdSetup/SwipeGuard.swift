@@ -47,12 +47,18 @@ public enum SidebarSwipe: String, Sendable, Equatable {
 /// The settings Rex passes through, one per run of its action, to make `change` from the stored setting (`stored`,
 /// nil for none), the last being the switch's own; empty when it is made already. Nil when the guard must not step
 /// from there: a pause starts only from `swipe` and a restore only from `off`, so the user's own option-swipe, or a
-/// value rexmd does not know, is never stepped over. Never longer than `RexSidebarSwipe.maxSteps`.
-public func sidebarSwipeSteps(from stored: String?, for change: SwipeSwitch) -> [SidebarSwipe]? {
+/// value rexmd does not know, is never stepped over. `ownsOptionSwipe` says an `option_swipe` found is the guard's
+/// own (a pause that stopped midway, under a marked record): then either switch steps on from it. Never longer than
+/// `RexSidebarSwipe.maxSteps`.
+public func sidebarSwipeSteps(
+  from stored: String?, for change: SwipeSwitch, ownsOptionSwipe: Bool = false
+) -> [SidebarSwipe]? {
   guard let current = SidebarSwipe(stored: stored) else { return nil }
   let target = change.value
   if current == target { return [] }
-  guard current == (change == .pause ? .swipe : .off) else { return nil }
+  guard current == (change == .pause ? .swipe : .off) || (ownsOptionSwipe && current == .optionSwipe) else {
+    return nil
+  }
   var steps = [current.next]
   while steps.last != target, steps.count < RexSidebarSwipe.maxSteps { steps.append(steps.last!.next) }
   return steps.last == target ? steps : nil
@@ -90,8 +96,8 @@ public enum SwipeGuardTiming {
   /// The longest backoff between those tries.
   public static let rexRetryMaxSeconds = 8.0
   /// How long a switch through AppleScript waits, after each run of Rex's action, for Rex to store the new value (it
-  /// writes it a moment after the action returns), and how often it reads it meanwhile.
-  public static let stepWaitSeconds = 0.3
+  /// writes it a moment after the action returns, usually within 0.3 s), and how often it reads it meanwhile.
+  public static let stepWaitSeconds = 1.5
   public static let stepPollSeconds = 0.02
   /// How long it waits for Rex at most.
   public static let rexWaitSeconds = 24 * 3600.0
@@ -109,20 +115,33 @@ public struct SwipeGuardRecord: Codable, Equatable, Sendable {
   public var original: String
   public var owner: Int32
   public var renewedAt: Double?
+  /// A switch was begun from this record and has not been seen through: written before the first step, so a switch
+  /// that stops midway, leaving Rex's setting on `option_swipe` (a step of Rex's action the guard made), is known as
+  /// the guard's own and turned back to `swipe`, never taken for the user's choice.
+  public var switching: Bool
 
-  public init(original: String, owner: Int32, renewedAt: Double?) {
+  public init(original: String, owner: Int32, renewedAt: Double?, switching: Bool = false) {
     self.original = original
     self.owner = owner
     self.renewedAt = renewedAt
+    self.switching = switching
   }
 
   /// Read leniently: a record missing its original value was still written over `swipe`, the only value the guard
-  /// turns off.
+  /// turns off; one from before the marker has no switch under way.
   public init(from decoder: any Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     original = try container.decodeIfPresent(String.self, forKey: .original) ?? SidebarSwipe.swipe.rawValue
     owner = try container.decode(Int32.self, forKey: .owner)
     renewedAt = try container.decodeIfPresent(Double.self, forKey: .renewedAt)
+    switching = try container.decodeIfPresent(Bool.self, forKey: .switching) ?? false
+  }
+
+  /// This record, marked or not as a switch under way.
+  public func marked(_ switching: Bool = true) -> SwipeGuardRecord {
+    var record = self
+    record.switching = switching
+    return record
   }
 }
 
@@ -161,31 +180,38 @@ public struct SwipeGuardStep: Equatable, Sendable {
 /// process's id, the time (seconds since 1970) and which processes are alive.
 ///
 /// The guard pauses only a `swipe` setting, so a pause always ends with `swipe` again, whatever the record's
-/// `original` says. A record holds only while the setting is still `off`: once the user changed it, theirs stands and
-/// the record is dropped. Nothing is ever switched when the setting was not `swipe` to begin with.
+/// `original` says. A record holds while the setting is still `off`, or while it is `option_swipe` under a record
+/// marked `switching` (a pause that stopped midway, which the guard made): once the user changed it otherwise, theirs
+/// stands and the record is dropped. A marked record over `swipe` (a switch whose step may still land) is kept until
+/// its lease runs out or its owner is gone. Nothing is ever switched when the setting was not `swipe` to begin with.
 public func swipeGuardStep(
   _ event: SwipeGuardEvent, stored: String?, record: SwipeGuardRecord?, selfPID: Int32, now: Double,
   isAlive: (Int32) -> Bool
 ) -> SwipeGuardStep {
   let setting = SidebarSwipe(stored: stored)
-  let held = setting == .off ? record : nil
+  let marked = record?.switching == true
+  let held = setting == .off || (marked && setting == .optionSwipe) ? record : nil
+  let landing = marked && setting == .swipe ? record : nil
   let dropStale = SwipeGuardStep(change: nil, file: record == nil ? .keep : .delete)
   let restore = SwipeGuardStep(change: .restore, file: .delete)
   let nothing = SwipeGuardStep(change: nil, file: .keep)
+  // At a viewer's start its own id on the record is an earlier process's that had the same id.
+  func ownerGone(_ record: SwipeGuardRecord) -> Bool { record.owner == selfPID || !isAlive(record.owner) }
   switch event {
   case .enter:
     let mine = SwipeGuardRecord(original: SidebarSwipe.swipe.rawValue, owner: selfPID, renewedAt: now)
-    if held != nil { return SwipeGuardStep(change: nil, file: .write(mine)) }
+    // A pause left on option-swipe is finished.
+    if held != nil { return SwipeGuardStep(change: setting == .off ? nil : .pause, file: .write(mine)) }
     guard setting == .swipe else { return dropStale }
     return SwipeGuardStep(change: .pause, file: .write(mine))
   case .leave:
+    if landing != nil { return nothing }
     guard let held else { return dropStale }
     return held.owner == selfPID ? restore : nothing
   case .recover:
+    if let landing { return ownerGone(landing) || !leaseHolds(landing, now: now) ? dropStale : nothing }
     guard let held else { return dropStale }
-    // At a viewer's start its own id on the record is an earlier process's that had the same id.
-    let ownerGone = held.owner == selfPID || !isAlive(held.owner)
-    return ownerGone || !leaseHolds(held, now: now) ? restore : nothing
+    return ownerGone(held) || !leaseHolds(held, now: now) ? restore : nothing
   case .release:
     return held == nil ? dropStale : restore
   }

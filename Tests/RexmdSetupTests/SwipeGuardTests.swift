@@ -40,10 +40,22 @@ import Testing
   }
 }
 
+@Test func anOptionSwipeLeftByTheGuardsOwnPauseIsSteppedOn() {
+  // A pause that stopped midway: the pause finishes in one step, the restore goes round to swipe.
+  #expect(sidebarSwipeSteps(from: "optionSwipe", for: .pause, ownsOptionSwipe: true) == [.off])
+  #expect(sidebarSwipeSteps(from: "optionSwipe", for: .restore, ownsOptionSwipe: true) == [.off, .swipe])
+  // It only covers option-swipe: the rest is as without it.
+  #expect(sidebarSwipeSteps(from: "swipe", for: .restore, ownsOptionSwipe: true) == [])
+  #expect(sidebarSwipeSteps(from: "sideways", for: .restore, ownsOptionSwipe: true) == nil)
+}
+
 @Test func noPlanIsLongerThanThreeSteps() {
   for stored in [nil, "swipe", "option_swipe", "optionSwipe", "off", "sideways"] {
     for change in [SwipeSwitch.pause, .restore] {
-      #expect((sidebarSwipeSteps(from: stored, for: change)?.count ?? 0) <= RexSidebarSwipe.maxSteps)
+      for owns in [false, true] {
+        let steps = sidebarSwipeSteps(from: stored, for: change, ownsOptionSwipe: owns)
+        #expect((steps?.count ?? 0) <= RexSidebarSwipe.maxSteps)
+      }
     }
   }
   #expect(RexSidebarSwipe.maxSteps == 3)
@@ -173,6 +185,52 @@ private func step(
   #expect(full == SwipeGuardRecord(original: "swipe", owner: 7, renewedAt: 12.5))
   let bare = try JSONDecoder().decode(SwipeGuardRecord.self, from: Data(#"{"owner":7}"#.utf8))
   #expect(bare == SwipeGuardRecord(original: "swipe", owner: 7, renewedAt: nil))
+  #expect(!bare.switching)
+  let marked = try JSONDecoder().decode(SwipeGuardRecord.self, from: Data(#"{"owner":7,"switching":true}"#.utf8))
+  #expect(marked.switching)
+  let written = SwipeGuardRecord(original: "swipe", owner: 7, renewedAt: 1, switching: true)
+  #expect(try JSONDecoder().decode(SwipeGuardRecord.self, from: JSONEncoder().encode(written)) == written)
+}
+
+// MARK: A switch under way
+
+private func marker(owner: Int32, at time: Double?) -> SwipeGuardRecord {
+  SwipeGuardRecord(original: "swipe", owner: owner, renewedAt: time, switching: true)
+}
+
+@Test func aMarkerOverOptionSwipeIsTheGuardsOwnPauseStoppedMidway() {
+  let restore = SwipeGuardStep(change: .restore, file: .delete)
+  for stored in ["optionSwipe", "option_swipe"] {
+    // The watchdog and the next viewer to start restore it once the owner is gone or its lease ran out.
+    #expect(step(.recover, stored: stored, record: marker(owner: other, at: 999), alive: []) == restore)
+    #expect(step(.recover, stored: stored, record: marker(owner: other, at: 990)) == restore)
+    #expect(step(.recover, stored: stored, record: marker(owner: me, at: 1000)) == restore)
+    #expect(
+      step(.recover, stored: stored, record: marker(owner: other, at: 999))
+        == SwipeGuardStep(change: nil, file: .keep))
+    // Its owner restores it on leaving, and anyone on uninstall.
+    #expect(step(.leave, stored: stored, record: marker(owner: me, at: 999)) == restore)
+    #expect(step(.release, stored: stored, record: marker(owner: other, at: 999)) == restore)
+    // Over a target again, the pause is finished.
+    #expect(
+      step(.enter, stored: stored, record: marker(owner: me, at: 999))
+        == SwipeGuardStep(change: .pause, file: .write(record(owner: me, at: 1000))))
+  }
+}
+
+@Test func aMarkerOverSwipeWaitsOutItsLeaseForAStepStillToLand() {
+  let keep = SwipeGuardStep(change: nil, file: .keep)
+  #expect(step(.leave, stored: "swipe", record: marker(owner: me, at: 999)) == keep)
+  #expect(step(.recover, stored: "swipe", record: marker(owner: other, at: 999)) == keep)
+  // Run out, or its owner gone: dropped, with nothing to switch.
+  #expect(
+    step(.recover, stored: "swipe", record: marker(owner: other, at: 990))
+      == SwipeGuardStep(change: nil, file: .delete))
+  #expect(
+    step(.recover, stored: "swipe", record: marker(owner: other, at: 999), alive: [])
+      == SwipeGuardStep(change: nil, file: .delete))
+  // Over a target, the pause is tried again.
+  #expect(step(.enter, stored: "swipe", record: marker(owner: me, at: 999)).change == .pause)
 }
 
 // MARK: Which Rex client
@@ -355,12 +413,22 @@ private final class FakeProcesses: @unchecked Sendable {
   #expect(processes.logs.isEmpty)
 }
 
-@Test func aStepRexDoesNotTakeStopsTheSwitch() {
+@Test func aValueLaterThanUsualIsStillWaitedForBeforeDeciding() {
+  // Written 0.8 s after the action: past the usual 0.3 s, within the 1.5 s the guard reads for.
+  #expect(SwipeGuardTiming.stepWaitSeconds == 1.5)
+  let processes = FakeProcesses()
+  processes.lateReads = Int(0.8 / SwipeGuardTiming.stepPollSeconds)
+  #expect(processes.runner().set(.pause))
+  #expect(processes.scriptRuns == 2 && processes.stored == "off")
+  #expect(processes.logs.isEmpty)
+}
+
+@Test func aStepRexDoesNotTakeFromSwipeStopsTheSwitch() {
   let processes = FakeProcesses()
   processes.step = { $0 }
   let runner = processes.runner()
   #expect(!runner.set(.pause))
-  // One step, then a short wait for the value, and no blind second step that could go past the target.
+  // One step, then the wait for the value, and no blind second step that could go past the target.
   #expect(processes.scriptRuns == 1)
   #expect(processes.slept <= SwipeGuardTiming.stepWaitSeconds + 0.001)
   #expect(processes.slept >= SwipeGuardTiming.stepWaitSeconds - 0.05)
@@ -368,8 +436,49 @@ private final class FakeProcesses: @unchecked Sendable {
   #expect(processes.logs.count == 1)
 }
 
-@Test func aValueOffThePlanStopsTheSwitch() {
-  // A Rex that steps the other way round: the first step lands on off, not option-swipe, and the guard stops there.
+/// Counts calls across `@Sendable` closures.
+private final class Counter: @unchecked Sendable {
+  private let lock = NSLock()
+  private var count = 0
+  /// The count before this call.
+  func next() -> Int { lock.withLock { defer { count += 1 }; return count } }
+}
+
+@Test func aPauseStalledOnOptionSwipeIsFinishedNotLeftThere() {
+  // Rex ignores the second run: option-swipe, which the guard caused, is stepped on to off with a third.
+  let processes = FakeProcesses()
+  let runs = Counter()
+  processes.step = { stored in
+    let run = runs.next()
+    if run == 1 { return stored }
+    switch SidebarSwipe(stored: stored) {
+    case .swipe: return "optionSwipe"
+    case .optionSwipe: return "off"
+    default: return "swipe"
+    }
+  }
+  #expect(processes.runner().set(.pause))
+  #expect(processes.scriptRuns == 3 && processes.stored == "off")
+}
+
+@Test func aPauseThatCannotGetPastOptionSwipeStopsAfterThreeRuns() {
+  // Left on option-swipe: the store's marker has the watchdog or the next start restore it.
+  let processes = FakeProcesses()
+  processes.step = { stored in SidebarSwipe(stored: stored) == .swipe ? "optionSwipe" : stored }
+  #expect(!processes.runner().set(.pause))
+  #expect(processes.scriptRuns == RexSidebarSwipe.maxSteps && processes.stored == "optionSwipe")
+}
+
+@Test func theRestoreOfAnOptionSwipeTheGuardLeftGoesRoundToSwipe() {
+  let processes = FakeProcesses(stored: "optionSwipe")
+  #expect(!processes.runner().set(.restore))
+  #expect(processes.runs.isEmpty)
+  #expect(processes.runner().set(.restore, ownsOptionSwipe: true))
+  #expect(processes.scriptRuns == 2 && processes.stored == "swipe")
+}
+
+@Test func aRexSteppingTheOtherWayRoundStillGetsThere() {
+  // Swipe, off, option-swipe: the pause lands on off at once, and the restore goes through option-swipe it made.
   let processes = FakeProcesses()
   processes.step = { stored in
     switch SidebarSwipe(stored: stored) {
@@ -379,8 +488,18 @@ private final class FakeProcesses: @unchecked Sendable {
     }
   }
   let runner = processes.runner()
-  #expect(!runner.set(.pause))
-  #expect(processes.scriptRuns == 1)
+  #expect(runner.set(.pause))
+  #expect(processes.scriptRuns == 1 && processes.stored == "off")
+  #expect(runner.set(.restore))
+  #expect(processes.scriptRuns == 3 && processes.stored == "swipe")
+}
+
+@Test func aPauseThatFallsBackToSwipeStops() {
+  // A Rex that goes back from option-swipe to swipe: the user's own setting again, and the pause stops there.
+  let processes = FakeProcesses()
+  processes.step = { stored in SidebarSwipe(stored: stored) == .swipe ? "optionSwipe" : "swipe" }
+  #expect(!processes.runner().set(.pause))
+  #expect(processes.scriptRuns == 2 && processes.stored == "swipe")
   #expect(processes.logs.count == 1)
 }
 
@@ -425,19 +544,34 @@ private final class FakeRex: @unchecked Sendable {
   private(set) var attemptsWhileAway = 0
   var now = 1000.0
   var alive: Set<Int32> = [me, other]
+  /// A pause stops midway, on option-swipe, as a runner whose steps Rex stopped taking leaves it.
+  var stopsMidway = false
+  /// Whether each switch was told the option-swipe it may find is the guard's own.
+  private(set) var owned: [Bool] = []
+  /// The record on disk as each switch began.
+  private(set) var recordsAtSwitch: [SwipeGuardRecord?] = []
 
   init(stored: String?) { _stored = stored }
 
-  var stored: String? { lock.withLock { _stored } }
+  var stored: String? {
+    get { lock.withLock { _stored } }
+    set { lock.withLock { _stored = newValue } }
+  }
   var calls: [SwipeSwitch] { lock.withLock { _calls } }
 
-  func apply(_ change: SwipeSwitch) -> Bool {
+  func apply(_ change: SwipeSwitch, ownsOptionSwipe: Bool, record: SwipeGuardRecord?) -> Bool {
     lock.withLock {
       guard running else {
         attemptsWhileAway += 1
         return false
       }
       _calls.append(change)
+      owned.append(ownsOptionSwipe)
+      recordsAtSwitch.append(record)
+      if stopsMidway, change == .pause {
+        _stored = "optionSwipe"
+        return false
+      }
       if succeeds { _stored = change.value.rawValue }
       return succeeds
     }
@@ -462,8 +596,10 @@ private final class FakeRex: @unchecked Sendable {
   }
 
   func store(_ directory: URL, pid: Int32) -> SwipeGuardStore {
-    SwipeGuardStore(
-      directory: directory, readSetting: { self.stored }, apply: { self.apply($0) }, now: { self.now },
+    let reader = SwipeGuardStore(directory: directory, readSetting: { nil }, apply: { _, _ in false })
+    return SwipeGuardStore(
+      directory: directory, readSetting: { self.stored },
+      apply: { self.apply($0, ownsOptionSwipe: $1, record: reader.read()) }, now: { self.now },
       isAlive: { self.alive.contains($0) }, pid: pid)
   }
 }
@@ -495,20 +631,103 @@ private func temporaryDirectory() throws -> URL {
   #expect(rex.stored == "swipe")
 }
 
-@Test func aFailedSwitchChangesNoFile() throws {
+@Test func theIntentIsRecordedBeforeEachSwitch() throws {
+  let directory = try temporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let rex = FakeRex(stored: "swipe")
+  let pane = rex.store(directory, pid: me)
+  _ = pane.perform(.enter)
+  #expect(pane.read() == record(owner: me, at: 1000))
+  _ = pane.perform(.leave)
+  #expect(rex.recordsAtSwitch == [marker(owner: me, at: 1000), marker(owner: me, at: 1000)])
+  #expect(rex.owned == [false, false])
+}
+
+@Test func aFailedSwitchLeavesItsMarker() throws {
   let directory = try temporaryDirectory()
   defer { try? FileManager.default.removeItem(at: directory) }
   let rex = FakeRex(stored: "swipe")
   let pane = rex.store(directory, pid: me)
   rex.succeeds = false
   let entered = pane.perform(.enter)
-  #expect(!entered.applied && pane.read() == nil)
+  // Nothing moved, but a step could still land: the marker stays, with its lease.
+  #expect(!entered.applied && pane.read() == marker(owner: me, at: 1000) && entered.after == pane.read())
   rex.succeeds = true
   _ = pane.perform(.enter)
-  // Rex is gone when the pointer leaves: the record stays for the watchdog, the next start or doctor.
+  #expect(pane.read() == record(owner: me, at: 1000))
+  // Rex is gone when the pointer leaves: the record stays, marked, for the watchdog, the next start or doctor.
   rex.succeeds = false
   let left = pane.perform(.leave)
-  #expect(!left.applied && pane.read() == record(owner: me, at: 1000))
+  #expect(!left.applied && pane.read() == marker(owner: me, at: 1000))
+}
+
+@Test func aPauseStoppedMidwayIsRestoredByTheWatchdogNotLeftOnOptionSwipe() throws {
+  let directory = try temporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let rex = FakeRex(stored: "swipe")
+  rex.stopsMidway = true
+  let entered = rex.store(directory, pid: me).perform(.enter)
+  #expect(!entered.applied && rex.stored == "optionSwipe")
+  rex.stopsMidway = false
+  // The owner stops renewing: once the lease is out the watchdog restores it as its own, round to swipe.
+  var sleeps: [Double] = [], exited = false
+  let result = rex.watchdog(directory, sleeps: &sleeps, exited: &exited)
+  #expect(result.applied && exited)
+  #expect(rex.calls == [.pause, .restore] && rex.owned == [false, true])
+  #expect(rex.stored == "swipe" && rex.store(directory, pid: me).read() == nil)
+}
+
+@Test func aPauseStoppedMidwayIsRestoredByTheNextStart() throws {
+  let directory = try temporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let rex = FakeRex(stored: "swipe")
+  rex.stopsMidway = true
+  _ = rex.store(directory, pid: me).perform(.enter)
+  rex.stopsMidway = false
+  // The viewer was killed with it: the next viewer to start, or doctor, restores it.
+  rex.alive = [other]
+  let recovered = rex.store(directory, pid: other).perform(.recover)
+  #expect(recovered.step.change == .restore && recovered.applied)
+  #expect(rex.owned.last == true && rex.stored == "swipe")
+}
+
+@Test func aPauseStoppedMidwayIsFinishedWhenThePointerStays() throws {
+  let directory = try temporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let rex = FakeRex(stored: "swipe")
+  let pane = rex.store(directory, pid: me)
+  rex.stopsMidway = true
+  _ = pane.perform(.enter)
+  rex.stopsMidway = false
+  // The renewal a second later finishes the pause from the option-swipe the guard left.
+  rex.now = 1001
+  let renewed = pane.perform(.enter)
+  #expect(renewed.applied && rex.calls == [.pause, .pause] && rex.owned == [false, true])
+  #expect(rex.stored == "off" && pane.read() == record(owner: me, at: 1001))
+}
+
+@Test func aMarkerWhoseStepNeverLandedIsDroppedWithoutASwitch() throws {
+  let directory = try temporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let rex = FakeRex(stored: "swipe")
+  rex.succeeds = false
+  _ = rex.store(directory, pid: me).perform(.enter)
+  var sleeps: [Double] = [], exited = false
+  let result = rex.watchdog(directory, sleeps: &sleeps, exited: &exited)
+  #expect(exited && result.after == nil && rex.calls == [.pause])
+  #expect(rex.stored == "swipe")
+}
+
+@Test func aUserOptionSwipeWithoutAMarkerIsLeftAlone() throws {
+  let directory = try temporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let rex = FakeRex(stored: "swipe")
+  _ = rex.store(directory, pid: me).perform(.enter)
+  // The user picks option-swipe while the guard has the swipe off: theirs stands.
+  rex.stored = "optionSwipe"
+  rex.alive = [other]
+  let recovered = rex.store(directory, pid: other).perform(.recover)
+  #expect(recovered.step.change == nil && rex.stored == "optionSwipe" && recovered.after == nil)
 }
 
 @Test func theWatchdogStopsAtOnceWithoutARecord() throws {

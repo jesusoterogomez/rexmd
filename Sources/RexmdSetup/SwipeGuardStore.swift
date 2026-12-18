@@ -20,23 +20,26 @@ public struct SwipeGuardResult: Equatable, Sendable {
 }
 
 /// The guard's shared record, `swipe-guard.json` in `directory`, and the one place that acts on events: under an
-/// exclusive `flock` on `swipe-guard.lock`, it reads the record and Rex's setting, decides (`swipeGuardStep`),
-/// switches Rex, and writes the record atomically. Holding the lock across the switch keeps two panes, the watchdog and
-/// doctor from reading a half-made change. Blocking: never call it on the main thread.
+/// exclusive `flock` on `swipe-guard.lock`, it reads the record and Rex's setting, decides (`swipeGuardStep`), marks
+/// the record `switching` before a switch, switches Rex, and writes the record atomically. A switch that fails leaves
+/// the marked record, so a pause stopped midway on `option_swipe` is restored as the guard's own. Holding the lock
+/// across the switch keeps two panes, the watchdog and doctor from reading a half-made change. Blocking: never call it
+/// on the main thread.
 public final class SwipeGuardStore: Sendable {
   public let directory: URL
   let readSetting: @Sendable () -> String?
-  let apply: @Sendable (SwipeSwitch) -> Bool
+  let apply: @Sendable (SwipeSwitch, Bool) -> Bool
   let now: @Sendable () -> Double
   let isAlive: @Sendable (Int32) -> Bool
   /// The process acting, which owns the pauses it starts.
   public let pid: Int32
 
-  /// `readSetting` reads Rex's stored setting, `apply` switches it (returning whether it did), `now` is seconds since
-  /// 1970, `pid` is the process acting.
+  /// `readSetting` reads Rex's stored setting; `apply` switches it, told whether an `option_swipe` it finds is the
+  /// guard's own (the record was marked `switching`), and returns whether it did; `now` is seconds since 1970, `pid`
+  /// is the process acting.
   public init(
     directory: URL, readSetting: @escaping @Sendable () -> String?,
-    apply: @escaping @Sendable (SwipeSwitch) -> Bool,
+    apply: @escaping @Sendable (SwipeSwitch, Bool) -> Bool,
     now: @escaping @Sendable () -> Double = { Date().timeIntervalSince1970 },
     isAlive: @escaping @Sendable (Int32) -> Bool = isProcessAlive, pid: Int32 = getpid()
   ) {
@@ -84,19 +87,25 @@ public final class SwipeGuardStore: Sendable {
     let before = read()
     let step = swipeGuardStep(
       event, stored: readSetting(), record: before, selfPID: pid, now: now(), isAlive: isAlive)
-    var applied = step.change.map(apply) ?? true
+    var applied = true
     var after = before
+    if let change = step.change {
+      // The intent goes on disk before the first step, so a switch that stops midway is known as the guard's own.
+      var intent = before ?? SwipeGuardRecord(original: SidebarSwipe.swipe.rawValue, owner: pid, renewedAt: now())
+      if case .write(let record) = step.file { intent = record }
+      if write(intent.marked()) {
+        after = intent.marked()
+        applied = apply(change, before?.switching == true)
+      } else {
+        applied = false
+      }
+    }
     if applied {
       switch step.file {
       case .keep: break
       case .write(let record):
-        if write(record) {
-          after = record
-        } else if step.change == .pause {
-          // Switched off with no record to switch it back by: undone at once.
-          _ = apply(.restore)
-          applied = false
-        }
+        // When this fails after a pause, the marked record stays, which holds the pause as well.
+        if write(record) { after = record }
       case .delete:
         try? manager.removeItem(at: stateFile)
         after = nil
@@ -148,7 +157,8 @@ extension SwipeGuardStore {
       isRexRunning: rexIsRunning, readSetting: rexSidebarSwipeSetting, run: { runProcess($0, $1, timeout: timeout) },
       sleep: { Thread.sleep(forTimeInterval: $0) }, log: log)
     return SwipeGuardStore(
-      directory: paths.directory, readSetting: rexSidebarSwipeSetting, apply: { runner.set($0) })
+      directory: paths.directory, readSetting: rexSidebarSwipeSetting,
+      apply: { runner.set($0, ownsOptionSwipe: $1) })
   }
 }
 
@@ -202,14 +212,15 @@ final class RexSidebarSwipeRunner: Sendable {
     self.log = log
   }
 
-  /// Makes `change`; whether Rex's setting is now the switch's.
-  func set(_ change: SwipeSwitch) -> Bool {
+  /// Makes `change`; whether Rex's setting is now the switch's. `ownsOptionSwipe`: an `option_swipe` found now was left
+  /// by the guard's own pause, which stopped midway.
+  func set(_ change: SwipeSwitch, ownsOptionSwipe: Bool = false) -> Bool {
     guard isRexRunning() else {
       logOnce("Rex is not running; its sidebar swipe is switched once it is")
       return false
     }
     if state.withLock({ $0.route }) == .appleScript {
-      switch stepThroughAppleScript(change) {
+      switch stepThroughAppleScript(change, ownsOptionSwipe: ownsOptionSwipe) {
       case .reached:
         return true
       case .stopped(let reason):
@@ -244,30 +255,41 @@ final class RexSidebarSwipeRunner: Sendable {
     case scriptFailed
   }
 
-  /// Runs Rex's action through AppleScript once per step `sidebarSwipeSteps` plans from the stored value, reading the
-  /// value after each run. Stops at a run Rex's value does not follow within `stepWaitSeconds`, or at a value off the
-  /// plan: stepping on blind could go past the switch's value, and over a setting the user just chose.
-  private func stepThroughAppleScript(_ change: SwipeSwitch) -> StepOutcome {
+  /// Runs Rex's action through AppleScript, from a stored value `sidebarSwipeSteps` allows, until the value is the
+  /// switch's, reading it after each run, at most `maxSteps` runs. A run whose value does not move within
+  /// `stepWaitSeconds` stops it while the value is the user's own `swipe` or `off`: stepping on blind could go past
+  /// them. On `option_swipe`, which only the guard's own steps (or a marked pause) lead to, it runs again instead, so
+  /// it is not left there; when it still is, the marked record has the guard restore it later. A value that goes back
+  /// to `swipe` during a pause stops it too.
+  private func stepThroughAppleScript(_ change: SwipeSwitch, ownsOptionSwipe: Bool) -> StepOutcome {
     let stored = readSetting()
-    guard let steps = sidebarSwipeSteps(from: stored, for: change) else {
+    guard sidebarSwipeSteps(from: stored, for: change, ownsOptionSwipe: ownsOptionSwipe) != nil,
+      var current = SidebarSwipe(stored: stored)
+    else {
       return .stopped("it is \"\(stored ?? "")\", which the guard does not switch from")
     }
-    var current = SidebarSwipe(stored: stored)
-    for expected in steps.prefix(RexSidebarSwipe.maxSteps) {
+    let target = change.value
+    var runs = 0
+    while current != target {
+      guard runs < RexSidebarSwipe.maxSteps else {
+        return .stopped("it is still \(current.rawValue) after \(runs) runs of Rex's action")
+      }
       guard run(RexSidebarSwipe.osascript, RexSidebarSwipe.appleScriptArguments).status == 0 else {
         return .scriptFailed
       }
+      runs += 1
       let (changed, raw) = awaitChange(from: current)
-      guard changed else {
+      if !changed {
+        if current == .optionSwipe { continue }
         return .stopped(
-          "it stayed \(current?.rawValue ?? "unknown") for \(SwipeGuardTiming.stepWaitSeconds) s after Rex's action")
+          "it stayed \(current.rawValue) for \(SwipeGuardTiming.stepWaitSeconds) s after Rex's action")
       }
-      current = SidebarSwipe(stored: raw)
-      guard current == expected else {
-        return .stopped("Rex's action made it \"\(raw ?? "")\", not \(expected.rawValue); left there")
+      guard let value = SidebarSwipe(stored: raw), !(change == .pause && value == .swipe) else {
+        return .stopped("Rex's action made it \"\(raw ?? "")\"; left there")
       }
+      current = value
     }
-    return current == change.value ? .reached : .stopped("it is \(current?.rawValue ?? "unknown")")
+    return .reached
   }
 
   /// Reads the stored value until it is no longer `previous`, for up to `stepWaitSeconds`: whether it changed, and the

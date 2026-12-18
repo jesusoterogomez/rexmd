@@ -174,6 +174,9 @@ app in front, or when the viewer quits. The rest of Rex keeps your setting.
 - The switch runs Rex's own setting action through AppleScript, and Rex shows nothing when it happens. It opens no
   window, also in a tab moved out to a window of its own. If macOS doesn't allow the AppleScript (System Settings,
   Privacy & Security, Automation), rexmd switches another way, and Rex shows a short notice each time.
+- Through AppleScript, Rex's setting action can only step to the next value, so rexmd passes Option-Swipe on the way
+  to Off. If it ever stops there, rexmd finishes the pause, or turns the setting back to Swipe within a few seconds;
+  it never leaves an Option-Swipe it made.
 - If you change the setting yourself while it is paused, your choice stays.
 - If a viewer stops without turning the swipe back on (killed outright, or frozen), a small background helper does it
   within about 3 seconds. If Rex quit while the swipe was off, the helper waits for you to open Rex again (it never
