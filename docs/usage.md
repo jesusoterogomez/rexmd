@@ -124,7 +124,9 @@ the pointer is over a rexmd pane, rexmd turns the sidebar swipe off; when the po
 longer the app in front, or when the viewer quits, it turns it back on. The rest of Rex keeps your setting.
 
 - It does this only when the setting is **Swipe**. With **Option-Swipe** or **Off** it changes nothing.
-- Rex shows a short notice each time the setting changes.
+- The switch goes through two actions in the [Rex key block](#rex-key-block), and Rex shows nothing when it happens.
+  Until `rexmd setup` has added them, rexmd switches through Rex's own setting action, and Rex shows a short notice
+  each time; `rexmd doctor` says so.
 - If you change the setting yourself while it is paused, your choice stays.
 - If a viewer stops without turning the swipe back on (killed outright, or frozen), a small background helper does it
   within about 3 seconds. If Rex isn't running then, the next rexmd to start, or `rexmd doctor`, does it.
@@ -249,6 +251,9 @@ rexmd wrote, and any second rexmd block, is replaced too, leaving one. `rexmd un
   md-viewer's block is in the file, and Rex's Find when it is not. Any other earlier Cmd-F binding is replaced by these.
   The block never edits another block. When a block that binds Cmd-F is added after rexmd's, its binding wins and Cmd-F
   stops reaching rexmd; run `rexmd setup` again.
+- **Sidebar swipe actions:** the block also adds two actions with no key, "Pause Sidebar Swipe (rexmd)" and "Restore
+  Sidebar Swipe (rexmd)". The viewer runs them to [pause Rex's sidebar swipe](#rexs-sidebar-swipe-pauses-over-rexmd)
+  over its pane without a notice.
 - **Reload:** setup and uninstall run `rex config reload` after changing the block, so the running Rex takes the
   change at once. When that fails they print the command to run by hand.
 - **Check:** `rexmd doctor` reports whether the current block is in `init.lua` (a block from an earlier rexmd, an

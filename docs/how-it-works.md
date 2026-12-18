@@ -80,12 +80,19 @@ placed there by the terminal's latest report of it, is this pane's from its firs
 for its own gesture and send no ticks for it.
 
 The monitor only listens: it cannot keep an event from Rex. Rex acts on a two-finger sideways swipe first, to show or
-hide its sidebar, so while the pointer is over a rexmd pane the viewer turns that gesture off through Rex's
-`client.setting.interface.window.sidebar_swipe` action (`rex api call client.perform`), and turns it back on when the
-pointer leaves. The pointer is over the pane from the terminal's first mouse report; it has left once the system
-pointer is outside the pane's rectangle, the same test the hover effects use, since the terminal reports nothing when
-the pointer leaves. The calls run on a queue of their own, one at a time, the latest wish winning, so a frame never
-waits for `rex`.
+hide its sidebar, so while the pointer is over a rexmd pane the viewer turns that gesture off, and turns it back on when
+the pointer leaves. It only ever switches `swipe` to `off` and back: with Option-Swipe or Off set, it does nothing. The
+pointer is over the pane from the terminal's first mouse report; it has left once the system pointer is outside the
+pane's rectangle, the same test the hover effects use, since the terminal reports nothing when the pointer leaves. The
+switches run on a queue of their own, one at a time, the latest wish winning, so a frame never waits for them.
+
+Rex shows a notice for every action another program asks it for, but not for one run through AppleScript, which Rex
+handles inside the app. So the [key block](usage.md#rex-key-block) defines two actions that queue Rex's
+`client.setting.interface.window.sidebar_swipe` from inside Rex, and the viewer runs them with `osascript`
+(`tell application id "com.superlogical.rex" to perform "rexmd_sidebar_swipe_off"`, and `_on` to restore). A viewer
+checks once, with `rex actions`, that init.lua has them; when it doesn't, it falls back to
+`rex api call client.perform` with the setting action, which works but shows the notice. Nothing is run while Rex.app
+isn't running, since `tell application` would launch it.
 
 Several panes share one record, `~/Library/Application Support/rexmd/swipe-guard.json`: the setting to restore, the
 process that owns the pause, and when it last confirmed the pointer was still over its pane. Changes to it are made
