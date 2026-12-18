@@ -128,6 +128,22 @@ one, with the system's momentum and a rubber band at the edges. A tick with no t
 mouse wheel, moves the page one row through a spring. When the monitor cannot be installed, the viewer scrolls from the
 ticks alone.
 
+A global monitor hears every scroll in every app, and each event wakes the process, so the monitor is installed only
+while this pane can be scrolled (`ScrollMonitorScope`): while Rex is in front, while the terminal's reports have the
+pointer over the pane, and until a gesture it heard ends with its momentum (fingers that lift with no momentum keep it
+0.3 s), so Rex going to the back mid-gesture loses nothing. Otherwise it is removed, and scrolling in other apps does
+not wake the viewer at all. The app in front changing and the pointer's reports wake the loop, which installs or
+removes the monitor at the end of that frame; with Rex in front it is in place before the gesture, so its first event
+is heard. While it is installed, an event sent to another app's window (an inactive window under the pointer scrolls
+too) is dropped at once, the window's owner looked up once per window. Measured on an idle viewer while another app in
+front took 456 scroll events in 18 s: with the monitor always installed, 27 event deliveries and 110 thread wakeups a
+second and 0.35 % CPU; scoped, 1.5 and 16 and 0.07 %, as when nothing scrolls.
+
+macOS also scrolls an inactive window under the pointer, so a Rex pane can be scrolled with another app in front. Then
+the monitor goes in at the terminal's first report of the pointer over the pane, at the latest the gesture's first
+wheel tick, and the gesture is heard from its next event: the ticks before it move the page a row each through the
+spring, as a mouse wheel's would, and the next tick claims the rest of the gesture as usual.
+
 The diagram viewer and wide code blocks do not wait for a tick: a gesture made while the system pointer is over the pane,
 placed there by the terminal's latest report of it, is this pane's from its first event. Rex can take a sideways swipe
 for its own gesture and send no ticks for it.

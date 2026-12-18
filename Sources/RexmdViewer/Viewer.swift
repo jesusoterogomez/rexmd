@@ -166,7 +166,7 @@ import RexmdTerminal
   var incoming: Incoming?
 
   // Input and diagnostics.
-  private var monitor: NativeScrollMonitor?
+  var monitor: NativeScrollMonitor?
   private var sources: [any DispatchSourceProtocol] = []
   /// The frame timer and its rate (Viewer+Loop.swift).
   var loop = FrameLoop()

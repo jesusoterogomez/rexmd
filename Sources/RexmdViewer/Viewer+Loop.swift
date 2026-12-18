@@ -110,6 +110,9 @@ extension Viewer {
     let rate = loopRate(for: demand, at: monotonicSeconds())
     if rate != loop.rate { schedule(rate) }
     followPointerMotion(demand.pointerOverPane)
+    // The scroll monitor listens only while this pane can be scrolled: Rex in front, or the pointer over the pane. The
+    // app in front changing and the pointer's reports wake the loop, so it goes in before a gesture's next event.
+    monitor?.follow(rexIsFrontmost: rexIsFrontmost, pointerOverPane: demand.pointerOverPane, at: t)
     loop.isTicking = false
   }
 
