@@ -23,9 +23,9 @@ import RexmdTerminal
 /// changed file makes new pages, laid out a step at a time while the current ones stay on screen, and swapped in, with
 /// the reader's place kept, in one synchronized update once laid out through that place.
 @MainActor public final class Viewer {
-  /// The file shown; another one after a link to it is followed (Viewer+Links.swift).
-  var file: URL
-  var shownPath: String
+  /// The file shown.
+  let file: URL
+  let shownPath: String
   private var debugWriter: DebugStateWriter?
   let terminal = TerminalSession()
   private var parser = InputParser()
@@ -33,7 +33,7 @@ import RexmdTerminal
   private var gate = StartupGate()
   var theme = Theme.fallbackDark
   private let highlights = HighlightStore()
-  var images: FileImageProvider
+  let images: FileImageProvider
   var document = Document(blocks: [], source: "", lineCount: 0)
   private var startTime: Double?
 
@@ -67,7 +67,7 @@ import RexmdTerminal
   var barPointer = BarPointer()
   /// Scrolling wide code blocks sideways (Viewer+CodeScroll.swift).
   var codeScroll = CodeScrollTracker()
-  /// Following links, hovering them and history (Viewer+Links.swift).
+  /// Following links and hovering them (Viewer+Links.swift).
   var links = LinkState()
   /// Finding text on the page (Viewer+Find.swift).
   var find = FindState()
@@ -389,15 +389,13 @@ import RexmdTerminal
   /// Makes the pages again for `widthPx` and the current scale, deleting every tile, and keeps the reader's place.
   private func rebuildPages(widthPx: Int) {
     // Taken without laying out the shown page, which is about to go.
-    var anchor = activePage == nil ? nil : placeToKeep()
+    let anchor = activePage == nil ? nil : placeToKeep()
     let oldPage = activePage
     var sameText = true
-    // Pages on their way were made for the old width; the latest text and theme are taken now instead, and a file a
-    // link led to, shown where the link said.
+    // Pages on their way were made for the old width; the latest text and theme are taken now instead.
     if let latest = changes.takeHeld() ?? incoming?.change {
-      sameText = latest.file == file && latest.document.source == document.source
+      sameText = latest.document.source == document.source
       take(latest)
-      if let place = latest.place { anchor = place }
     } else {
       keepCodeOffsets()
     }
@@ -505,19 +503,8 @@ import RexmdTerminal
     return page
   }
 
-  /// The image provider for pages of the Markdown file `url`: the one in use when it is in the same folder as the file
-  /// shown, else a new one.
-  func imageProvider(for url: URL) -> FileImageProvider {
-    url.deletingLastPathComponent() == file.deletingLastPathComponent()
-      ? images : FileImageProvider(baseDirectory: url.deletingLastPathComponent())
-  }
-
-  /// A page of `document` in `theme` for the pages' width and the current scale. Its images come from `images`, by
-  /// default those of the file shown.
-  func makePage(
-    _ mode: ViewMode, document: Document, theme: Theme, images: FileImageProvider? = nil, initialLines: Int? = nil
-  ) -> Page {
-    let images = images ?? self.images
+  /// A page of `document` in `theme` for the pages' width and the current scale. Its images come from `images`.
+  func makePage(_ mode: ViewMode, document: Document, theme: Theme, initialLines: Int? = nil) -> Page {
     let widthPx = pagesBuiltFor?.widthPx ?? geometry?.pane.widthPx ?? 1
     let metrics = LayoutMetrics(widthPx: widthPx, scale: scale, zoom: zoom)
     let page: Page
@@ -864,10 +851,6 @@ import RexmdTerminal
   // MARK: Input
 
   var isShowingPage: Bool { geometry != nil && !tooSmall && activePage != nil && !fileMissing }
-  /// Whether history and links can take the pane elsewhere: a page is made, even while its file is missing (`File not
-  /// found` shows), so back and forward can leave a deleted file.
-  var canNavigate: Bool { geometry != nil && !tooSmall && activePage != nil }
-
   private func handle(_ event: InputEvent) {
     switch event {
     case .key(let key): handle(key)
@@ -896,9 +879,6 @@ import RexmdTerminal
     let rowHeight = Double(geometry?.cellHeightPx ?? 0), viewHeight = Double(geometry?.viewHeightPx ?? 0)
     guard let action = keyAction(key, rowHeightPx: rowHeight, viewHeightPx: viewHeight) else { return }
     if action == .quit { terminal.leaveAndExit() }
-    // Back and forward also leave a file that went missing.
-    if action == .historyBack { return goBack() }
-    if action == .historyForward { return goForward() }
     guard isShowingPage else { return }
     switch action {
     case .scroll(let px):
@@ -912,7 +892,7 @@ import RexmdTerminal
       // The end is an estimate until the page is laid out whole: the scheduler keeps heading for it.
       scheduler.follower.start(at: monotonicSeconds())
     case .toggleMode: switchMode(to: mode == .preview ? .raw : .preview)
-    case .historyBack, .historyForward, .quit: break
+    case .quit: break
     }
   }
 

@@ -279,69 +279,55 @@ import Testing
   }
 }
 
-@Suite struct NavigationHistoryTests {
-  func entry(_ name: String, line: Int = 1, mode: ViewMode = .preview) -> HistoryEntry {
-    HistoryEntry(file: URL(fileURLWithPath: "/docs/\(name).md"), mode: mode, place: SourceAnchor(line: line, fraction: 0.25))
+/// Which clicks follow which links: only a jump within the page needs no Cmd.
+@Suite struct LinkCommandClickTests {
+  let shown = URL(fileURLWithPath: "/docs/guide/intro.md")
+
+  func action(_ destination: String) -> LinkAction {
+    let existing: Set = ["/docs/guide/other.md", "/docs/guide/intro.md", "/docs/guide/report.pdf"]
+    let target = resolveLink(destination, relativeTo: shown) { existing.contains($0.path) }
+    return linkAction(for: target, shownFile: shown, inspect: { _ in nil })
   }
 
-  @Test func backReturnsToWhereTheLinkWasFollowedFrom() {
-    var history = NavigationHistory()
-    #expect(!history.canGoBack && !history.canGoForward)
-    history.visit(leaving: entry("a", line: 40))
-    // Now on b.
-    let back = history.goBack(leaving: entry("b", line: 3))
-    #expect(back == entry("a", line: 40))
-    #expect(history.canGoForward && !history.canGoBack)
-    // Forward returns to b where the reader was.
-    #expect(history.goForward(leaving: entry("a", line: 41)) == entry("b", line: 3))
-    #expect(history.canGoBack && !history.canGoForward)
-  }
-
-  @Test func eachEntryKeepsItsModeAndPlace() {
-    var history = NavigationHistory()
-    history.visit(leaving: entry("a", line: 7, mode: .raw))
-    history.visit(leaving: entry("b", line: 99, mode: .preview))
-    let first = history.goBack(leaving: entry("c"))
-    #expect(first?.place == SourceAnchor(line: 99, fraction: 0.25) && first?.mode == .preview)
-    let second = history.goBack(leaving: entry("b", line: 99))
-    #expect(second?.place == SourceAnchor(line: 7, fraction: 0.25) && second?.mode == .raw)
-    #expect(history.goBack(leaving: entry("a")) == nil)
-  }
-
-  @Test func aNewVisitForgetsWhatWasForward() {
-    var history = NavigationHistory()
-    history.visit(leaving: entry("a"))
-    history.visit(leaving: entry("b"))
-    _ = history.goBack(leaving: entry("c"))
-    #expect(history.canGoForward)
-    history.visit(leaving: entry("b"))
-    #expect(!history.canGoForward)
-    #expect(history.back.count == 2)
-  }
-
-  @Test func theOldestPlacesAreDroppedBeyondTheLimit() {
-    var history = NavigationHistory()
-    for index in 0..<(NavigationHistory.limit + 5) { history.visit(leaving: entry("p\(index)")) }
-    #expect(history.back.count == NavigationHistory.limit)
-    #expect(history.back.first == entry("p5"))
-  }
-
-  @Test func movingWithNowhereToGoChangesNothing() {
-    var history = NavigationHistory()
-    let before = history
-    #expect(history.goBack(leaving: entry("a")) == nil)
-    #expect(history.goForward(leaving: entry("a")) == nil)
-    #expect(history == before)
-  }
-}
-
-@Suite struct LinkKeysTests {
-  @Test func squareBracketsAndCmdBracketsGoBackAndForward() {
-    for key in [Key.char("["), .command("[")] {
-      #expect(keyAction(key, rowHeightPx: 30, viewHeightPx: 900) == .historyBack)
+  @Test func aPlainClickFollowsOnlyJumpsWithinThePage() {
+    for destination in ["#usage", "intro.md#usage", "intro.md"] {
+      #expect(clickFollows(action(destination), command: false), "\(destination)")
+      #expect(clickFollows(action(destination), command: true), "\(destination)")
     }
-    for key in [Key.char("]"), .command("]")] {
-      #expect(keyAction(key, rowHeightPx: 30, viewHeightPx: 900) == .historyForward)
+  }
+
+  @Test func aPlainClickDoesNotOpenAnExternalLinkButACmdClickDoes() {
+    for destination in ["https://example.com", "mailto:a@b.c", "report.pdf"] {
+      #expect(action(destination).needsCommand, "\(destination)")
+      #expect(!clickFollows(action(destination), command: false), "\(destination)")
+      #expect(clickFollows(action(destination), command: true), "\(destination)")
     }
+  }
+
+  @Test func anotherMarkdownFileOpensInANewPaneOnlyWithCmd() {
+    #expect(action("other.md#part") == .openInNewPane(URL(fileURLWithPath: "/docs/guide/other.md")))
+    #expect(!clickFollows(action("other.md"), command: false))
+    #expect(clickFollows(action("other.md"), command: true))
+  }
+
+  @Test func aRefusedOrEmptyLinkNeedsNoCmd() {
+    #expect(!action("gone.md").needsCommand)
+    #expect(!action("").needsCommand)
+  }
+
+  @Test func theBarHintShowsOnlyForAHoveredLinkThatNeedsCmd() {
+    #expect(barNote(text: nil, hover: nil, linkHint: linkCommandHint) == .text("Cmd-click to open"))
+    #expect(barNote(text: "Copied", hover: nil, linkHint: linkCommandHint) == .text("Copied"))
+    #expect(barNote(text: nil, hover: nil, linkHint: nil) == nil)
+  }
+
+  @Test func anInjectedOpenerReceivesTheNewPaneFile() {
+    final class Recorder: @unchecked Sendable {
+      var panes: [URL] = []
+    }
+    let recorder = Recorder()
+    let opener = LinkOpener(open: { _ in }, openInNewPane: { recorder.panes.append($0) })
+    if case .openInNewPane(let url) = action("other.md") { opener.openInNewPane(url) }
+    #expect(recorder.panes == [URL(fileURLWithPath: "/docs/guide/other.md")])
   }
 }

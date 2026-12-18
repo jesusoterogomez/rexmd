@@ -30,14 +30,16 @@ import Testing
     #expect(try !RexKeyBlock.uninstall(from: file))
   }
 
-  /// Back and forward go to rexmd panes; elsewhere they are Rex's own pane focus keys again.
-  @Test func cmdBracketsGoToRexmdPanesAndFocusPanesElsewhere() {
+  /// Cmd-[ and Cmd-] are Rex's own pane focus keys: the block leaves them alone. An earlier block that bound them is
+  /// out of date and is replaced whole.
+  @Test func cmdBracketsAreLeftToRex() throws {
     let block = RexKeyBlock.block
-    #expect(block.contains("rex.bind(\"cmd+[\", \"rexmd_back\")") && block.contains("rex.bind(\"cmd+]\", \"rexmd_forward\")"))
-    // Cmd-[ and Cmd-] in the kitty keyboard protocol: key codes 91 and 93 with the super modifier (8, sent as 9).
-    #expect(block.contains("\"\\27[91;9u\", \"pane.focus_previous\")"))
-    #expect(block.contains("\"\\27[93;9u\", \"pane.focus_next\")"))
+    #expect(!block.contains("cmd+[") && !block.contains("cmd+]") && !block.contains("rexmd_back"))
+    #expect(!block.contains("\\27[91;9u") && !block.contains("\\27[93;9u"))
     #expect(block.contains("if fallback ~= nil then rex.client.queue(fallback) end"))
+    let earlier = "\(RexKeyBlock.begin)\nrex.bind(\"cmd+[\", \"rexmd_back\")\n\(RexKeyBlock.end)\n"
+    #expect(RexKeyBlock.state(of: earlier) == .outdated)
+    #expect(RexKeyBlock.installed(in: earlier) == RexKeyBlock.block)
   }
 
   /// Cmd-F goes to rexmd panes as the kitty sequence for Cmd-F (102 with the super modifier); elsewhere it runs
@@ -85,7 +87,7 @@ import Testing
     #expect(!RexKeyBlock.isInstalled(in: file))
     try RexKeyBlock.install(in: file)
     #expect(RexKeyBlock.isInstalled(in: file))
-    let old = try String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: "rexmd_back", with: "rexmd_old")
+    let old = try String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: "rexmd_zoom_in", with: "rexmd_old")
     try old.write(to: file, atomically: true, encoding: .utf8)
     #expect(!RexKeyBlock.isInstalled(in: file))
     #expect(try RexKeyBlock.install(in: file))

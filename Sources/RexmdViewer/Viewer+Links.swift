@@ -3,13 +3,14 @@ import RexmdDocument
 import RexmdLayout
 import RexmdScroll
 
-/// The viewer's link state: history, the link under the pointer, and a press waiting for its release.
+/// The viewer's link state: the link under the pointer, and a press waiting for its release.
 struct LinkState {
-  var history = NavigationHistory()
   var opener = LinkOpener.rex()
   /// The link the pointer is over, shown underlined, and the bar's text for it.
   var hovered: PageLink?
   var status: String?
+  /// Whether the hovered link opens only with Cmd held (the bar says so).
+  var needsCommand = false
   /// The pointer's last reported position and, by the system's account, where it was then: the terminal reports
   /// nothing once the pointer leaves the pane, so a pointer that moved with no report has left.
   var pointer: (x: Int, y: Int)?
@@ -18,8 +19,6 @@ struct LinkState {
   var basis: HoverBasis?
   /// A press on a link, waiting for the release that makes it a click.
   var press: LinkPress?
-  /// A file for a link is being read.
-  var isLoading = false
 }
 
 struct HoverBasis: Equatable {
@@ -27,14 +26,7 @@ struct HoverBasis: Equatable {
   var offset: Int
 }
 
-/// Where a page opened by a link or by history is shown.
-enum LinkLanding {
-  /// At the heading with this slug, or the top when the file has none (or no slug is given).
-  case heading(String?)
-  case place(SourceAnchor)
-}
-
-/// Following links, hovering them, and going back and forward.
+/// Following links and hovering them.
 extension Viewer {
   // MARK: Hit-testing
 
@@ -46,9 +38,14 @@ extension Viewer {
 
   // MARK: Clicking
 
-  /// A single click's press on the page: remembers a link under it, whose release (without a drag) follows it.
+  /// A single click's press on the page: remembers a link under it, whose release (without a drag) follows it. Whether
+  /// Cmd is held is read now, at the press: a link that leaves the page opens only with it.
   func beginLinkPress(x: Int, y: Int, isSingleClick: Bool) {
-    links.press = isSingleClick ? pageLink(atX: x, y: y).map { LinkPress(link: $0, x: x, y: y) } : nil
+    let command = NSEvent.modifierFlags.contains(.command)
+    links.press = isSingleClick ? pageLink(atX: x, y: y).map { LinkPress(link: $0, x: x, y: y, command: command) } : nil
+    if let link = links.press?.link, assumedAction(for: link).needsCommand {
+      inputTrace?.note("press on a link that opens with Cmd, Cmd \(command ? "held" : "not held")")
+    }
   }
 
   /// The button came up at (`x`, `y`): follows the link pressed when this is a click on it.
@@ -59,22 +56,31 @@ extension Viewer {
     guard isLinkClick(press: press, releaseX: x, releaseY: y, releasedOn: pageLink(atX: x, y: y), slopPx: slop) else {
       return
     }
-    followLink(press.link)
+    followLink(press.link, command: press.command)
   }
 
-  /// Follows `link`: a jump within the page, another Markdown file in this pane, or something for Rex to open.
-  func followLink(_ link: PageLink) {
-    // The reader moves on: a search belongs to the page they leave.
-    closeFind()
+  /// Follows `link`: a jump within the page, or, with Cmd held (`command`, as at the press), another Markdown file in a
+  /// new pane or something for Rex to open. Without Cmd the latter do nothing.
+  func followLink(_ link: PageLink, command: Bool) {
     let target = resolveLink(link.destination, relativeTo: file) { FileManager.default.fileExists(atPath: $0.path) }
-    switch linkAction(for: target, shownFile: file) {
+    let action = linkAction(for: target, shownFile: file)
+    guard clickFollows(action, command: command) else { return }
+    // The reader moves on within the page: a search belongs to where they were.
+    closeFind()
+    switch action {
     case .nothing: break
     case .scrollToAnchor(let slug): jump(toAnchor: slug)
-    case .scrollToTop: visit(place: SourceAnchor(line: 1, fraction: -1))
-    case .openFile(let url, let anchor): open(url, landing: .heading(anchor), mode: nil, saved: nil)
+    case .scrollToTop: jump(toPlace:SourceAnchor(line: 1, fraction: -1))
+    case .openInNewPane(let url): links.opener.openInNewPane(url)
     case .openExternally(let text): links.opener.open(text)
     case .refuse(let message): ViewerLog.write(message)
     }
+  }
+
+  /// What a click on `link` would do, worked out without touching the disk: every file is taken to exist and none to
+  /// be unsafe. For the hint and the press's trace, which only need to know whether Cmd is wanted.
+  private func assumedAction(for link: PageLink) -> LinkAction {
+    linkAction(for: resolveLink(link.destination, relativeTo: file) { _ in true }, shownFile: file, inspect: { _ in nil })
   }
 
   // MARK: Hover
@@ -112,6 +118,7 @@ extension Viewer {
   func setHoveredLink(_ link: PageLink?) {
     guard link != links.hovered else { return }
     links.hovered = link
+    links.needsCommand = link.map { assumedAction(for: $0).needsCommand } ?? false
     links.status = link.map {
       linkStatusText(
         for: resolveLink($0.destination, relativeTo: file) { _ in true }, destination: $0.destination,
@@ -127,32 +134,25 @@ extension Viewer {
   func forgetLinkHover() {
     links.hovered = nil
     links.status = nil
+    links.needsCommand = false
     links.basis = nil
     links.press = nil
   }
 
   // MARK: Going to places
 
-  /// Where the reader is now, for history: the file and mode shown (or about to be), and the place in the text.
-  private func historyEntry() -> HistoryEntry {
-    let change = latest
-    return HistoryEntry(file: change.file, mode: change.mode ?? mode, place: change.place ?? placeToKeep())
-  }
-
-  /// Jumps to the heading `slug` on this page, as a visit the reader can go back from. An unknown anchor does nothing
-  /// but log.
+  /// Jumps to the heading `slug` on this page. An unknown anchor does nothing but log.
   private func jump(toAnchor slug: String) {
     guard let line = document.headingLine(forAnchor: slug) else {
       ViewerLog.write("link to #\(slug): no heading with that anchor in \(file.path)")
       return
     }
-    visit(place: SourceAnchor(line: line, fraction: 0))
+    jump(toPlace: SourceAnchor(line: line, fraction: 0))
   }
 
-  /// Scrolls this page to `place`, as a visit.
-  private func visit(place: SourceAnchor) {
+  /// Scrolls this page to `place`, when a page is shown.
+  private func jump(toPlace place: SourceAnchor) {
     guard isShowingPage else { return }
-    links.history.visit(leaving: historyEntry())
     scrollToPlace(place)
   }
 
@@ -172,69 +172,4 @@ extension Viewer {
     scroll.jump(to: place.y(in: page), animated: true)
   }
 
-  /// Opens the Markdown file `url` in this pane, reading it off the main thread. The page it leaves is where back
-  /// returns to; if the file cannot be read nothing changes. `saved` is the history to put back on failure (nil: the
-  /// history as it is now, after recording this visit).
-  private func open(_ url: URL, landing: LinkLanding, mode target: ViewMode?, saved: NavigationHistory?) {
-    guard canNavigate, !links.isLoading else { return }
-    let before = links.history
-    if saved == nil { links.history.visit(leaving: historyEntry()) }
-    let undo = saved ?? before
-    links.isLoading = true
-    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-      let read = readDocument(at: url)
-      DispatchQueue.main.async {
-        MainActor.assumeIsolated { self?.opened(read, from: url, landing: landing, mode: target, undo: undo) }
-      }
-    }
-  }
-
-  private func opened(
-    _ read: Document?, from url: URL, landing: LinkLanding, mode target: ViewMode?, undo: NavigationHistory
-  ) {
-    links.isLoading = false
-    guard let read else {
-      ViewerLog.write("link to \(url.path): cannot read the file")
-      links.history = undo
-      return
-    }
-    let place: SourceAnchor
-    switch landing {
-    case .place(let anchor): place = anchor
-    case .heading(let slug):
-      let line = slug.flatMap { read.headingLine(forAnchor: $0) }
-      if let slug, line == nil { ViewerLog.write("link to \(url.path)#\(slug): no heading with that anchor; showing the top") }
-      place = line.map { SourceAnchor(line: $0, fraction: 0) } ?? SourceAnchor(line: 1, fraction: -1)
-    }
-    submit(
-      PageChange(
-        document: read, theme: latest.theme, endsMissing: true, file: url, place: place, mode: target))
-  }
-
-  // MARK: History
-
-  func goBack() { move(.back) }
-  func goForward() { move(.forward) }
-
-  private enum Move { case back, forward }
-
-  private func move(_ direction: Move) {
-    guard canNavigate, !links.isLoading else { return }
-    let saved = links.history
-    let current = historyEntry()
-    let target =
-      direction == .back ? links.history.goBack(leaving: current) : links.history.goForward(leaving: current)
-    guard let target else { return }
-    guard target.file == file, latest.file == file else {
-      open(target.file, landing: .place(target.place), mode: target.mode, saved: saved)
-      return
-    }
-    // The same file: the view moves, after a mode switch if the entry was in the other mode.
-    if target.mode != mode, activePage != nil {
-      switchMode(to: target.mode)
-      if let page = activePage { restore(target.place, on: page) }
-    } else {
-      scrollToPlace(target.place)
-    }
-  }
 }

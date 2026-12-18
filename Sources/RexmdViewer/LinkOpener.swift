@@ -7,9 +7,14 @@ import RexmdSetup
 public struct LinkOpener: Sendable {
   /// Opens `target`: a URL, or the absolute path of a file.
   public var open: @Sendable (String) -> Void
+  /// Opens the Markdown file in a new pane beside this one, as `rexmd open FILE` does.
+  public var openInNewPane: @Sendable (URL) -> Void
 
-  public init(open: @escaping @Sendable (String) -> Void) {
+  public init(
+    open: @escaping @Sendable (String) -> Void, openInNewPane: @escaping @Sendable (URL) -> Void = { _ in }
+  ) {
     self.open = open
+    self.openInNewPane = openInNewPane
   }
 
   /// Through `rex open`, which opens it on the machine the Rex client runs on; the system's own open, here, when `rex`
@@ -19,26 +24,46 @@ public struct LinkOpener: Sendable {
   public static func rex(timeout: Double = 10, searchPath: String? = ProcessInfo.processInfo.environment["PATH"])
     -> LinkOpener
   {
-    LinkOpener { target in
-      DispatchQueue.global(qos: .userInitiated).async {
-        guard let rexPath = findExecutable(named: "rex", searchPath: searchPath) else {
-          ViewerLog.write("rex not found on PATH; opening \(target) with the system")
-          openWithSystem(target)
-          return
-        }
-        TimedProcess.run(executable: URL(fileURLWithPath: rexPath), arguments: ["open", target], timeout: timeout) {
-          result in
-          switch openFallback(after: result) {
-          case .none: return
-          case .log:
-            ViewerLog.write("rex open \(target) did not finish within \(timeout) s and was stopped; not opened again")
-          case .openWithSystem:
-            ViewerLog.write("rex open \(target) did not succeed (\(result)); opening it with the system")
+    LinkOpener(
+      open: { target in
+        DispatchQueue.global(qos: .userInitiated).async {
+          guard let rexPath = findExecutable(named: "rex", searchPath: searchPath) else {
+            ViewerLog.write("rex not found on PATH; opening \(target) with the system")
             openWithSystem(target)
+            return
+          }
+          TimedProcess.run(executable: URL(fileURLWithPath: rexPath), arguments: ["open", target], timeout: timeout) {
+            result in
+            switch openFallback(after: result) {
+            case .none: return
+            case .log:
+              ViewerLog.write("rex open \(target) did not finish within \(timeout) s and was stopped; not opened again")
+            case .openWithSystem:
+              ViewerLog.write("rex open \(target) did not succeed (\(result)); opening it with the system")
+              openWithSystem(target)
+            }
           }
         }
-      }
-    }
+      },
+      openInNewPane: { file in
+        DispatchQueue.global(qos: .userInitiated).async {
+          let config = try? Config.load(from: SupportPaths.current.configFile)
+          guard let rexPath = OpenCommand.rexPath(config: config, searchPath: searchPath),
+            let rexmdPath = Bundle.main.executableURL?.path
+          else {
+            ViewerLog.write("link to \(file.path): rex or rexmd not found; not opened")
+            return
+          }
+          // The viewer runs in a Rex pane, so `rex run` splits beside it, as `rexmd open` does.
+          TimedProcess.run(
+            executable: URL(fileURLWithPath: rexPath), arguments: openArguments(file: file, rexmdPath: rexmdPath),
+            timeout: timeout
+          ) { result in
+            if case .finished(let status, true, _) = result, status == 0 { return }
+            ViewerLog.write("link to \(file.path): opening a new pane did not succeed (\(result))")
+          }
+        }
+      })
   }
 }
 

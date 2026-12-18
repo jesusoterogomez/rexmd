@@ -1,10 +1,9 @@
 import Foundation
 
 /// The block `rexmd setup` keeps in Rex's init.lua so that Cmd-A, Cmd-F, Cmd-=, Cmd-- and Cmd-0 reach the viewer in a
-/// rexmd pane, and Cmd-[ and Cmd-] (back and forward). Rex keeps those keys for its own Select All, Find, font size and
-/// pane focus, and a program cannot ask for them; in any other pane the block runs Rex's own action, so a block left
-/// behind (a viewer that crashed, rexmd deleted) changes nothing there. Cmd-[ and Cmd-] fall back to Rex's
-/// `pane.focus_previous` and `pane.focus_next`. Cmd-F falls back to the `md_viewer_find` action when md-viewer's own
+/// rexmd pane. Rex keeps those keys for its own Select All, Find and font size, and a program cannot ask for them; in
+/// any other pane the block runs Rex's own action, so a block left behind (a viewer that crashed, rexmd deleted)
+/// changes nothing there. Cmd-F falls back to the `md_viewer_find` action when md-viewer's own
 /// block defines it (it opens md-viewer's find in an md-viewer pane and Rex's Find elsewhere), else to Rex's
 /// `client.find.open`; this block is written after md-viewer's, so its Cmd-F binding replaces md-viewer's and must keep
 /// md-viewer working. The block sits between two marker lines and is replaced whole; `rexmd uninstall` removes it.
@@ -48,8 +47,6 @@ public enum RexKeyBlock {
     rexmd_key("rexmd_zoom_in", "Zoom In (rexmd aware)", "\27[61;9u", "client.font.increase")
     rexmd_key("rexmd_zoom_out", "Zoom Out (rexmd aware)", "\27[45;9u", "client.font.decrease")
     rexmd_key("rexmd_zoom_reset", "Actual Size (rexmd aware)", "\27[48;9u", "client.font.reset")
-    rexmd_key("rexmd_back", "Back (rexmd aware)", "\27[91;9u", "pane.focus_previous")
-    rexmd_key("rexmd_forward", "Forward (rexmd aware)", "\27[93;9u", "pane.focus_next")
 
     rex.action{
       name = "rexmd_find",
@@ -73,8 +70,6 @@ public enum RexKeyBlock {
     rex.bind("cmd+=", "rexmd_zoom_in")
     rex.bind("cmd+-", "rexmd_zoom_out")
     rex.bind("cmd+0", "rexmd_zoom_reset")
-    rex.bind("cmd+[", "rexmd_back")
-    rex.bind("cmd+]", "rexmd_forward")
     """#
 
   /// The whole block, markers included, ending with a newline.

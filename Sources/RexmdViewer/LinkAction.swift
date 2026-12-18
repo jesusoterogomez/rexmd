@@ -9,12 +9,20 @@ public enum LinkAction: Equatable, Sendable {
   case scrollToAnchor(String)
   /// A link to the file shown, with no anchor: scroll to its top.
   case scrollToTop
-  /// Show another Markdown file in the pane, at the heading `anchor` or else its top.
-  case openFile(URL, anchor: String?)
+  /// Open another Markdown file in a new pane beside this one, at its top.
+  case openInNewPane(URL)
   /// Hand a URL or a file path to Rex to open.
   case openExternally(String)
   /// Do nothing but log this.
   case refuse(String)
+
+  /// Whether a click follows it only with Cmd held: it leaves this page, so a plain click does nothing.
+  public var needsCommand: Bool {
+    switch self {
+    case .openInNewPane, .openExternally: true
+    case .nothing, .scrollToAnchor, .scrollToTop, .refuse: false
+    }
+  }
 }
 
 /// The action for `target` while `file` is shown. A link to the file shown is a jump within it; a file that is missing,
@@ -27,7 +35,7 @@ public func linkAction(
   case .nothing: return .nothing
   case .anchor(let slug): return .scrollToAnchor(slug)
   case .markdown(let url, let anchor):
-    guard url.path == file.path else { return .openFile(url, anchor: anchor) }
+    guard url.path == file.path else { return .openInNewPane(url) }
     return anchor.map { .scrollToAnchor($0) } ?? .scrollToTop
   case .missing(let url): return .refuse("link to \(url.path): no such file")
   case .external(let text):
@@ -72,16 +80,24 @@ public func whyOpeningRuns(fileAt url: URL) -> String? {
   return nil
 }
 
-/// A press on a link, kept until the button comes up.
+/// Whether a click with Cmd held or not (`command`, as at the press) carries out `action`: a jump within the page
+/// does either way; what leaves the page needs Cmd.
+public func clickFollows(_ action: LinkAction, command: Bool) -> Bool {
+  command || !action.needsCommand
+}
+
+/// A press on a link, kept until the button comes up. `command` is whether Cmd was held at the press.
 public struct LinkPress: Equatable, Sendable {
   public var link: PageLink
   public var x: Int
   public var y: Int
+  public var command: Bool
 
-  public init(link: PageLink, x: Int, y: Int) {
+  public init(link: PageLink, x: Int, y: Int, command: Bool = false) {
     self.link = link
     self.x = x
     self.y = y
+    self.command = command
   }
 }
 

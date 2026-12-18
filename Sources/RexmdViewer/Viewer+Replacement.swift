@@ -29,18 +29,9 @@ extension Viewer {
       dropPreparedPages()
       return
     }
-    var change = rebuildChange()
+    var change = latest
     change.theme = newTheme
     submit(change)
-  }
-
-  /// The latest content, again, for new pages in another theme or zoom. While a link's or history's pages are laid out,
-  /// it is held behind them with their place and mode only until they are shown (`swapIn`); from then on the reader's
-  /// own place counts, as they may scroll the new page before the rebuild is shown.
-  private func rebuildChange() -> PageChange {
-    var change = latest
-    if changes.held == nil, incoming?.change.place != nil { change.followsNavigation = true }
-    return change
   }
 
   // MARK: Zoom
@@ -53,7 +44,7 @@ extension Viewer {
     showNote(zoomLabel(target))
     guard target != zoom else { return }
     zoom = target
-    submit(rebuildChange())
+    submit(latest)
   }
 
   // MARK: File changes
@@ -68,17 +59,15 @@ extension Viewer {
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       let document = readDocument(at: file)
       DispatchQueue.main.async {
-        MainActor.assumeIsolated { self?.reloaded(document, from: file) }
+        MainActor.assumeIsolated { self?.reloaded(document) }
       }
     }
   }
 
-  /// The file `readFile` as read after a change; nil when it could not be read. A file the pane has moved on from (a
-  /// link was followed meanwhile) is no longer the one shown: its text is left out.
-  private func reloaded(_ newDocument: Document?, from readFile: URL) {
+  /// The file as read after a change; nil when it could not be read.
+  private func reloaded(_ newDocument: Document?) {
     isReloading = false
     if hasUnreadChange { fileChanged() }
-    guard readFile == latest.file else { return }
     guard let newDocument else {
       // Missing is newer than any change on its way: none of them ends it.
       fileMissing = true
@@ -107,46 +96,17 @@ extension Viewer {
       dropPreparedPages()
       return
     }
-    submit(PageChange(document: newDocument, theme: latest.theme, endsMissing: true, file: readFile))
-  }
-
-  /// Shows `url` as the file the pane follows: the bar's path, where images are found from, and the file watcher. A
-  /// change made since it was read is picked up by reading it once more.
-  func adoptFile(_ url: URL) {
-    guard url != file else { return }
-    file = url
-    shownPath = homeRelativePath(url.path, home: NSHomeDirectory())
-    images = FileImageProvider(baseDirectory: url.deletingLastPathComponent())
-    fileWatcher = FileWatcher(url: url) { [weak self] in self?.fileChanged() }
-    fileChanged()
+    submit(PageChange(document: newDocument, theme: latest.theme, endsMissing: true))
   }
 
   // MARK: Replacing the pages
 
   /// What new pages show: the text and theme, whether the text was read after the file was last found missing (so the
-  /// swap ends `File not found`), and the file it is the text of. A link to another file also says where the new pages
-  /// show (`place`, instead of the reader's own) and in which mode.
+  /// swap ends `File not found`).
   struct PageChange {
     var document: Document
     var theme: Theme
     var endsMissing: Bool
-    var file: URL
-    var place: SourceAnchor?
-    var mode: ViewMode?
-    /// `place` and `mode` are those of the navigation being laid out when this change was made: they hold only until
-    /// that navigation is shown.
-    var followsNavigation = false
-
-    init(
-      document: Document, theme: Theme, endsMissing: Bool, file: URL, place: SourceAnchor? = nil, mode: ViewMode? = nil
-    ) {
-      self.document = document
-      self.theme = theme
-      self.endsMissing = endsMissing
-      self.file = file
-      self.place = place
-      self.mode = mode
-    }
   }
 
   /// Pages made for a change. They are laid out while the shown pages stay on screen, and replace them once laid out
@@ -165,13 +125,13 @@ extension Viewer {
   /// The latest content: the change held, the one being laid out, or what is shown.
   var latest: PageChange {
     changes.held ?? incoming?.change
-      ?? PageChange(document: document, theme: theme, endsMissing: false, file: file)
+      ?? PageChange(document: document, theme: theme, endsMissing: false)
   }
 
   /// Starts new pages for `change` now, or holds it until the replacement being laid out is shown.
   func submit(_ change: PageChange) {
     guard let start = changes.submit(change, whileReplacing: incoming != nil) else { return }
-    incoming = Incoming(change: start, place: start.place ?? placeToKeep())
+    incoming = Incoming(change: start, place: placeToKeep())
   }
 
   /// The place new pages keep: the place the reader wants, or else the view's. The view's is exact where the shown page
@@ -191,13 +151,9 @@ extension Viewer {
   /// them while the reader waits (two thirds of the time at most), and swaps it in once it reaches the reader's place.
   func stepIncoming(at t: Double, layoutSeconds: Double) {
     guard var next = incoming, let geometry else { return }
-    let shownMode = next.change.mode ?? mode
     let page =
-      next.pages[shownMode.pageIndex]
-      ?? makePage(
-        shownMode, document: next.change.document, theme: next.change.theme,
-        images: imageProvider(for: next.change.file))
-    next.pages[shownMode.pageIndex] = page
+      next.pages[mode.pageIndex] ?? makePage(mode, document: next.change.document, theme: next.change.theme)
+    next.pages[mode.pageIndex] = page
     func reachesPlace(isAnimating: Bool = false) -> Bool {
       canSwapIn(
         placeEndY: page.y(forSourceLine: next.place.line + 1), viewHeightPx: geometry.viewHeightPx,
@@ -214,21 +170,19 @@ extension Viewer {
     }
     incoming = next
     guard reachesPlace(isAnimating: scroll.isAnimating) else { return }
-    // The reader may have scrolled the shown page meanwhile; a link or history says where the new page shows.
-    if next.change.place == nil { next.place = placeToKeep() }
+    // The reader may have scrolled the shown page meanwhile.
+    next.place = placeToKeep()
     incoming = next
     guard reachesPlace(isAnimating: scroll.isAnimating) else { return }
     swapIn(next)
   }
 
-  /// Takes `change`'s text, theme, file and mode for the pages about to replace the shown ones. Sideways positions of
-  /// code blocks belong to the file they were set in: they are kept for the same file only.
+  /// Takes `change`'s text and theme for the pages about to replace the shown ones, keeping the code blocks' sideways
+  /// positions.
   func take(_ change: PageChange) {
-    if change.file != file { codeScroll.carried = [:] } else { keepCodeOffsets() }
+    keepCodeOffsets()
     document = change.document
     theme = change.theme
-    adoptFile(change.file)
-    if let target = change.mode { mode = target }
     if change.endsMissing { fileMissing = false }
     forgetLinkHover()
   }
@@ -251,14 +205,6 @@ extension Viewer {
       // Keeping the place is not the reader scrolling: no scrollbar flash.
       lastDrawnOffset = nil
     }
-    if var held = changes.takeHeld() {
-      // The navigation is shown: a rebuild made while it loaded shows at the reader's place from now on.
-      if held.followsNavigation {
-        held.place = nil
-        held.mode = nil
-        held.followsNavigation = false
-      }
-      submit(held)
-    }
+    if let held = changes.takeHeld() { submit(held) }
   }
 }
