@@ -78,8 +78,7 @@ func runInstallStep(_ step: () throws -> [String]) -> Never {
   let recovered = SwipeGuardStore.system(environment: environment, log: { _ in }).perform(.recover)
   lines.append(
     Doctor.swipeGuardLine(
-      stored: rexSidebarSwipeSetting(), result: recovered, enabled: swipeGuardEnabled(environment: environment),
-      route: swipeSwitchRouteNow(environment: environment)))
+      stored: rexSidebarSwipeSetting(), result: recovered, enabled: swipeGuardEnabled(environment: environment)))
   for line in lines { print(line.text) }
   let scroll = Doctor.nativeScroll(interactive: isatty(STDIN_FILENO) != 0) {
     listenForNativeScroll(seconds: Doctor.scrollListenSeconds)

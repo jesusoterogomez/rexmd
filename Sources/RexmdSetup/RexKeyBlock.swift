@@ -1,8 +1,9 @@
 import Foundation
 
 /// The block `rexmd setup` keeps in Rex's init.lua so that Cmd-A, Cmd-F, Cmd-=, Cmd-- and Cmd-0 reach the viewer in a
-/// rexmd pane. It also defines the two actions, bound to no key, that the swipe guard runs to pause and restore Rex's
-/// sidebar swipe without a notice (`RexSidebarSwipe.pauseAction` and `restoreAction`). Rex keeps those keys for its
+/// rexmd pane. It also defines two actions, bound to no key, that pause and restore Rex's sidebar swipe
+/// (`RexSidebarSwipe.pauseAction` and `restoreAction`); the swipe guard no longer runs them (see `RexSidebarSwipe`),
+/// and they stay in Rex's command palette. Rex keeps those keys for its
 /// own Select All, Find and font size, and a program cannot ask for them; in
 /// any other pane the block runs Rex's own action, so a block left behind (a viewer that crashed, rexmd deleted)
 /// changes nothing there. Cmd-F falls back to the `md_viewer_find` action when md-viewer's own

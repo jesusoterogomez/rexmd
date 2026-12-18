@@ -245,7 +245,7 @@ extension KeyBlockRefresher {
       hasSwipeActions: {
         guard let path = rex() else { return false }
         let (status, output) = runProcess(path, ["actions", "--json"], timeout: 2)
-        return status == 0 && swipeSwitchRoute(serverActions: Data(output.utf8)) == .appleScript
+        return status == 0 && rexListsSwipeActions(serverActions: Data(output.utf8)) == true
       },
       log: log)
   }

@@ -205,12 +205,19 @@ without events. The switches run on a queue of their own, one at a time, the lat
 for them.
 
 Rex shows a notice for every action another program asks it for, but not for one run through AppleScript, which Rex
-handles inside the app. So the [key block](usage.md#rex-key-block) defines two actions that queue Rex's
-`client.setting.interface.window.sidebar_swipe` from inside Rex, and the viewer runs them with `osascript`
-(`tell application id "com.superlogical.rex" to perform "rexmd_sidebar_swipe_off"`, and `_on` to restore). A viewer
-checks once, with `rex actions`, that init.lua has them; when it doesn't, it falls back to
-`rex api call client.perform` with the setting action, which works but shows the notice. Nothing is run while Rex.app
-isn't running, since `tell application` would launch it.
+handles inside the app. So the viewer runs Rex's own setting action with `osascript`
+(`tell application id "com.superlogical.rex" to perform "client.setting.interface.window.sidebar_swipe"`). AppleScript
+passes the action no value, so each run steps the setting on, `swipe` to `option_swipe` to `off` and round again: a
+pause runs it twice, a restore once. After each run the viewer reads the value Rex stores (`Workspace.sidebarSwipe` in
+Rex's preferences, where Option-Swipe is written `optionSwipe`), waiting up to 0.3 s for it as Rex writes it a moment
+later; it never runs the action more than three times for one switch, and it stops, leaving the record as for any
+failed switch, when the value doesn't move or lands off the plan. It never steps from a setting it didn't make: a pause
+starts only from `swipe`, a restore only from `off`. Earlier versions ran two init.lua actions from the key block
+instead, but performed through AppleScript while a detached window (a tab moved out to a window of its own) is the one
+used last, an init.lua action makes Rex open a new window; Rex's built-in action doesn't. When AppleScript can't reach
+Rex (macOS denies it Automation for Rex, say), the viewer falls back to `rex api call client.perform` with the setting
+action and the value, which works but shows the notice. Nothing is run while Rex.app isn't running, since
+`tell application` would launch it.
 
 Several panes share one record, `~/Library/Application Support/rexmd/swipe-guard.json`: the setting to restore, the
 process that owns the pause, and when it last confirmed the pointer was still over a target. Changes to it are made

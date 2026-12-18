@@ -12,21 +12,50 @@ import Foundation
 // off. A lease older than `SwipeGuardTiming.leaseSeconds`, or an owner that is gone, means the pause is over: the
 // watchdog (`rexmd swipe-watchdog`), the next viewer to start and `rexmd doctor` turn the swipe back on.
 
-/// Rex's sidebar swipe setting, as `client.setting.interface.window.sidebar_swipe` takes it and as Rex stores it in
-/// its preferences (`Workspace.sidebarSwipe`).
+/// Rex's sidebar swipe setting, as `client.setting.interface.window.sidebar_swipe` takes it. Rex stores it in its
+/// preferences (`Workspace.sidebarSwipe`) as `swipe`, `optionSwipe` or `off`.
 public enum SidebarSwipe: String, Sendable, Equatable {
   case swipe
   case optionSwipe = "option_swipe"
   case off
 
-  /// The setting Rex has stored: a missing key is Rex's default, `swipe`; a value rexmd does not know is nil.
+  /// The setting Rex has stored: a missing key is Rex's default, `swipe`; option-swipe is read as Rex writes it,
+  /// `optionSwipe`, or as its action takes it; a value rexmd does not know is nil.
   public init?(stored: String?) {
     guard let stored else {
       self = .swipe
       return
     }
+    if stored == "optionSwipe" {
+      self = .optionSwipe
+      return
+    }
     self.init(rawValue: stored)
   }
+
+  /// The setting after one run of Rex's action with no value, as AppleScript runs it: Rex steps round its three
+  /// values in this order.
+  public var next: SidebarSwipe {
+    switch self {
+    case .swipe: .optionSwipe
+    case .optionSwipe: .off
+    case .off: .swipe
+    }
+  }
+}
+
+/// The settings Rex passes through, one per run of its action, to make `change` from the stored setting (`stored`,
+/// nil for none), the last being the switch's own; empty when it is made already. Nil when the guard must not step
+/// from there: a pause starts only from `swipe` and a restore only from `off`, so the user's own option-swipe, or a
+/// value rexmd does not know, is never stepped over. Never longer than `RexSidebarSwipe.maxSteps`.
+public func sidebarSwipeSteps(from stored: String?, for change: SwipeSwitch) -> [SidebarSwipe]? {
+  guard let current = SidebarSwipe(stored: stored) else { return nil }
+  let target = change.value
+  if current == target { return [] }
+  guard current == (change == .pause ? .swipe : .off) else { return nil }
+  var steps = [current.next]
+  while steps.last != target, steps.count < RexSidebarSwipe.maxSteps { steps.append(steps.last!.next) }
+  return steps.last == target ? steps : nil
 }
 
 /// The only two switches the guard makes. It acts only while Rex's setting is `swipe`, so it pauses to `off` and
@@ -60,6 +89,10 @@ public enum SwipeGuardTiming {
   public static let rexReconnectSeconds = 30.0
   /// The longest backoff between those tries.
   public static let rexRetryMaxSeconds = 8.0
+  /// How long a switch through AppleScript waits, after each run of Rex's action, for Rex to store the new value (it
+  /// writes it a moment after the action returns), and how often it reads it meanwhile.
+  public static let stepWaitSeconds = 0.3
+  public static let stepPollSeconds = 0.02
   /// How long it waits for Rex at most.
   public static let rexWaitSeconds = 24 * 3600.0
 }
@@ -230,23 +263,23 @@ func leaseHolds(_ record: SwipeGuardRecord, now: Double) -> Bool {
 
 /// How a switch reaches Rex.
 public enum SwipeSwitchRoute: Equatable, Sendable {
-  /// AppleScript asks Rex.app to perform the block's `pauseAction` or `restoreAction`: handled inside Rex, with no
-  /// notice. Needs the block `rexmd setup` writes.
+  /// AppleScript asks Rex.app to perform its own setting action, which takes no value there, so each run steps the
+  /// setting on (`sidebarSwipeSteps`): handled inside Rex, with no notice and nothing in init.lua. Needs macOS to let
+  /// it automate Rex (Privacy & Security, Automation).
   case appleScript
-  /// `rex api call client.perform` with Rex's own setting action. Works without the block, but Rex shows a notice for
-  /// every action another client asks for.
+  /// `rex api call client.perform` with the same action and the value: Rex shows a notice for every action another
+  /// client asks for, so it is only the fallback when AppleScript fails.
   case clientPerform
 }
 
-/// The route, from `rex actions --json` (the actions init.lua defines): AppleScript when both of the block's sidebar
-/// swipe actions are there, else the client action. Nil when the list cannot be read.
-public func swipeSwitchRoute(serverActions: Data) -> SwipeSwitchRoute? {
+/// Whether `rex actions --json` (the actions init.lua defines) lists both of the key block's sidebar swipe actions;
+/// nil when the list cannot be read. The key block refresh checks with it that Rex read the new block.
+public func rexListsSwipeActions(serverActions: Data) -> Bool? {
   guard let object = try? JSONSerialization.jsonObject(with: serverActions) as? [String: Any],
     let actions = object["actions"] as? [[String: Any]]
   else { return nil }
   let names = Set(actions.compactMap { $0["name"] as? String })
-  let both = names.contains(RexSidebarSwipe.pauseAction) && names.contains(RexSidebarSwipe.restoreAction)
-  return both ? .appleScript : .clientPerform
+  return names.contains(RexSidebarSwipe.pauseAction) && names.contains(RexSidebarSwipe.restoreAction)
 }
 
 /// The Rex side of the guard: where the setting is, and the two ways to switch it.
@@ -258,17 +291,20 @@ public enum RexSidebarSwipe {
   /// Rex's action that changes the setting live. Writing the preference from outside Rex does not.
   public static let action = "client.setting.interface.window.sidebar_swipe"
   /// The init.lua actions (in `RexKeyBlock`) that queue that action from inside Rex, to `off` and back to `swipe`.
+  /// The guard no longer runs them: performed through AppleScript while a detached window (a tab moved out to a window
+  /// of its own) is the one used last, an init.lua action makes Rex open a new window. They stay in Rex's command
+  /// palette, the second as the way to turn the swipe back on by hand.
   public static let pauseAction = "rexmd_sidebar_swipe_off"
   public static let restoreAction = "rexmd_sidebar_swipe_on"
   /// The origin `client.perform` reports. It does not keep Rex from showing its notice.
   public static let origin = "key"
   public static let osascript = "/usr/bin/osascript"
+  /// The most runs of Rex's action one switch makes: once round its three values.
+  public static let maxSteps = 3
 
-  /// `osascript` arguments asking Rex, named by bundle id, to perform the block's action for `change`.
-  public static func appleScriptArguments(_ change: SwipeSwitch) -> [String] {
-    let name = change == .pause ? pauseAction : restoreAction
-    return ["-e", "tell application id \"\(bundleID)\" to perform \"\(name)\""]
-  }
+  /// `osascript` arguments asking Rex, named by bundle id, to perform its own setting action once. Run that way, Rex's
+  /// built-in action opens no window, whichever window is in front.
+  public static let appleScriptArguments = ["-e", "tell application id \"\(bundleID)\" to perform \"\(action)\""]
 
   /// `rex api call client.perform` asking `clientID` to make `change`.
   public static func performArguments(clientID: String, change: SwipeSwitch) -> [String] {

@@ -172,12 +172,9 @@ public struct Doctor {
   }
 
   /// The swipe guard's line, after doctor ended any pause left behind (`result`, from `SwipeGuardStore.perform`
-  /// `.recover`). `stored` is Rex's stored setting; `enabled` whether `REXMD_SWIPE_GUARD` leaves the guard on here;
-  /// `route` how a switch reaches Rex now (nil when unknown): through the client action, Rex shows a notice, which
-  /// `rexmd setup` ends.
-  public static func swipeGuardLine(
-    stored: String?, result: SwipeGuardResult, enabled: Bool, route: SwipeSwitchRoute? = nil
-  ) -> DoctorLine {
+  /// `.recover`). `stored` is Rex's stored setting; `enabled` whether `REXMD_SWIPE_GUARD` leaves the guard on here.
+  /// The switch runs Rex's own setting action through AppleScript, so it needs nothing from the key block to be quiet.
+  public static func swipeGuardLine(stored: String?, result: SwipeGuardResult, enabled: Bool) -> DoctorLine {
     let owner = result.before.map { "rexmd (pid \($0.owner))" } ?? "rexmd"
     if result.step.change != nil {
       guard result.applied else {
@@ -194,13 +191,12 @@ public struct Doctor {
     }
     guard enabled else { return DoctorLine(.ok, "sidebar swipe guard: turned off here by REXMD_SWIPE_GUARD") }
     switch SidebarSwipe(stored: stored) {
-    case .swipe where route == .clientPerform:
-      return DoctorLine(
-        .fail,
-        "sidebar swipe guard: Rex's sidebar swipe pauses over rexmd panes, but Rex shows a notice at each switch "
-          + "until init.lua has rexmd's sidebar swipe actions: run \"rexmd setup\"")
     case .swipe:
-      return DoctorLine(.ok, "sidebar swipe guard: Rex's sidebar swipe pauses while the pointer is over a diagram or a sideways-scrolling code block")
+      return DoctorLine(
+        .ok,
+        "sidebar swipe guard: Rex's sidebar swipe pauses while the pointer is over a diagram or a sideways-scrolling "
+          + "code block, switched through AppleScript with no notice (if macOS denies it Automation for Rex, Rex "
+          + "shows a notice at each switch)")
     case let setting?:
       return DoctorLine(.ok, "sidebar swipe guard: not needed, Rex's sidebar swipe is \(setting.rawValue)")
     case nil:
