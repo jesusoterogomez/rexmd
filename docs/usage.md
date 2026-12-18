@@ -97,9 +97,10 @@ that `rexmd setup` adds.
 - **Dragging a wide diagram:** a diagram wider than the column also moves with a mouse drag: press on it and drag left
   or right, and it follows the pointer; moving up or down does nothing, and the page stays put. Let go while still
   moving and it coasts a little further. The pointer is an open hand over such a diagram and a closed hand while you
-  drag. A drag that starts on it never selects text; a drag that starts elsewhere selects as usual, across the diagram
-  too. A click (press and release without moving) opens the [diagram viewer](#diagram-viewer). A diagram that fits the
-  column selects like the text around it.
+  drag. Code blocks do not move with a drag: a drag in one selects its text. A drag that starts on a diagram never
+  selects text; a drag that starts elsewhere selects as usual, across the diagram too. A click (press and release
+  without moving) opens the [diagram viewer](#diagram-viewer). A diagram that fits the column selects like the text
+  around it.
 - **Copy button:** with the pointer over a code block, a small copy button shows in the block's top-right corner. A
   click copies the whole block, every line in full, without the fences, and the button reads `Copied` for a moment.
   The button stays at the corner of what you can see: it does not scroll sideways with the code, and a block that

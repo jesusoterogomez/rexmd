@@ -28,10 +28,18 @@ reload or a new width draws nothing again, while a zoom or theme change does. Th
 after its last diagram, or as soon as the file no longer has one.
 
 A diagram is drawn at its natural size; one wider than the column gets a box in the same sideways-scrolling machinery
-as a wide code block. Scrolling a code block sideways draws its tiles again and hands them to the terminal; a diagram is
-often several tiles tall, so once one starts moving its whole picture is made once, off the main thread, straight into
-shared memory, and placed over its box above the tiles, with its sideways indicator as a small image over it. Each step,
-from the trackpad, the wheel or a mouse drag, only places the picture again from another x. Once it rests and the
+as a wide code block. Drawing a block's tiles again for each sideways step would hand the terminal one tile per step
+for a block inside one tile, two for one across a tile edge and several for a tall one, and Rex spends several
+milliseconds on each tile it takes in. So once a wide block starts moving, a picture of it at every offset side by side
+is made once and placed over the part of the page where it moves, above the tiles, with its sideways indicator as a
+small image over it. Each step, from the trackpad, the wheel or a mouse drag on a diagram, only places the picture again
+from another x, a few hundred bytes. A diagram's picture is its bitmap on the page's background, made off the main
+thread straight into shared memory and placed over its box. A code block's is drawn by the page itself, the same way
+its tiles are, so it matches them pixel for pixel (colours, the selection, find matches, the box inside a quote or an
+alert): the column inside the box's padding, cut to the rows within 128 px of the view and, for lines too long for one
+picture (8,192 px, 16 million pixels), to the columns around what shows; a step past those columns makes a new one,
+and a view moved to rows it lacks ends it. Anything else that changes the page under a sliding block, such as a
+selection, a find match or colours arriving, ends the slide too, and the tiles are drawn again. Once it rests and the
 indicator has faded, the tiles under it are drawn again at the new offset and the picture is deleted in the same update. The full-pane diagram viewer holds one image of the diagram at the current zoom, made off the
 main thread straight into shared memory on the page's background, and panning only moves its placement. A zoom step
 first shows the drawing in hand scaled to the new size, then, once the zoom rests, Mermaid draws the diagram at that
