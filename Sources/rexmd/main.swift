@@ -67,6 +67,12 @@ func runInstallStep(_ step: () throws -> [String]) -> Never {
   let rexConfigFile = RexKeyBlock.configFile(
     home: FileManager.default.homeDirectoryForCurrentUser, environment: ProcessInfo.processInfo.environment)
   var lines = Doctor(paths: .current, launchServices: SystemLaunchServices(), rexConfigFile: rexConfigFile).checks()
+  // Ends a pause of Rex's sidebar swipe that a rexmd no longer running left behind, then reports the guard.
+  let environment = ProcessInfo.processInfo.environment
+  let recovered = SwipeGuardStore.system(environment: environment, log: { _ in }).perform(.recover)
+  lines.append(
+    Doctor.swipeGuardLine(
+      stored: rexSidebarSwipeSetting(), result: recovered, enabled: swipeGuardEnabled(environment: environment)))
   for line in lines { print(line.text) }
   let scroll = Doctor.nativeScroll(interactive: isatty(STDIN_FILENO) != 0) {
     listenForNativeScroll(seconds: Doctor.scrollListenSeconds)
@@ -91,7 +97,18 @@ case "setup":
   runInstallStep { try installer().setup() }
 case "uninstall":
   guard arguments.count == 1 else { exitWithUsage() }
-  runInstallStep { try installer().uninstall() }
+  // Rex's sidebar swipe goes back on before the record of its pause is removed with the support directory.
+  let released = SwipeGuardStore.system(environment: ProcessInfo.processInfo.environment, log: { _ in })
+    .perform(.release)
+  let swipeLines =
+    released.step.set == nil ? []
+    : released.applied ? ["Turned Rex's sidebar swipe back on."]
+    : ["Could not turn Rex's sidebar swipe back on: choose it again in Rex's settings."]
+  runInstallStep { try swipeLines + installer().uninstall() }
+case SwipeWatchdog.command:
+  // Hidden: started by the viewer, detached from its pane (SwipeGuardStore.swift).
+  guard arguments.count == 1 else { exitWithUsage() }
+  exit(SwipeWatchdog.main(paths: .current, environment: ProcessInfo.processInfo.environment))
 case "doctor":
   guard arguments.count == 1 else { exitWithUsage() }
   runDoctor()

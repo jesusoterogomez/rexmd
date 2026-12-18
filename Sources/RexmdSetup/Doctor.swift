@@ -125,6 +125,34 @@ public struct Doctor {
     return DoctorLine(.ok, "rex at \(config.rexPath)")
   }
 
+  /// The swipe guard's line, after doctor ended any pause left behind (`result`, from `SwipeGuardStore.perform`
+  /// `.recover`). `stored` is Rex's stored setting; `enabled` whether `REXMD_SWIPE_GUARD` leaves the guard on here.
+  public static func swipeGuardLine(stored: String?, result: SwipeGuardResult, enabled: Bool) -> DoctorLine {
+    let owner = result.before.map { "rexmd (pid \($0.owner))" } ?? "rexmd"
+    if result.step.set != nil {
+      guard result.applied else {
+        return DoctorLine(
+          .fail,
+          "sidebar swipe guard: \(owner) left Rex's sidebar swipe off and it could not be turned back on: "
+            + "run \"rexmd doctor\" again with Rex running")
+      }
+      return DoctorLine(.ok, "sidebar swipe guard: turned Rex's sidebar swipe back on, left off by \(owner), now gone")
+    }
+    if let after = result.after {
+      return DoctorLine(
+        .ok, "sidebar swipe guard: Rex's sidebar swipe is paused by rexmd (pid \(after.owner)), the pointer is over it")
+    }
+    guard enabled else { return DoctorLine(.ok, "sidebar swipe guard: turned off here by REXMD_SWIPE_GUARD") }
+    switch SidebarSwipe(stored: stored) {
+    case .swipe:
+      return DoctorLine(.ok, "sidebar swipe guard: Rex's sidebar swipe pauses while the pointer is over a rexmd pane")
+    case let setting?:
+      return DoctorLine(.ok, "sidebar swipe guard: not needed, Rex's sidebar swipe is \(setting.rawValue)")
+    case nil:
+      return DoctorLine(.skipped, "sidebar swipe guard: Rex's sidebar swipe is \"\(stored ?? "")\", left alone")
+    }
+  }
+
   /// What listening for trackpad scroll events found.
   public enum ScrollListenResult: Equatable, Sendable {
     case received, noEvents, monitorUnavailable

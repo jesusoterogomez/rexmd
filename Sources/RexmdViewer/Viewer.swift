@@ -87,6 +87,10 @@ import RexmdTerminal
   var diagramFling: DiagramFlingState?
   /// Input logged for diagnosis when `REXMD_INPUT_TRACE=1` (InputTrace.swift).
   let inputTrace = InputTrace.fromEnvironment()
+  /// Rex's sidebar swipe, paused while the pointer is over the pane, and the pointer as it sees it (SwipeGuard.swift).
+  let swipeGuard = SwipeGuard.fromEnvironment()
+  var swipePointer = SwipeGuardPointer()
+  var rexIsFrontmost = true
 
   // What the terminal holds.
   private var cache = TileCache(budgetBytes: Viewer.tileBudgetBytes, tileBytes: 1)
@@ -210,6 +214,7 @@ import RexmdTerminal
     themeFirstQueriedAt = monotonicSeconds()
     queryTheme(at: themeFirstQueriedAt)
     startSignalSources()
+    startSwipeGuard()
     // The gate's wait starts now: the file is parsed, and the page built, while it waits for a stable size.
     _ = gate.observe(PaneSize.read(fd: STDOUT_FILENO), at: monotonicSeconds())
     if let data { document = parseMarkdown(data) }
@@ -275,6 +280,7 @@ import RexmdTerminal
     lastTickAt = t
     lastTickWasPainted = firstPaintMs != nil
     followTheme(at: t)
+    stepSwipeGuard(at: t)
     if geometry == nil {
       let size = PaneSize.read(fd: STDOUT_FILENO)
       lastPaneRead = size
@@ -1080,6 +1086,7 @@ import RexmdTerminal
   }
 
   private func handle(_ mouse: MouseEvent) {
+    noteSwipeGuardPointer(x: mouse.xPx, y: mouse.yPx)
     guard isShowingPage, let page = activePage else { return }
     let t = monotonicSeconds()
     if diagramViewer != nil { return handleDiagramViewerMouse(mouse, at: t) }

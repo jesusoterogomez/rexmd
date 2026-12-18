@@ -32,6 +32,15 @@ final class TerminalSession: Sendable {
   let tilePool = SharedTilePool()
   /// How long leaving waits for a write in progress before it exits without the leave sequence.
   static let leaveWaitSeconds = 2.0
+  /// Run once by the first `leaveAndExit`, before anything else; held while they run, so a second caller (SIGHUP and
+  /// the end of input as a pane closes) waits for them rather than exiting under them.
+  private let leaveHooks = OSAllocatedUnfairLock(initialState: [@Sendable () -> Void]())
+  private let leaveHooksLock = NSLock()
+
+  /// Runs `hook` on the way out, before the terminal is restored. It must not take long.
+  func onLeave(_ hook: @escaping @Sendable () -> Void) {
+    leaveHooks.withLock { $0.append(hook) }
+  }
 
   private var isLeaving: Bool { state.withLock { $0.isLeaving } }
 
@@ -136,6 +145,13 @@ final class TerminalSession: Sendable {
   /// code, which atexit handlers and static destructors running beside it could crash. Nothing needs flushing, as
   /// every write goes through `write(2)`.
   func leaveAndExit() -> Never {
+    leaveHooksLock.lock()
+    let hooks = leaveHooks.withLock { hooks in
+      defer { hooks = [] }
+      return hooks
+    }
+    for hook in hooks { hook() }
+    leaveHooksLock.unlock()
     guard let leaving = beginLeaving(wait: Self.leaveWaitSeconds) else {
       while true { pause() }
     }

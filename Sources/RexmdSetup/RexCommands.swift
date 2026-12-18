@@ -18,42 +18,43 @@ public struct SystemRexCommands: RexCommands {
   }
 
   public func reloadConfig(rexPath: String) -> Bool {
-    run(rexPath, ["config", "reload"]).status == 0
+    runRex(rexPath, ["config", "reload"], timeout: timeout).status == 0
   }
 
   public func keymap(rexPath: String) -> String? {
-    let (status, output) = run(rexPath, ["keymap"])
+    let (status, output) = runRex(rexPath, ["keymap"], timeout: timeout)
     return status == nil ? nil : output
   }
+}
 
-  /// Runs `rex` with `arguments`; its exit status (nil when it could not start or ran past the timeout) and output.
-  private func run(_ rexPath: String, _ arguments: [String]) -> (status: Int32?, output: String) {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: rexPath)
-    process.arguments = arguments
-    let output = Pipe()
-    process.standardOutput = output
-    process.standardError = FileHandle.nullDevice
-    do { try process.run() } catch { return (nil, "") }
-    // Read on another thread while it runs, so a large output never blocks it on a full pipe and a hung `rex` cannot
-    // hold this thread past the timeout.
-    let collected = OSAllocatedUnfairLock(initialState: Data())
-    let done = DispatchSemaphore(value: 0)
-    let reader = output.fileHandleForReading
-    DispatchQueue.global(qos: .userInitiated).async {
-      let data = reader.readDataToEndOfFile()
-      collected.withLock { $0 = data }
-      done.signal()
-    }
-    guard done.wait(timeout: .now() + timeout) == .success else {
-      process.terminate()
-      // Reaped off this thread, so a `rex` slow to stop cannot hold it; the reader ends with the process's output.
-      DispatchQueue.global(qos: .utility).async { process.waitUntilExit() }
-      return (nil, "")
-    }
-    process.waitUntilExit()
-    return (process.terminationStatus, String(decoding: collected.withLock { $0 }, as: UTF8.self))
+/// Runs `rex` with `arguments`, waiting at most `timeout` seconds; its exit status (nil when it could not start or ran
+/// past the timeout) and output.
+func runRex(_ rexPath: String, _ arguments: [String], timeout: Double) -> (status: Int32?, output: String) {
+  let process = Process()
+  process.executableURL = URL(fileURLWithPath: rexPath)
+  process.arguments = arguments
+  let output = Pipe()
+  process.standardOutput = output
+  process.standardError = FileHandle.nullDevice
+  do { try process.run() } catch { return (nil, "") }
+  // Read on another thread while it runs, so a large output never blocks it on a full pipe and a hung `rex` cannot
+  // hold this thread past the timeout.
+  let collected = OSAllocatedUnfairLock(initialState: Data())
+  let done = DispatchSemaphore(value: 0)
+  let reader = output.fileHandleForReading
+  DispatchQueue.global(qos: .userInitiated).async {
+    let data = reader.readDataToEndOfFile()
+    collected.withLock { $0 = data }
+    done.signal()
   }
+  guard done.wait(timeout: .now() + timeout) == .success else {
+    process.terminate()
+    // Reaped off this thread, so a `rex` slow to stop cannot hold it; the reader ends with the process's output.
+    DispatchQueue.global(qos: .utility).async { process.waitUntilExit() }
+    return (nil, "")
+  }
+  process.waitUntilExit()
+  return (process.terminationStatus, String(decoding: collected.withLock { $0 }, as: UTF8.self))
 }
 
 extension RexKeyBlock {
