@@ -16,7 +16,12 @@ draws the page itself, as pixels, and shows them with the kitty graphics protoco
 3. **Rasterize.** `RexmdRender` draws the page as tiles: bands 512 px tall and as wide as the page's drawn columns.
    The preview's reading column is at most 760 pt wide, so in a pane much wider than that a tile covers only the
    column and a margin either side (`Page.drawnColumns`), and one background image fills the margins beside it. On a
-   pane 4,560 px wide a tile is 3.3 MB instead of 9.3 MB. The raw view and narrower panes use the whole width.
+   pane 4,560 px wide a tile is 3.3 MB instead of 9.3 MB. The raw view's tiles reach from the gutter through its
+   widest line (`RawColumns`, without wrapping any differently): lines of characters the monospaced font has are
+   counted in advances, and the few with others (symbols, CJK, emoji) are measured with Core Text; a document whose
+   longest line wraps, or with more than 200 lines to measure, uses the whole width, as narrower panes do. In that
+   pane a raw tile of `README.md` is 4.5 MB, of `docs/usage.md` 4.9 MB and of `Tests/Fixtures/large.md` 3.5 MB,
+   instead of 9.3 MB.
 
 ## Mermaid diagrams
 

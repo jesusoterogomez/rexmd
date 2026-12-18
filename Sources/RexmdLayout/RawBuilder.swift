@@ -35,7 +35,7 @@ struct RawBuilder: PageTextBuilder {
   let leadingPad: CGFloat = 0
 
   /// Columns between tab stops when a tab in the source is expanded to spaces, as in CommonMark.
-  private static let tabWidth = 4
+  private static let tabWidth = RawColumns.tabWidth
 
   init(document: Document, theme: Theme, typography: Typography) {
     bytes = Array(document.source.utf8)
@@ -43,11 +43,9 @@ struct RawBuilder: PageTextBuilder {
 
     let regular = typography.font(size: typography.codeSize, bold: false, italic: false, monospaced: true)
     let bold = typography.font(size: typography.codeSize, bold: true, italic: false, monospaced: true)
-    // Wide enough for the largest line number; every digit is as wide as "0" in a monospaced font.
-    let digits = String(max(1, document.lineCount)).count
-    let numberWidth = NSAttributedString(string: String(repeating: "0", count: digits), attributes: [.font: regular])
-      .size().width.rounded(.up)
-    let textX = numberWidth + typography.gutterGap
+    // Wide enough for the largest line number.
+    let textX = RawColumns.textX(lineCount: document.lineCount, font: regular, gutterGap: typography.gutterGap)
+    let numberWidth = textX - typography.gutterGap
     let paragraph = NSMutableParagraphStyle()
     paragraph.tabStops = [
       NSTextTab(textAlignment: .right, location: numberWidth), NSTextTab(textAlignment: .left, location: textX),
