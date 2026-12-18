@@ -49,4 +49,12 @@ Rex keys. Try it with `rexmd view docs/sample/README.md`.
 - [How it works](docs/how-it-works.md): layout, tiles, kitty graphics, scrolling
 - [Development](docs/development.md): build, tests, end-to-end checks, repository layout
 
-Third-party software and licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+## Inspiration
+
+- [md-viewer](https://github.com/good-banana/rexworks/tree/main/md-viewer) by good-banana, a Markdown preview for Rex
+  panes.
+- [Warp](https://www.warp.dev)'s Markdown viewer, which shows a rendered document right inside the terminal.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). Third-party software and licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
