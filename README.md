@@ -9,7 +9,7 @@ like a rendered document, and the page scrolls smoothly with the trackpad.
 - **Trackpad scrolling:** system momentum and rubber band; wide code blocks scroll sideways on their own.
 - **Select and copy:** drag, double-click, triple-click or Shift + arrows, then Cmd-C.
 - **Find:** Cmd-F highlights every match, in preview and in raw.
-- **Links and history:** headings, Markdown files and URLs open on a click; `[` and `]` go back and forward.
+- **Links:** a click on a heading link scrolls to it; Cmd-click opens URLs and files, Markdown files in a new pane.
 - **Zoom, live reload, themes:** Cmd-= and Cmd-- zoom, the page reloads when the file changes and follows Rex's colours.
 - **Cmd+click:** a Markdown path in Rex opens in a split beside the pane.
 
@@ -33,7 +33,6 @@ Rex keys. Try it with `rexmd view docs/sample/README.md`.
 | Space / `b` | Page down or up |
 | `g` / `G` | Top or end |
 | `r` | Preview or raw |
-| `[` / `]` | Back or forward through links |
 | Cmd-F, `/` | Find |
 | Cmd-C | Copy the selection |
 | Cmd-A | Select the whole document |

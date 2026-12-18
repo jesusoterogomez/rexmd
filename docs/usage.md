@@ -5,7 +5,7 @@
 - [Mouse and trackpad](#mouse-and-trackpad)
 - [Selecting and copying](#selecting-and-copying)
 - [Find](#find)
-- [Links and history](#links-and-history)
+- [Links](#links)
 - [Preview and raw](#preview-and-raw)
 - [Zoom](#zoom)
 - [Install and setup](#install-and-setup)
@@ -41,8 +41,6 @@ not fetched.
 | `g`, Home | Jump to the top of the document |
 | `G`, End | Jump to the end of the document |
 | `r` | Switch between the rendered preview and the raw source |
-| `[`, Cmd-[ | Go back to where the last link was followed from |
-| `]`, Cmd-] | Go forward again |
 | Cmd-F, `/` | Open [find](#find) in the bar |
 | `n`, `N` | Next or previous match, while find's matches are kept |
 | Cmd-= or Cmd-+ | Zoom the page in one step |
@@ -55,8 +53,8 @@ not fetched.
 
 `q` does nothing. Closing the pane in Rex also quits it.
 
-Cmd-A, Cmd-F, the three zoom keys and Cmd-[ and Cmd-] reach the viewer only through the [Rex key block](#rex-key-block)
-that `rexmd setup` adds. `/`, `[` and `]` need no setup.
+Cmd-A, Cmd-F and the three zoom keys reach the viewer only through the [Rex key block](#rex-key-block)
+that `rexmd setup` adds. `/` needs no setup.
 
 ## Mouse and trackpad
 
@@ -71,7 +69,8 @@ that `rexmd setup` adds. `/`, `[` and `]` need no setup.
 - **Scrollbar:** dragging the thumb moves the page; a click on the track beside the thumb jumps there.
 - **View toggle:** a click on `raw` or `preview` in the bar switches the view. Hovering the toggle shows the `R` key
   cap, the key that switches too.
-- **Links:** a click on a link follows it; the pointer over a link underlines it and shows where it leads in the bar.
+- **Links:** a click on a heading link scrolls to it; other links open with Cmd-click. The pointer over a link
+  underlines it and shows where it leads in the bar.
 - **File path:** a click or a Cmd-click on the file path in the bar reveals the file in Finder.
 - **Pane divider:** dragging a Rex pane divider re-lays out the page while the divider moves.
 
@@ -122,35 +121,27 @@ searched, or `No matches`. Every match is highlighted in the page, the current o
 - **Following a link:** closes find.
 - **Large files:** the search runs a little each frame, so the viewer stays responsive; the count grows meanwhile.
 
-## Links and history
+## Links
 
 A click on a link, pressed and released on the same link without a drag, follows it. A drag that starts on a link
 selects text as anywhere else, and a double-click on a link selects a word. While the pointer is over a link, the link
-is underlined and the bar shows where it leads in place of the file path.
+is underlined and the bar shows where it leads in place of the file path. Only a link within the page opens on a plain
+click; the others need Cmd held at the press, and the bar says `Cmd-click to open` while the pointer is over one.
 
-- **Heading links:** `#heading` (and `file.md#heading`) scrolls to that heading, animated with the spring `g` and `G`
-  use. Headings are found by their GitHub-style slug, so `## Getting started` is `#getting-started`. An anchor with no
-  heading does nothing; the viewer log says so.
-- **Markdown files:** a relative link to a `.md` or `.markdown` file opens it in the same pane, resolved from the folder
-  of the file shown (`../` works), at the heading when the link has one. The new page replaces the old one in one
-  update, the bar shows its path, and the viewer follows that file on disk from then on. Preview or raw stays as it was.
-- **Everything else:** `http`, `https`, `mailto` and other URLs, and files that are not Markdown, open through
+- **Heading links:** `#heading` (and `file.md#heading` for the file shown) scrolls to that heading on a click, animated
+  with the spring `g` and `G` use. Headings are found by their GitHub-style slug, so `## Getting started` is
+  `#getting-started`. An anchor with no heading does nothing; the viewer log says so.
+- **Markdown files:** Cmd-click on a relative link to another `.md` or `.markdown` file opens it in a new Rex pane
+  beside this one, as `rexmd open` does, resolved from the folder of the file shown (`../` works). The page in this
+  pane stays as it is. The new pane opens at the top of the file, whatever heading the link names. A plain click does
+  nothing.
+- **Everything else:** Cmd-click on `http`, `https`, `mailto` and other URLs, and files that are not Markdown, opens them through
   `rex open`, on the machine the Rex client runs on. When `rex` is missing or fails, macOS opens them here; a
   `rex open` still running after 10 seconds is stopped and logged, and the target is not opened a second time.
   Files that could run something are never opened from a link: folders, apps and other packages, any file with an execute bit,
   scripts (`.sh`, `.command`, `.py`, `.js` and the like), installers (`.pkg`, `.dmg`, `.mobileconfig`) and location
   files (`.webloc`, `.fileloc`). A symbolic link counts as the file it points at. The viewer log says why.
 - **Missing files:** a link to a file that does not exist does nothing; the viewer log says which.
-- **History:** every followed link, anchors included, is a step the reader can go back from. Back and forward work
-  while the file shown is missing, so a deleted page can be left.
-
-| Key | Action |
-| --- | --- |
-| `[` or Cmd-[ | Back: the previous page, at the place and in the mode the reader left it |
-| `]` or Cmd-] | Forward again |
-
-Following a new link after going back forgets what was forward. Back keeps each page's place by its
-position in the Markdown text, so it holds after a resize, a zoom or a reload.
 
 ## Preview and raw
 
@@ -184,12 +175,12 @@ recorded app.
 
 ## Rex key block
 
-Rex keeps Cmd-A for its own Select All, Cmd-F for its Find, Cmd-=, Cmd-- and Cmd-0 for its font size, and Cmd-[ and
-Cmd-] for pane focus, and a program running in a pane cannot ask for them. `rexmd setup` therefore adds a block between
+Rex keeps Cmd-A for its own Select All, Cmd-F for its Find, and Cmd-=, Cmd-- and Cmd-0 for its font size, and a program
+running in a pane cannot ask for them. `rexmd setup` therefore adds a block between
 two marker lines to Rex's `init.lua` (`$REX_CONFIG`, else `$XDG_CONFIG_HOME/rex/init.lua`, else
 `~/.config/rex/init.lua`). For each of those keys the block checks whether the pane's foreground process is `rexmd`: in
 a rexmd pane it sends the key to the viewer; in every other pane it runs Rex's own action (Select All, Find, the font
-size, Focus Previous Pane and Focus Next Pane). A block left behind, for example after rexmd was deleted, changes
+size). A block left behind, for example after rexmd was deleted, changes
 nothing outside rexmd panes. Setup replaces the block whole, so edits inside the markers are lost; a block an earlier
 rexmd wrote, and any second rexmd block, is replaced too, leaving one. `rexmd uninstall` removes every rexmd block.
 
@@ -246,7 +237,7 @@ line removes.
   scrolls from Rex's wheel ticks alone.
 - **Cmd+click opens another app.** Run `rexmd doctor` to see which app holds the Markdown default, then `rexmd setup`
   again from a Rex pane.
-- **Cmd-A, Cmd-F, the zoom keys or Cmd-[ and Cmd-] do nothing, or Rex's action, in a rexmd pane.** Check that the key
+- **Cmd-A, Cmd-F or the zoom keys do nothing, or Rex's action, in a rexmd pane.** Check that the key
   block is in Rex's `init.lua`, and run `rexmd setup` again to restore it or bring it up to date. `/` opens find with no
   setup.
 - **A key or click does nothing.** `REXMD_INPUT_TRACE=1 rexmd view FILE` logs everything the viewer receives to
