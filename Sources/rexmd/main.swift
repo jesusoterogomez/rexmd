@@ -75,11 +75,16 @@ func runInstallStep(_ step: () throws -> [String]) -> Never {
   lines += Doctor(paths: .current, launchServices: SystemLaunchServices(), rexConfigFile: rexConfigFile).checks()
   // Ends a pause of Rex's sidebar swipe that a rexmd no longer running left behind, then reports the guard.
   let environment = ProcessInfo.processInfo.environment
-  let recovered = SwipeGuardStore.system(environment: environment, log: { _ in }).perform(.recover)
+  let store = SwipeGuardStore.system(environment: environment, log: { _ in })
+  let recovered = store.perform(.recover) { result in
+    // Deferred for a detached window in front: the watchdog waits for a main window.
+    if swipeGuardRecoveryNeedsWatchdog(result) {
+      SwipeWatchdog.ensureRunning(store: store, executable: ownExecutable(), log: { _ in })
+    }
+  }
   lines.append(
     Doctor.swipeGuardLine(
-      stored: rexSidebarSwipeSetting(), result: recovered, enabled: swipeGuardEnabled(environment: environment),
-      route: swipeSwitchRouteNow(environment: environment)))
+      stored: rexSidebarSwipeSetting(), result: recovered, enabled: swipeGuardEnabled(environment: environment)))
   for line in lines { print(line.text) }
   let scroll = Doctor.nativeScroll(interactive: isatty(STDIN_FILENO) != 0) {
     listenForNativeScroll(seconds: Doctor.scrollListenSeconds)

@@ -46,8 +46,14 @@ final class SwipeGuard: Sendable {
   }
 
   /// Ends a pause whose owner is gone or whose lease ran out (a viewer killed outright, with no watchdog left).
+  /// A restore deferred for a detached window in front is left to the watchdog, which waits for a main window.
   func recoverAtStart() {
-    queue.async { [store] in store.perform(.recover) }
+    queue.async { [store, executable] in
+      store.perform(.recover) { result in
+        guard swipeGuardRecoveryNeedsWatchdog(result), let executable else { return }
+        SwipeWatchdog.ensureRunning(store: store, executable: executable) { ViewerLog.write("swipe guard: \($0)") }
+      }
+    }
   }
 
   /// Asks for the pause (`inside`, also a renewal of its lease) or its end, and returns at once.
@@ -82,11 +88,26 @@ final class SwipeGuard: Sendable {
   }
 
   private func act(inside: Bool) {
-    store.perform(inside ? .enter : .leave) { result in
+    let result = store.perform(inside ? .enter : .leave) { result in
       // A pause this pane holds has a watchdog, for when this process cannot end it.
       guard inside, let record = result.after, record.owner == store.pid, let executable else { return }
       SwipeWatchdog.ensureRunning(store: store, executable: executable) { ViewerLog.write("swipe guard: \($0)") }
     }
+    if swipeGuardRetriesLeave(inside: inside, result: result, pid: store.pid) {
+      queue.asyncAfter(deadline: .now() + SwipeGuardTiming.detachedRetrySeconds) { self.retryLeave() }
+    }
+  }
+
+  /// Tries a restore deferred for a detached window again, unless the pointer came back (the pause is wanted again) or
+  /// a switch is already asked for or under way, which answers for itself.
+  private func retryLeave() {
+    let start = shared.withLock { shared -> Bool in
+      guard !shared.isFinished, !shared.wanted, !shared.pending, !shared.isRunning else { return false }
+      shared.pending = true
+      shared.isRunning = true
+      return true
+    }
+    if start { run() }
   }
 
   /// Ends this pane's pause before the viewer exits, waiting for a switch under way. From any thread but the guard's
@@ -121,6 +142,13 @@ func swipeGuardRequest(wanted: Bool, requested: Bool?, requestedAt: Double, now:
   if wanted != (requested ?? false) { return wanted }
   if wanted, now - requestedAt >= SwipeGuardTiming.renewSeconds { return true }
   return nil
+}
+
+/// Whether this pane (`pid`) tries its restore again after `result`, a switch for the pointer `inside` or not: a
+/// restore deferred for a detached window in front, of a pause this pane still holds. It is tried every
+/// `SwipeGuardTiming.detachedRetrySeconds` until a main window is in front (or the runner falls back after a minute).
+func swipeGuardRetriesLeave(inside: Bool, result: SwipeGuardResult, pid: Int32) -> Bool {
+  !inside && result.deferred && result.after?.owner == pid
 }
 
 /// Whether the app `bundleID` is Rex. An app that gives none is taken to be Rex, so the guard never stops for want of

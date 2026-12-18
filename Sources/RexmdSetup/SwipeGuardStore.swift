@@ -10,33 +10,42 @@ public struct SwipeGuardResult: Equatable, Sendable {
   public var step: SwipeGuardStep
   public var applied: Bool
   public var after: SwipeGuardRecord?
+  /// The switch was not made because a detached window is in front: a pause is skipped (no sidebar there), a restore
+  /// waits for a main window.
+  public var deferred: Bool
 
-  public init(before: SwipeGuardRecord?, step: SwipeGuardStep, applied: Bool, after: SwipeGuardRecord?) {
+  public init(
+    before: SwipeGuardRecord?, step: SwipeGuardStep, applied: Bool, after: SwipeGuardRecord?, deferred: Bool = false
+  ) {
     self.before = before
     self.step = step
     self.applied = applied
     self.after = after
+    self.deferred = deferred
   }
 }
 
 /// The guard's shared record, `swipe-guard.json` in `directory`, and the one place that acts on events: under an
-/// exclusive `flock` on `swipe-guard.lock`, it reads the record and Rex's setting, decides (`swipeGuardStep`),
-/// switches Rex, and writes the record atomically. Holding the lock across the switch keeps two panes, the watchdog and
-/// doctor from reading a half-made change. Blocking: never call it on the main thread.
+/// exclusive `flock` on `swipe-guard.lock`, it reads the record and Rex's setting, decides (`swipeGuardStep`), marks
+/// the record `switching` before a switch, switches Rex, and writes the record atomically. A switch that fails leaves
+/// the marked record, so a pause stopped midway on `option_swipe` is restored as the guard's own. Holding the lock
+/// across the switch keeps two panes, the watchdog and doctor from reading a half-made change. Blocking: never call it
+/// on the main thread.
 public final class SwipeGuardStore: Sendable {
   public let directory: URL
   let readSetting: @Sendable () -> String?
-  let apply: @Sendable (SwipeSwitch) -> Bool
+  let apply: @Sendable (SwipeSwitch, Bool) -> SwipeSwitchOutcome
   let now: @Sendable () -> Double
   let isAlive: @Sendable (Int32) -> Bool
   /// The process acting, which owns the pauses it starts.
   public let pid: Int32
 
-  /// `readSetting` reads Rex's stored setting, `apply` switches it (returning whether it did), `now` is seconds since
-  /// 1970, `pid` is the process acting.
+  /// `readSetting` reads Rex's stored setting; `apply` switches it, told whether an `option_swipe` it finds is the
+  /// guard's own (the record was marked `switching`), and says what came of it; `now` is seconds since 1970, `pid`
+  /// is the process acting.
   public init(
     directory: URL, readSetting: @escaping @Sendable () -> String?,
-    apply: @escaping @Sendable (SwipeSwitch) -> Bool,
+    apply: @escaping @Sendable (SwipeSwitch, Bool) -> SwipeSwitchOutcome,
     now: @escaping @Sendable () -> Double = { Date().timeIntervalSince1970 },
     isAlive: @escaping @Sendable (Int32) -> Bool = isProcessAlive, pid: Int32 = getpid()
   ) {
@@ -84,25 +93,46 @@ public final class SwipeGuardStore: Sendable {
     let before = read()
     let step = swipeGuardStep(
       event, stored: readSetting(), record: before, selfPID: pid, now: now(), isAlive: isAlive)
-    var applied = step.change.map(apply) ?? true
+    var applied = true
+    var deferred = false
     var after = before
+    if let change = step.change {
+      // The intent goes on disk before the first step, so a switch that stops midway is known as the guard's own.
+      var intent = before ?? SwipeGuardRecord(original: SidebarSwipe.swipe.rawValue, owner: pid, renewedAt: now())
+      if case .write(let record) = step.file { intent = record }
+      if write(intent.marked()) {
+        after = intent.marked()
+        switch apply(change, before?.switching == true) {
+        case .made:
+          break
+        case .failed:
+          applied = false
+        case .deferred(let moved):
+          applied = false
+          deferred = true
+          // Nothing performed: the record is put back as it was. A step performed keeps the marker, as any switch
+          // stopped midway.
+          if !moved {
+            if let before { _ = write(before) } else { try? manager.removeItem(at: stateFile) }
+            after = before
+          }
+        }
+      } else {
+        applied = false
+      }
+    }
     if applied {
       switch step.file {
       case .keep: break
       case .write(let record):
-        if write(record) {
-          after = record
-        } else if step.change == .pause {
-          // Switched off with no record to switch it back by: undone at once.
-          _ = apply(.restore)
-          applied = false
-        }
+        // When this fails after a pause, the marked record stays, which holds the pause as well.
+        if write(record) { after = record }
       case .delete:
         try? manager.removeItem(at: stateFile)
         after = nil
       }
     }
-    let result = SwipeGuardResult(before: before, step: step, applied: applied, after: after)
+    let result = SwipeGuardResult(before: before, step: step, applied: applied, after: after, deferred: deferred)
     whileLocked(result)
     return result
   }
@@ -145,10 +175,18 @@ extension SwipeGuardStore {
   ) -> SwipeGuardStore {
     let runner = RexSidebarSwipeRunner(
       environment: environment, rexPath: { systemRexPath(paths: paths, environment: environment) },
-      isRexRunning: rexIsRunning, run: { runProcess($0, $1, timeout: timeout) }, log: log)
+      isRexRunning: rexIsRunning, readSetting: rexSidebarSwipeSetting, run: { runProcess($0, $1, timeout: timeout) },
+      sleep: { Thread.sleep(forTimeInterval: $0) }, log: log)
     return SwipeGuardStore(
-      directory: paths.directory, readSetting: rexSidebarSwipeSetting, apply: { runner.set($0) })
+      directory: paths.directory, readSetting: rexSidebarSwipeSetting,
+      apply: { runner.make($0, ownsOptionSwipe: $1) })
   }
+}
+
+/// Whether a recovery (a viewer's start, doctor) left a pause for the watchdog: its restore was deferred for a
+/// detached window in front, and the watchdog waits for a main window.
+public func swipeGuardRecoveryNeedsWatchdog(_ result: SwipeGuardResult) -> Bool {
+  result.deferred && result.after != nil
 }
 
 /// The `rex` to run: the one setup recorded, else the first on `PATH`.
@@ -162,96 +200,195 @@ public func rexIsRunning() -> Bool {
   !NSRunningApplication.runningApplications(withBundleIdentifier: RexSidebarSwipe.bundleID).isEmpty
 }
 
-/// The route `rex actions` gives now, for doctor; nil when it cannot be run or read.
-public func swipeSwitchRouteNow(paths: SupportPaths = .current, environment: [String: String]) -> SwipeSwitchRoute? {
-  guard let rex = systemRexPath(paths: paths, environment: environment) else { return nil }
-  let (status, output) = runProcess(rex, ["actions", "--json"], timeout: 2)
-  return status == 0 ? swipeSwitchRoute(serverActions: Data(output.utf8)) : nil
-}
-
-/// Makes the guard's switches. The one place the route is chosen: found with `rex actions` at the first switch of
-/// the process and kept, and found again after a switch that failed (init.lua changed since, say). Through AppleScript
-/// when init.lua has the block's actions; else through `client.perform`, for the clients `swipeGuardClients` picks,
-/// which makes Rex show a notice (logged once). Nothing runs, not even `rex`, while Rex.app is not running.
+/// Makes the guard's switches, and the one place the route is chosen. First through AppleScript, which runs Rex's own
+/// setting action with no notice: as it takes no value there, each run steps the setting on, and the runner reads
+/// Rex's stored value after each run until it is the switch's (`sidebarSwipeSteps`). Each run first checks that no
+/// detached window is in front, where a `perform` opens windows and panes (see `make`). When AppleScript cannot reach
+/// Rex (Automation denied, say), it falls back to `client.perform`, for the clients `swipeGuardClients` picks, which
+/// makes Rex show a notice (logged once), and keeps that route for the process until it fails too. Nothing runs, not
+/// even `rex`, while Rex.app is not running: `tell application` would launch it.
 final class RexSidebarSwipeRunner: Sendable {
   let environment: [String: String]
   let rexPath: @Sendable () -> String?
   let isRexRunning: @Sendable () -> Bool
+  /// Rex's stored setting, read fresh; nil when the key is missing.
+  let readSetting: @Sendable () -> String?
   /// Runs a program with arguments: its exit status (nil when it could not start or ran past its time) and output.
   let run: @Sendable (String, [String]) -> (status: Int32?, output: String)
+  /// Waits that many seconds.
+  let sleep: @Sendable (Double) -> Void
+  /// Seconds since 1970.
+  let now: @Sendable () -> Double
   let log: @Sendable (String) -> Void
   private struct State {
-    var route: SwipeSwitchRoute?
+    var route = SwipeSwitchRoute.appleScript
     var clients: [String]?
     var logged: Set<String> = []
+    /// Until when a pause skipped for a detached window is skipped without asking Rex again.
+    var pauseSkippedUntil: Double?
+    /// Since when a restore has been deferred for a detached window.
+    var restoreDeferredSince: Double?
   }
   private let state = OSAllocatedUnfairLock(initialState: State())
 
   init(
     environment: [String: String], rexPath: @escaping @Sendable () -> String?,
-    isRexRunning: @escaping @Sendable () -> Bool,
+    isRexRunning: @escaping @Sendable () -> Bool, readSetting: @escaping @Sendable () -> String?,
     run: @escaping @Sendable (String, [String]) -> (status: Int32?, output: String),
-    log: @escaping @Sendable (String) -> Void
+    sleep: @escaping @Sendable (Double) -> Void,
+    now: @escaping @Sendable () -> Double = { Date().timeIntervalSince1970 }, log: @escaping @Sendable (String) -> Void
   ) {
     self.environment = environment
     self.rexPath = rexPath
     self.isRexRunning = isRexRunning
+    self.readSetting = readSetting
     self.run = run
+    self.sleep = sleep
+    self.now = now
     self.log = log
   }
 
-  /// Makes `change`; whether Rex took it.
-  func set(_ change: SwipeSwitch) -> Bool {
+  /// Makes `change`; whether Rex's setting is now the switch's.
+  func set(_ change: SwipeSwitch, ownsOptionSwipe: Bool = false) -> Bool {
+    make(change, ownsOptionSwipe: ownsOptionSwipe) == .made
+  }
+
+  /// Makes `change`. `ownsOptionSwipe`: an `option_swipe` found now was left by the guard's own pause, which stopped
+  /// midway. With a detached window in front nothing is performed through AppleScript: a pause is skipped, as there is
+  /// no sidebar there (the answer kept for `detachedPauseBackoffSeconds`), and a restore is deferred, until it has
+  /// waited `detachedRestoreFallbackSeconds`; then that restore goes through the client action, which opens nothing.
+  func make(_ change: SwipeSwitch, ownsOptionSwipe: Bool = false) -> SwipeSwitchOutcome {
     guard isRexRunning() else {
       logOnce("Rex is not running; its sidebar swipe is switched once it is")
-      return false
+      return .failed
+    }
+    if state.withLock({ $0.route }) == .appleScript {
+      let time = now()
+      if change == .pause, let until = state.withLock({ $0.pauseSkippedUntil }), time < until {
+        return .deferred(moved: false)
+      }
+      switch stepThroughAppleScript(change, ownsOptionSwipe: ownsOptionSwipe) {
+      case .reached:
+        state.withLock {
+          $0.pauseSkippedUntil = nil
+          $0.restoreDeferredSince = nil
+        }
+        return .made
+      case .stopped(let reason):
+        logOnce("Rex's sidebar swipe was not switched to \(change.value.rawValue): \(reason)")
+        return .failed
+      case .detached(let moved):
+        guard change == .restore else {
+          state.withLock { $0.pauseSkippedUntil = time + SwipeGuardTiming.detachedPauseBackoffSeconds }
+          return .deferred(moved: moved)
+        }
+        let since = state.withLock { state in
+          let since = state.restoreDeferredSince ?? time
+          state.restoreDeferredSince = since
+          return since
+        }
+        guard detachedRestoreFallsBack(deferredSince: since, now: time) else { return .deferred(moved: moved) }
+        logOnce(
+          "a detached Rex window has been in front for a minute with the sidebar swipe paused: restored through "
+            + "Rex's client action, which shows a notice")
+      case .scriptFailed:
+        state.withLock { $0.route = .clientPerform }
+        logOnce(
+          "AppleScript could not reach Rex (is rexmd's terminal allowed to control Rex in System Settings, Privacy & "
+            + "Security, Automation?), so Rex shows a notice at each switch of its sidebar swipe")
+      }
     }
     guard let rex = rexPath() else {
       logOnce("rex not found; Rex's sidebar swipe is left as it is")
-      return false
+      return .failed
     }
-    for attempt in 0..<2 {
-      let cached = attempt == 0 ? state.withLock { $0.route } : nil
-      guard let route = cached ?? findRoute(rex) else {
-        logOnce("\"rex actions\" could not be run; Rex's sidebar swipe is left as it is")
-        return false
-      }
-      if make(change, through: route, rex: rex) { return true }
-      state.withLock {
-        $0.route = nil
-        $0.clients = nil
-      }
-      if cached == nil { break }
+    if performThroughClient(change, rex: rex) {
+      state.withLock { $0.restoreDeferredSince = nil }
+      return .made
+    }
+    // The next switch tries AppleScript again.
+    state.withLock {
+      $0.route = .appleScript
+      $0.clients = nil
     }
     logOnce("Rex's sidebar swipe could not be switched")
-    return false
+    return .failed
   }
 
-  private func findRoute(_ rex: String) -> SwipeSwitchRoute? {
-    let (status, output) = run(rex, ["actions", "--json"])
-    guard status == 0, let route = swipeSwitchRoute(serverActions: Data(output.utf8)) else { return nil }
-    state.withLock { $0.route = route }
-    if route == .clientPerform {
-      logOnce(
-        "rexmd's sidebar swipe actions are not in Rex's init.lua, so Rex shows a notice at each switch: "
-          + "run \"rexmd setup\" to make it silent")
+  private enum StepOutcome {
+    case reached
+    /// Stopped short of the switch's value, for that reason; nothing more is run.
+    case stopped(String)
+    /// A detached window is in front: not performed, after `moved` steps that were (whether there were any).
+    case detached(moved: Bool)
+    /// AppleScript did not run Rex's action.
+    case scriptFailed
+  }
+
+  /// Runs Rex's action through AppleScript, from a stored value `sidebarSwipeSteps` allows, until the value is the
+  /// switch's, reading it after each run, at most `maxSteps` runs. A run whose value does not move within
+  /// `stepWaitSeconds` stops it while the value is the user's own `swipe` or `off`: stepping on blind could go past
+  /// them. On `option_swipe`, which only the guard's own steps (or a marked pause) lead to, it runs again instead, so
+  /// it is not left there; when it still is, the marked record has the guard restore it later. A value that goes back
+  /// to `swipe` during a pause stops it too.
+  private func stepThroughAppleScript(_ change: SwipeSwitch, ownsOptionSwipe: Bool) -> StepOutcome {
+    let stored = readSetting()
+    guard sidebarSwipeSteps(from: stored, for: change, ownsOptionSwipe: ownsOptionSwipe) != nil,
+      var current = SidebarSwipe(stored: stored)
+    else {
+      return .stopped("it is \"\(stored ?? "")\", which the guard does not switch from")
     }
-    return route
-  }
-
-  private func make(_ change: SwipeSwitch, through route: SwipeSwitchRoute, rex: String) -> Bool {
-    switch route {
-    case .appleScript:
-      return run(RexSidebarSwipe.osascript, RexSidebarSwipe.appleScriptArguments(change)).status == 0
-    case .clientPerform:
-      let clients = state.withLock { $0.clients } ?? findClients(rex)
-      guard !clients.isEmpty else { return false }
-      let succeeded = clients.allSatisfy {
-        run(rex, RexSidebarSwipe.performArguments(clientID: $0, change: change)).status == 0
+    let target = change.value
+    var runs = 0
+    while current != target {
+      guard runs < RexSidebarSwipe.maxSteps else {
+        return .stopped("it is still \(current.rawValue) after \(runs) runs of Rex's action")
       }
-      state.withLock { $0.clients = succeeded ? clients : nil }
-      return succeeded
+      // Every run checks for a detached window first, in the same script: never a perform while one is in front.
+      let (status, output) = run(RexSidebarSwipe.osascript, RexSidebarSwipe.appleScriptArguments)
+      switch swipeScriptResult(status: status, output: output) {
+      case .performed: runs += 1
+      case .detached: return .detached(moved: runs > 0)
+      case .failed: return .scriptFailed
+      }
+      let (changed, raw) = awaitChange(from: current)
+      if !changed {
+        if current == .optionSwipe { continue }
+        return .stopped(
+          "it stayed \(current.rawValue) for \(SwipeGuardTiming.stepWaitSeconds) s after Rex's action")
+      }
+      guard let value = SidebarSwipe(stored: raw), !(change == .pause && value == .swipe) else {
+        return .stopped("Rex's action made it \"\(raw ?? "")\"; left there")
+      }
+      current = value
     }
+    return .reached
+  }
+
+  /// Reads the stored value until it is no longer `previous`, for up to `stepWaitSeconds`: whether it changed, and the
+  /// last value read.
+  private func awaitChange(from previous: SidebarSwipe?) -> (changed: Bool, raw: String?) {
+    let interval = SwipeGuardTiming.stepPollSeconds
+    let reads = Int((SwipeGuardTiming.stepWaitSeconds / interval).rounded())
+    var raw = readSetting()
+    var waited = 0
+    while SidebarSwipe(stored: raw) == previous, waited < reads {
+      sleep(interval)
+      waited += 1
+      raw = readSetting()
+    }
+    return (SidebarSwipe(stored: raw) != previous, raw)
+  }
+
+  /// `client.perform` with the switch's value, for each client to ask.
+  private func performThroughClient(_ change: SwipeSwitch, rex: String) -> Bool {
+    let clients = state.withLock { $0.clients } ?? findClients(rex)
+    guard !clients.isEmpty else { return false }
+    let succeeded = clients.allSatisfy {
+      run(rex, RexSidebarSwipe.performArguments(clientID: $0, change: change)).status == 0
+    }
+    state.withLock { $0.clients = succeeded ? clients : nil }
+    return succeeded
   }
 
   /// The clients to ask: `REX_CLIENT`'s, else those showing this pane's session (`REX_SESSION`, else the session of

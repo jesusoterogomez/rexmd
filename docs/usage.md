@@ -171,10 +171,16 @@ app in front, or when the viewer quits. The rest of Rex keeps your setting.
   one doesn't switch it twice. It never does so in the middle of a swipe that started over one: it waits until the
   swipe, and the scrolling that carries on after it, has ended. Dragging a diagram with the mouse counts as over it.
 - It does this only when the setting is **Swipe**. With **Option-Swipe** or **Off** it changes nothing.
-- The switch goes through two actions in the [Rex key block](#rex-key-block), and Rex shows nothing when it happens.
-  Until `rexmd setup` has added them, rexmd switches through Rex's own setting action, and Rex shows a short notice
-  each time; `rexmd doctor` says so. After an upgrade a viewer brings them up to date itself
-  ([After an upgrade](#rex-key-block)).
+- The switch runs Rex's own setting action through AppleScript, and Rex shows nothing when it happens. If macOS
+  doesn't allow the AppleScript (System Settings, Privacy & Security, Automation), rexmd switches another way, and Rex
+  shows a short notice each time.
+- In a detached window (a tab moved out to a window of its own) the guard stays off: that window has no sidebar, so
+  sideways swipes there scroll as they are. If you go to a detached window while the swipe is paused, rexmd turns it
+  back on once a main window is in front again; after a minute in the detached window it turns it back on another way,
+  with a short notice.
+- Through AppleScript, Rex's setting action can only step to the next value, so rexmd passes Option-Swipe on the way
+  to Off. If it ever stops there, rexmd finishes the pause, or turns the setting back to Swipe within a few seconds;
+  it never leaves an Option-Swipe it made.
 - If you change the setting yourself while it is paused, your choice stays.
 - If a viewer stops without turning the swipe back on (killed outright, or frozen), a small background helper does it
   within about 3 seconds. If Rex quit while the swipe was off, the helper waits for you to open Rex again (it never
@@ -314,9 +320,9 @@ rexmd wrote, and any second rexmd block, is replaced too, leaving one. `rexmd un
   The block never edits another block. When a block that binds Cmd-F is added after rexmd's, its binding wins and Cmd-F
   stops reaching rexmd; run `rexmd setup` again.
 - **Sidebar swipe actions:** the block also adds two actions with no key, "Pause Sidebar Swipe (rexmd)" and "Restore
-  Sidebar Swipe (rexmd)". The viewer runs them to [pause Rex's sidebar swipe](#rexs-sidebar-swipe-pauses-over-rexmd)
-  over diagrams and sideways-scrolling code blocks without a notice. Both are in Rex's command palette; the second is
-  the way to turn the swipe back on by hand.
+  Sidebar Swipe (rexmd)". Both are in Rex's command palette; the second is the way to turn the swipe back on by hand.
+  The viewer no longer needs them to [pause Rex's sidebar swipe](#rexs-sidebar-swipe-pauses-over-rexmd): it runs
+  Rex's own setting action.
 - **Reload:** setup and uninstall run `rex config reload` after changing the block, so the running Rex takes the
   change at once. When that fails they print the command to run by hand.
 - **Safe writes:** before changing `init.lua`, setup, uninstall and the refresh below copy it to
