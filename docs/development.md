@@ -16,6 +16,14 @@ revision in `Package.swift`. Tests use Swift Testing.
   again without the variable; a run with it set always fails, so it cannot be left on by mistake.
 - **Large fixture.** `Tests/Fixtures/large.md` (50,000 lines) is git-ignored. `PageTests` writes it when it is missing,
   and `scripts/make-large-fixture.sh` writes it by hand.
+- **Compatibility corpus.** `CompatibilityTests` parses, lays out and draws every file in `Tests/Fixtures/compat/`
+  (CommonMark and GFM edge cases, raw HTML, scripts and emoji, math, code fences, front matter, images, Mermaid) and
+  documents it makes itself (10 MB on one line, 10,000-item lists, a thousand levels of nesting, CR line endings,
+  invalid UTF-8, NUL bytes), each within a time and memory budget. It fails on text the page loses, Markdown markers
+  left in the text, and lines that overlap or leave the column. `REXMD_COMPAT_OUT=<folder>` keeps the drawn tiles there
+  as PNGs; `REXMD_COMPAT_DIR=<folder>` adds that folder's Markdown files as cases, such as READMEs fetched for a check
+  (keep them out of the repository); `REXMD_COMPAT_TIMES=1` prints each case's time and memory. A crash or a hang stops
+  the run, so run it under a timeout when hunting one: `swift test --filter CompatibilityTests`.
 
 To run a local build in the current Rex pane without installing it:
 

@@ -28,8 +28,21 @@ dark while it is open.
 
 rexmd renders headings, paragraphs, emphasis, strikethrough, inline code, links, lists, task lists, block quotes,
 GitHub alerts, fenced code with syntax highlighting, Mermaid diagrams, tables, horizontal rules, footnotes, front matter
-and local images (PNG, JPEG, SVG, and the first frame of a GIF). Images are read from disk only: `http`, `https` and
-`data` images are not fetched.
+(YAML between `---` lines, TOML between `+++` lines) and local images (PNG, JPEG, SVG, and the first frame of a GIF).
+Images are read from disk only: `http`, `https` and `data` images are not fetched.
+
+Some things are shown as their source rather than rendered, so nothing in the file is hidden:
+
+- **Raw HTML** shows as written: an HTML block in muted monospaced text, its long lines wrapped, and a tag inside a
+  paragraph as text. Comments (`<!-- -->`) show too. Only `<br>` (a line break) and `<kbd>` (a key) are rendered.
+- **Math:** a paragraph of display math between `$$` shows its TeX in a code block, as a ```` ```math ```` fence does.
+  Inline `$…$` math is left as text, so Markdown may still read a `*` or `_` in it as emphasis.
+- **Control characters** show as their symbol (`␋`, `␌`, `␛` and so on), as in raw view. A tab in a paragraph is a
+  space; a tab in a code block or raw HTML moves to the next multiple of four columns, and the copy button still
+  copies the tab.
+
+A paragraph that starts in a right-to-left script, such as Hebrew or Arabic, is set right to left and right-aligned.
+Quotes and lists nested very deep stop indenting further once their text has half the column left.
 
 A fenced block whose language is `mermaid` is drawn as its diagram, at its natural size, in the pane's theme colours. A
 diagram that fits the column is centred in it; a wider one starts at the column's left edge and scrolls sideways like a
@@ -383,7 +396,8 @@ rexmd treats every document as untrusted, such as the README of a repository you
 
 ## Known limits
 
-- A table wider than the pane is fitted to its width, its cells wrapped; it does not scroll sideways.
+- A table wider than the pane is fitted to its width, its cells wrapped; it does not scroll sideways. Each column keeps
+  its longest word whole while the others have room to give; a table with too many columns breaks words.
 - A link inside a table cell is drawn but does nothing when clicked.
 - Links are not followed in raw view.
 - An animated GIF shows its first frame only.
