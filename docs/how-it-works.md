@@ -238,6 +238,32 @@ note. The outcome goes to `key-block.json`, so each rexmd version tries, and sho
 Everything the viewer does is logged to `viewer.log`. `rexmd setup` and `rexmd uninstall` use the same backup and
 symlink-aware write.
 
+## Security
+
+A document is untrusted input. What it can reach:
+
+- **The Mermaid web view.** It is given a content rule list that blocks every load whatever its scheme, except `data:`
+  and `blob:` URLs (the drawing script loads the SVG from a `blob:` URL). It loads one blank page with JavaScript from
+  web content turned off, so inline handlers, `<script>` elements and `javascript:` URLs do nothing; only the scripts
+  rexmd evaluates run. Its navigation delegate lets that one blank load through and cancels every navigation and
+  response after it. Its data store is in memory, it has no message handlers and is never shown. Mermaid is set to
+  `securityLevel: "stricter"` with `imageLabels` off: links and images keep only relative and `data:` URLs, and HTML
+  in labels stays text. Mermaid 13 keeps these and its other `secure` keys (`linkSchemes`, `maxTextSize`, ...) out of
+  reach of a diagram's `%%{init}%%` directive and front matter. The diagram's source and the configuration reach the
+  drawing script as arguments of `callAsyncJavaScript`, never as script text, and only a PNG comes back.
+- **Images.** Only local files are read; `http`, `https` and `data` sources are skipped, and size and pixel caps apply.
+- **Links.** Nothing leaves the page without Cmd. `http`, `https` (with a host) and `mailto` URLs go to `rex open`;
+  every other scheme is refused. A file is checked after its symbolic links are resolved: folders, packages, files
+  with an execute bit, executables, scripts, installers and location files by type, and a list of launchable
+  extensions by name, are refused. `rex open` runs in `/`, because Rex reads an argument that names a file in its
+  working folder as that file, and a URL such as `https://host/x.command` could otherwise name a file a cloned
+  repository holds. Commands are started with an argument list, never through a shell. The footer and the bar's path
+  show control and invisible format characters percent-encoded.
+- **Files written.** Logs (`viewer.log`, `input-trace.log`) are created with mode 0600, and each line is written with
+  line breaks and invisible characters escaped, so a document cannot forge a line. Tiles go through POSIX shared
+  memory named `/rexmd-<pid>-<n>`, created exclusively with mode 0600 and unlinked once the terminal has read them, on
+  exit and in the crash handler.
+
 ## Performance limits
 
 `scripts/e2e.sh` checks these limits on the real viewer in Rex, on a generated 50,000-line document for the large-file

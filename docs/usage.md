@@ -12,6 +12,7 @@
 - [Rex key block](#rex-key-block)
 - [Checking the installation](#checking-the-installation)
 - [Uninstall](#uninstall)
+- [Security](#security)
 - [Troubleshooting](#troubleshooting)
 - [Known limits](#known-limits)
 
@@ -217,13 +218,17 @@ one.
   beside this one, as `rexmd open` does, resolved from the folder of the file shown (`../` works). The page in this
   pane stays as it is. The new pane opens at the top of the file, whatever heading the link names. A plain click does
   nothing.
-- **Everything else:** Cmd-click on `http`, `https`, `mailto` and other URLs, and files that are not Markdown, opens them through
-  `rex open`, on the machine the Rex client runs on. When `rex` is missing or fails, macOS opens them here; a
-  `rex open` still running after 10 seconds is stopped and logged, and the target is not opened a second time.
-  Files that could run something are never opened from a link: folders, apps and other packages, any file with an execute bit,
-  scripts (`.sh`, `.command`, `.py`, `.js` and the like), installers (`.pkg`, `.dmg`, `.mobileconfig`) and location
-  files (`.webloc`, `.fileloc`). A symbolic link counts as the file it points at. The viewer log says why.
-- **Missing files:** a link to a file that does not exist does nothing; the viewer log says which.
+- **Web and mail links, and other files:** Cmd-click on an `http`, `https` or `mailto` URL, or on a file that is not
+  Markdown, opens it through `rex open`, on the machine the Rex client runs on. When `rex` is missing or fails, macOS
+  opens it here; a `rex open` still running after 10 seconds is stopped and logged, and the target is not opened a
+  second time.
+- **Refused links:** the bar says `Not opened` and the viewer log says why. A URL with any other scheme is refused
+  (`javascript:`, `data:`, `file:` URLs to apps, `ssh:`, `smb:`, app schemes such as `vscode:` or `zoommtg:`), and so is
+  a file that could run something: folders, apps and other packages, any file with an execute bit, scripts (`.sh`,
+  `.command`, `.py`, `.js` and the like), installers and self-unpacking archives (`.pkg`, `.dmg`, `.xip`,
+  `.mobileconfig`), certificates (`.cer`, `.p12`), launchers (`.terminal`, `.jnlp`, `.ps1`) and location files
+  (`.webloc`, `.inetloc`, `.fileloc`). A symbolic link counts as the file it points at.
+- **Missing files:** a link to a file that does not exist is refused the same way; the viewer log says which.
 
 ## Preview and raw
 
@@ -329,7 +334,7 @@ line fails.
 ```sh
 rexmd uninstall
 brew uninstall rexmd        # or, for a build from source: rm -rf ~/.local/bin/rexmd ~/.local/bin/rexmd-handler.app
-rm -rf ~/Library/Caches/rexmd
+rm -rf ~/Library/Caches/rexmd ~/Library/WebKit/rexmd
 ```
 
 `rexmd uninstall` gives the Markdown default back to the app setup recorded (TextEdit when none was recorded or that app
@@ -337,8 +342,25 @@ is gone), but only while the rexmd handler app is still the default; when anothe
 that app in place. It turns Rex's sidebar swipe back on if a viewer has it paused. It removes
 `~/Library/Application Support/rexmd/`, which holds the handler app, `config.json` and
 the logs, and takes the Rex key block out of `init.lua`. It leaves rexmd itself, which the second line removes, the
-drawn Mermaid diagrams in `~/Library/Caches/rexmd`, which the last line removes, and `init.lua.rexmd-backup`, the copy of
+drawn Mermaid diagrams in `~/Library/Caches/rexmd` and WebKit's folder for the diagram web view,
+`~/Library/WebKit/rexmd`, which the last line removes, and `init.lua.rexmd-backup`, the copy of
 `init.lua` from before the block came out, which you can delete once Rex works as you want.
+
+## Security
+
+rexmd treats every document as untrusted, such as the README of a repository you just cloned.
+
+- **No network.** The viewer never fetches anything: remote images are not loaded, and Mermaid diagrams are drawn in a
+  web view that blocks every request and navigation and runs no script from the document. A diagram cannot ask for a
+  remote image, follow a link or loosen Mermaid's settings with an `init` directive or front matter.
+- **Links open only with Cmd,** and only web and mail links and files that cannot run anything (see [Links](#links)).
+  The footer shows a link's destination with control characters and invisible characters, such as bidi overrides,
+  percent-encoded, so a link cannot pass for another.
+- **Nothing goes through a shell.** `rex` and the handler's commands are run with their arguments as a list.
+- **Files rexmd writes** stay under `~/Library/Application Support/rexmd`, `~/Library/Caches/rexmd` and WebKit's
+  `~/Library/WebKit/rexmd`. Logs are readable by you only and record file paths and link destinations, escaped, never
+  document text. The input trace, which records what you type into find and paste, is written only when you turn it
+  on ([Diagnostics](development.md#diagnostics)).
 
 ## Troubleshooting
 
