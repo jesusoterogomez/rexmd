@@ -110,7 +110,10 @@ GitHub Actions runs two workflows, both in `.github/workflows/`:
   `xcode-27` runner (arm64, macOS 27) it selects Xcode 27.3, the one rexmd is developed with, then runs
   `swift build --build-tests` and `swift test` with `REXMD_CI=1` (see [Diagnostics](#diagnostics)). The `.build`
   directory is cached, keyed on the Xcode build, the macOS build and `Package.resolved`. When a reference image
-  differs, the run keeps the drawings (`*.actual.png`) as its `reference-mismatches` artifact.
+  differs, the run keeps the drawings (`*.actual.png`) as its `reference-mismatches` artifact. A change that touches
+  only documentation (`README.md`, `LICENSE`, `THIRD_PARTY_NOTICES.md` or `docs/`) skips the build and tests: a
+  small job lists the changed files first, and the skipped "Build and test" counts as passed for the required check.
+  Test fixtures, Markdown ones included, are code and always run the full CI.
 - **Release** (`release.yml`) runs when a tag `vX.Y.Z` is pushed; see [Releasing](#releasing).
 
 Third-party actions are pinned to full commit SHAs, with the version in a comment beside each, and every job asks for

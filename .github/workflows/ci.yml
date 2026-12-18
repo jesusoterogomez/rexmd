@@ -14,8 +14,48 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Whether the change touches only documentation: README.md, LICENSE, THIRD_PARTY_NOTICES.md or docs/. Test fixtures
+  # (Tests/**, Markdown included) are code. A manual run, a new branch or a list that can't be read counts as code.
+  changes:
+    name: Find what changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      docs-only: ${{ steps.files.outputs.docs-only }}
+    steps:
+      - name: List the changed files
+        id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          files=""
+          if [ "$EVENT" = pull_request ]; then
+            files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[].filename') || files=""
+          elif [ "$EVENT" = push ] && [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
+            files=$(gh api "repos/$REPO/compare/$BEFORE...$SHA" --jq '.files[].filename') || files=""
+          fi
+          docs_only=false
+          if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -v -E '^(README\.md|LICENSE|THIRD_PARTY_NOTICES\.md|docs/.*)$' >/dev/null; then
+            docs_only=true
+          fi
+          printf 'Changed files:\n%s\n' "${files:-(not listed)}"
+          echo "Documentation only: $docs_only"
+          echo "docs-only=$docs_only" >>"$GITHUB_OUTPUT"
+
+  # A documentation-only change skips this job; a skipped job counts as passed for the required "Build and test"
+  # check, so the change can merge without a macOS runner.
   test:
     name: Build and test
+    needs: changes
+    if: needs.changes.outputs.docs-only != 'true'
     # The newest arm64 macOS image: macOS 27 with Xcode 27.x, the Xcode rexmd is developed with.
     runs-on: xcode-27
     timeout-minutes: 45
