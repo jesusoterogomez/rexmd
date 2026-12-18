@@ -24,16 +24,29 @@ swift build -c release
 .build/release/rexmd view Tests/Fixtures/sample.md
 ```
 
-`--debug-state PATH` makes the viewer write its state (sizes, offset, mode, timings, what the first paint waits for) as
-JSON to `PATH`; the end-to-end checks read it.
-
 ## Diagnostics
 
-An environment variable for finding out what the viewer receives; it is not needed for normal use.
+Flags and environment variables for development and for finding out what the viewer receives. None is needed for
+normal use.
 
-- **`REXMD_INPUT_TRACE=1`:** logs every read of input except pointer motion (keys, clicks, wheel ticks, sideways
-  ticks, terminal replies) with the events parsed from it, every new pane size, and each press on the file path with
-  whether Cmd was held, to `~/Library/Application Support/rexmd/input-trace.log`.
+- **`rexmd view FILE --debug-state PATH`:** writes the viewer's state (sizes, offset, mode, timings, the loop's rate,
+  what the first paint waits for) as JSON to `PATH` while it runs. The end-to-end checks read it.
+- **`REXMD_INPUT_TRACE=1`:** appends every read of input to `~/Library/Application Support/rexmd/input-trace.log`,
+  escaped, with the events parsed from it: keys (the text typed into find included), clicks and where they land, wheel
+  and sideways ticks, the terminal's replies, and the bytes of anything pasted into the pane. Reads of pointer motion
+  alone are left out. It also logs every new pane size and each press on the file path or on a link that opens with
+  Cmd, with whether Cmd was held. The file stays until you delete it; past 1 MB it moves to `input-trace.log.1`. Use it
+  only while you look into a problem, and delete the log afterwards.
+- **`REXMD_SWIPE_GUARD=0`:** the viewer leaves Rex's sidebar swipe alone (see
+  [Usage](usage.md#rexs-sidebar-swipe-pauses-over-rexmd)).
+- **`rexmd swipe-watchdog`:** not for running by hand. The viewer starts it, detached, to turn Rex's sidebar swipe back
+  on when the viewer that paused it is gone.
+
+For tests only:
+
+- **`REXMD_RECORD=1 swift test`:** records new reference images (see above).
+- **`REXMD_DIAGRAM_PNG=PATH swift test`:** keeps the diagram the vendored Mermaid draws in `DiagramTests` as a PNG at
+  `PATH`, for a look.
 
 ## End-to-end checks
 
@@ -56,11 +69,16 @@ size, so the viewer never paints and every check fails.
 
 | Script | What it does |
 | --- | --- |
-| `scripts/install.sh` | Builds a release and copies `rexmd` and `rexmd-handler.app` into `~/.local/bin` |
-| `scripts/build-app.sh` | Builds `rexmd-handler.app` beside the release binary, signed ad hoc, without installing it |
+| `scripts/install.sh` | Builds a release and copies `rexmd` and `rexmd-handler.app` into `~/.local/bin`, stripped of local symbols and signed ad hoc |
+| `scripts/build-app.sh` | Builds `rexmd-handler.app` beside the release binary, stripped of local symbols and signed ad hoc, without installing it |
 | `scripts/e2e.sh` | Runs the end-to-end checks and performance limits on the real viewer in Rex |
 | `scripts/make-large-fixture.sh` | Writes the 50,000-line `Tests/Fixtures/large.md` |
 | `scripts/embed-highlightjs.sh` | Regenerates `EmbeddedHighlightJS.swift` after `highlight.min.js` is replaced |
+
+The installed binaries keep their global symbols only: a crash report from them names the public functions that one
+module calls in another, about a third of all functions. A frame in an internal or private function, or in a closure,
+shows as an offset from the nearest named function before it. For full names, reproduce the crash with
+`.build/release/rexmd`, which `swift build -c release` leaves unstripped.
 
 ## Releasing
 
