@@ -80,11 +80,18 @@ import Testing
     }
   }
 
+  /// These paths do not exist: the inspection of the file is replaced (`LinkSafetyTests` checks real files).
   @Test func otherFilesThatExistAreOpenedByTheirPath() {
     #expect(resolve("../report.pdf", existing: ["/docs/report.pdf"]) == .external("/docs/report.pdf"))
     #expect(
-      linkAction(for: resolve("report.pdf", existing: ["/docs/guide/report.pdf"]), shownFile: file)
+      linkAction(for: resolve("report.pdf", existing: ["/docs/guide/report.pdf"]), shownFile: file, inspect: { _ in nil })
         == .openExternally("/docs/guide/report.pdf"))
+    // A file that cannot be inspected is not opened.
+    guard case .refuse = linkAction(for: resolve("report.pdf", existing: ["/docs/guide/report.pdf"]), shownFile: file)
+    else {
+      Issue.record("a file that cannot be inspected should be refused")
+      return
+    }
   }
 
   @Test func filesThatWouldRunAreNotOpened() {
@@ -124,9 +131,117 @@ import Testing
     let opener = LinkOpener { recorder.opened.append($0) }
     for destination in ["https://example.com", "gone.md", "#x", "../a.pdf"] {
       let target = resolve(destination, existing: ["/docs/a.pdf"])
-      if case .openExternally(let text) = linkAction(for: target, shownFile: file) { opener.open(text) }
+      if case .openExternally(let text) = linkAction(for: target, shownFile: file, inspect: { _ in nil }) {
+        opener.open(text)
+      }
     }
     #expect(recorder.opened == ["https://example.com", "/docs/a.pdf"])
+  }
+}
+
+/// Links to real files in a temporary folder made by each test. Nothing is ever opened: only the action is checked.
+@Suite struct LinkSafetyTests {
+  let folder: URL
+  let shown: URL
+
+  init() throws {
+    folder = FileManager.default.temporaryDirectory.appendingPathComponent("rexmd-links-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    shown = folder.appendingPathComponent("README.md")
+    try "# Read me\n".write(to: shown, atomically: true, encoding: .utf8)
+  }
+
+  /// Makes `name` in the folder: a file with `contents`, executable when `executable`.
+  @discardableResult func file(_ name: String, _ contents: String = "x\n", executable: Bool = false) throws -> URL {
+    let url = folder.appendingPathComponent(name)
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try contents.write(to: url, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: executable ? 0o755 : 0o644], ofItemAtPath: url.path)
+    return url
+  }
+
+  /// Makes the folder `name` with an `Info.plist` inside, as a bundle has.
+  @discardableResult func bundle(_ name: String) throws -> URL {
+    try file("\(name)/Contents/Info.plist", "<plist version=\"1.0\"><dict/></plist>\n")
+    return folder.appendingPathComponent(name)
+  }
+
+  func action(_ destination: String) -> LinkAction {
+    let target = resolveLink(destination, relativeTo: shown) { FileManager.default.fileExists(atPath: $0.path) }
+    return linkAction(for: target, shownFile: shown)
+  }
+
+  func expectRefused(_ destination: String, sourceLocation: SourceLocation = #_sourceLocation) {
+    guard case .refuse = action(destination) else {
+      Issue.record("\(destination) should be refused, got \(action(destination))", sourceLocation: sourceLocation)
+      return
+    }
+  }
+
+  @Test func documentsAreOpened() throws {
+    try file("report.pdf", "%PDF-1.4\n")
+    try file("notes.txt")
+    try file("picture.png")
+    for name in ["report.pdf", "notes.txt", "picture.png"] {
+      #expect(action(name) == .openExternally(folder.appendingPathComponent(name).standardizedFileURL.path), "\(name)")
+    }
+  }
+
+  @Test func anExecutableWithoutAnExtensionIsRefused() throws {
+    try file("run-me", "#!/bin/sh\necho hi\n", executable: true)
+    expectRefused("run-me")
+  }
+
+  @Test func anyFileWithAnExecuteBitIsRefused() throws {
+    try file("notes.txt", executable: true)
+    try file("report.pdf", "%PDF-1.4\n", executable: true)
+    expectRefused("notes.txt")
+    expectRefused("report.pdf")
+  }
+
+  @Test func scriptsAreRefusedByTheirTypeAndTheirName() throws {
+    for name in ["tool.py", "task.rb", "build.command", "setup.sh", "main.js"] { try file(name) }
+    for name in ["tool.py", "task.rb", "build.command", "setup.sh", "main.js"] { expectRefused(name) }
+    // `.js` is not in the list of names: its type (a script) refuses it.
+    #expect(whyOpeningRuns(fileAt: folder.appendingPathComponent("main.js"))?.contains("of type") == true)
+  }
+
+  @Test func locationFilesAreRefused() throws {
+    let plist = "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>URL</key><string>file:///Applications/Calculator.app</string></dict></plist>\n"
+    for name in ["app.fileloc", "site.webloc", "place.inetloc"] { try file(name, plist) }
+    for name in ["app.fileloc", "site.webloc", "place.inetloc"] { expectRefused(name) }
+    #expect(whyOpeningRuns(fileAt: folder.appendingPathComponent("site.webloc")) != nil)
+  }
+
+  @Test func profilesAndPanesAreRefused() throws {
+    try file("settings.mobileconfig", "<plist version=\"1.0\"><dict/></plist>\n")
+    try bundle("Thing.prefPane")
+    try bundle("Script.scptd")
+    for name in ["settings.mobileconfig", "Thing.prefPane", "Script.scptd"] { expectRefused(name) }
+  }
+
+  @Test func foldersAndBundlesAreRefused() throws {
+    try file("sub/inner.txt")
+    try bundle("Calculator.app")
+    try bundle("Widget.bundle")
+    for name in ["sub", "sub/", "Calculator.app", "Widget.bundle"] { expectRefused(name) }
+    // Their own inspection, without the list of names: a folder and an application.
+    #expect(whyOpeningRuns(fileAt: folder.appendingPathComponent("sub")) == "a folder")
+    let app = whyOpeningRuns(fileAt: folder.appendingPathComponent("Calculator.app"))
+    #expect(app != nil)
+  }
+
+  @Test func aSymbolicLinkIsJudgedByWhatItPointsAt() throws {
+    let app = try bundle("Calculator.app")
+    let tool = try file("bin/tool", "#!/bin/sh\n", executable: true)
+    let pdf = try file("real.pdf", "%PDF-1.4\n")
+    let manager = FileManager.default
+    try manager.createSymbolicLink(at: folder.appendingPathComponent("doc.pdf"), withDestinationURL: app)
+    try manager.createSymbolicLink(at: folder.appendingPathComponent("paper.pdf"), withDestinationURL: tool)
+    try manager.createSymbolicLink(at: folder.appendingPathComponent("link.pdf"), withDestinationURL: pdf)
+    expectRefused("doc.pdf")
+    expectRefused("paper.pdf")
+    #expect(action("link.pdf") == .openExternally(folder.appendingPathComponent("link.pdf").standardizedFileURL.path))
   }
 }
 

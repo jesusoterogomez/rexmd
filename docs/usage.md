@@ -135,7 +135,9 @@ underlined and the bar shows where it leads in place of the file path.
   update, the bar shows its path, and the viewer follows that file on disk from then on. Preview or raw stays as it was.
 - **Everything else:** `http`, `https`, `mailto` and other URLs, and files that are not Markdown, open through
   `rex open`, on the machine the Rex client runs on. When `rex` is missing or fails, macOS opens them here. Files that
-  would run something (`.app`, `.command`, `.sh`, `.pkg`) are never opened from a link.
+  could run something are never opened from a link: folders, apps and other packages, any file with an execute bit,
+  scripts (`.sh`, `.command`, `.py`, `.js` and the like), installers (`.pkg`, `.dmg`, `.mobileconfig`) and location
+  files (`.webloc`, `.fileloc`). A symbolic link counts as the file it points at. The viewer log says why.
 - **Missing files:** a link to a file that does not exist does nothing; the viewer log says which.
 - **History:** every followed link, anchors included, is a step the reader can go back from.
 

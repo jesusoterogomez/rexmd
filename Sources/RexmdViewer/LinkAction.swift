@@ -1,5 +1,6 @@
 import Foundation
 import RexmdLayout
+import UniformTypeIdentifiers
 
 /// What the viewer does for a followed link, once it is resolved against the file shown.
 public enum LinkAction: Equatable, Sendable {
@@ -17,8 +18,11 @@ public enum LinkAction: Equatable, Sendable {
 }
 
 /// The action for `target` while `file` is shown. A link to the file shown is a jump within it; a file that is missing,
-/// or that would run something when opened, is refused (logged only, nothing shows).
-public func linkAction(for target: LinkTarget, shownFile file: URL) -> LinkAction {
+/// or that could run something when opened (`inspect` gives the reason, `whyOpeningRuns` by default), is refused
+/// (logged only, nothing shows).
+public func linkAction(
+  for target: LinkTarget, shownFile file: URL, inspect: (URL) -> String? = whyOpeningRuns(fileAt:)
+) -> LinkAction {
   switch target {
   case .nothing: return .nothing
   case .anchor(let slug): return .scrollToAnchor(slug)
@@ -27,11 +31,46 @@ public func linkAction(for target: LinkTarget, shownFile file: URL) -> LinkActio
     return anchor.map { .scrollToAnchor($0) } ?? .scrollToTop
   case .missing(let url): return .refuse("link to \(url.path): no such file")
   case .external(let text):
-    if text.hasPrefix("/"), runnableExtensions.contains(URL(fileURLWithPath: text).pathExtension.lowercased()) {
-      return .refuse("link to \(text): not opened, as opening it would run it")
+    guard text.hasPrefix("/") else { return .openExternally(text) }
+    let url = URL(fileURLWithPath: text)
+    if let reason = runnableExtensionReason(url) ?? inspect(url) {
+      return .refuse("link to \(text): not opened, as opening it could run something (\(reason))")
     }
     return .openExternally(text)
   }
+}
+
+private func runnableExtensionReason(_ url: URL) -> String? {
+  let name = url.pathExtension.lowercased()
+  return runnableExtensions.contains(name) ? "a .\(name) file" : nil
+}
+
+/// The types of file that run, install or point at something else when opened. `public.stored-url` covers `.url`
+/// files, and `com.apple.internet-location` covers `.webloc`, `.inetloc` and `.fileloc`, which can point at an app.
+private let runnableTypes: [UTType] =
+  [.executable, .applicationBundle, .application, .script, .shellScript, .package, .bundle]
+  + ["com.apple.internet-location", "public.stored-url"].compactMap { UTType($0) }
+
+/// Why opening the file at `url` could run something, or nil when it would not. A symbolic link is followed first. A
+/// folder, a package or bundle (an app, a `.prefPane`, a `.scptd`), any regular file with an execute bit, a file whose
+/// type is an executable, script, package or internet location, and a file whose name ends in one of
+/// `runnableExtensions` (the link's or its target's) could; so could a file that cannot be inspected.
+public func whyOpeningRuns(fileAt url: URL) -> String? {
+  let resolved = url.resolvingSymlinksInPath()
+  if let reason = runnableExtensionReason(resolved) { return reason }
+  let keys: Set<URLResourceKey> = [
+    .isDirectoryKey, .isPackageKey, .isApplicationKey, .isRegularFileKey, .isExecutableKey, .contentTypeKey,
+  ]
+  guard let values = try? resolved.resourceValues(forKeys: keys) else { return "it could not be inspected" }
+  if values.isApplication == true { return "an application" }
+  if values.isPackage == true { return "a package" }
+  if values.isDirectory == true { return "a folder" }
+  if values.isRegularFile != true { return "not a regular file" }
+  if values.isExecutable == true { return "an executable file" }
+  if let type = values.contentType, let runnable = runnableTypes.first(where: { type.conforms(to: $0) }) {
+    return "of type \(runnable.identifier)"
+  }
+  return nil
 }
 
 /// A press on a link, kept until the button comes up.

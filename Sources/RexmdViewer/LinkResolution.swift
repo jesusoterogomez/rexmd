@@ -18,10 +18,13 @@ public enum LinkTarget: Equatable, Sendable {
 /// The file extensions (lower case) of the Markdown files a link opens in the viewer.
 let markdownExtensions: Set<String> = ["md", "markdown"]
 
-/// File extensions that run or install something when opened: a link to one is not followed.
+/// File extensions (lower case) that run, install or point at something when opened: a link to one is not followed.
+/// The second check after the file's own type (`whyOpeningRuns`), for files whose type the system does not know.
 let runnableExtensions: Set<String> = [
-  "app", "command", "sh", "tool", "pkg", "mpkg", "dmg", "scpt", "workflow", "terminal", "jar", "exe", "bat", "bash",
-  "zsh", "csh", "ksh", "action",
+  "app", "command", "sh", "tool", "pkg", "mpkg", "dmg", "scpt", "scptd", "applescript", "workflow", "terminal", "jar",
+  "exe", "bat", "bash", "zsh", "csh", "ksh", "fish", "action", "py", "rb", "pl", "php", "fileloc", "inetloc", "webloc",
+  "url", "prefpane", "mobileconfig", "configprofile", "shortcut", "saver", "kext", "osax", "plugin", "bundle", "appex",
+  "xpc", "framework", "qlgenerator", "mdimporter", "service",
 ]
 
 /// What the link `destination`, as written in the Markdown file `file`, leads to.
