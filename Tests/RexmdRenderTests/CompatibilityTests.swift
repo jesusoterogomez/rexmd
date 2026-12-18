@@ -385,6 +385,10 @@ func compatWords(in text: String) -> Set<String> {
     if wraps && (used.maxX > width + 0.5 || used.minX < -0.5) && used.width > 0 {
       problems.append("the line at character \(character) runs from x \(Int(used.minX)) to \(Int(used.maxX)), outside the column 0 to \(Int(width))")
     }
+    // Indents leave a wrapping paragraph a quarter of the column at least, or its text is a letter or two a line.
+    if wraps, let style, max(style.headIndent, style.firstLineHeadIndent) - min(style.tailIndent, 0) > width * 0.75 {
+      problems.append("the line at character \(character) is indented to x \(Int(style.headIndent)) of a column \(Int(width)) wide")
+    }
     if problems.count >= 5 { stop.pointee = true }
   }
   return problems
