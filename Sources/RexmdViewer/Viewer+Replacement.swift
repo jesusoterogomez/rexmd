@@ -40,7 +40,6 @@ extension Viewer {
   /// own place counts, as they may scroll the new page before the rebuild is shown.
   private func rebuildChange() -> PageChange {
     var change = latest
-    change.changedAt = monotonicSeconds()
     if changes.held == nil, incoming?.change.place != nil { change.followsNavigation = true }
     return change
   }
@@ -62,25 +61,24 @@ extension Viewer {
 
   /// Reads and parses the file off the main thread. A change while that runs reads the file again afterwards.
   func fileChanged() {
-    if unreadChangeAt == nil { unreadChangeAt = monotonicSeconds() }
-    guard !isReloading, let changedAt = unreadChangeAt else { return }
-    unreadChangeAt = nil
+    hasUnreadChange = true
+    guard !isReloading else { return }
+    hasUnreadChange = false
     isReloading = true
     let file = file
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       let document = readDocument(at: file)
       DispatchQueue.main.async {
-        MainActor.assumeIsolated { self?.reloaded(document, from: file, changedAt: changedAt) }
+        MainActor.assumeIsolated { self?.reloaded(document, from: file) }
       }
     }
   }
 
-  /// The file `readFile` as read after a change that reached the viewer at `changedAt`; nil when it could not be read.
-  /// A file the pane has moved on from (a link was followed meanwhile) is no longer the one shown: its text is left
-  /// out.
-  private func reloaded(_ newDocument: Document?, from readFile: URL, changedAt: Double) {
+  /// The file `readFile` as read after a change; nil when it could not be read. A file the pane has moved on from (a
+  /// link was followed meanwhile) is no longer the one shown: its text is left out.
+  private func reloaded(_ newDocument: Document?, from readFile: URL) {
     isReloading = false
-    if unreadChangeAt != nil { fileChanged() }
+    if hasUnreadChange { fileChanged() }
     guard readFile == latest.file else { return }
     guard let newDocument else {
       // Missing is newer than any change on its way: none of them ends it.
@@ -110,7 +108,7 @@ extension Viewer {
       dropPreparedPages()
       return
     }
-    submit(PageChange(document: newDocument, theme: latest.theme, endsMissing: true, changedAt: changedAt, file: readFile))
+    submit(PageChange(document: newDocument, theme: latest.theme, endsMissing: true, file: readFile))
   }
 
   /// Shows `url` as the file the pane follows: the bar's path, where images are found from, and the file watcher. A
@@ -127,13 +125,12 @@ extension Viewer {
   // MARK: Replacing the pages
 
   /// What new pages show: the text and theme, whether the text was read after the file was last found missing (so the
-  /// swap ends `File not found`), when the change reached the viewer, and the file it is the text of. A link to another
-  /// file also says where the new pages show (`place`, instead of the reader's own) and in which mode.
+  /// swap ends `File not found`), and the file it is the text of. A link to another file also says where the new pages
+  /// show (`place`, instead of the reader's own) and in which mode.
   struct PageChange {
     var document: Document
     var theme: Theme
     var endsMissing: Bool
-    var changedAt: Double
     var file: URL
     var place: SourceAnchor?
     var mode: ViewMode?
@@ -142,13 +139,11 @@ extension Viewer {
     var followsNavigation = false
 
     init(
-      document: Document, theme: Theme, endsMissing: Bool, changedAt: Double, file: URL, place: SourceAnchor? = nil,
-      mode: ViewMode? = nil
+      document: Document, theme: Theme, endsMissing: Bool, file: URL, place: SourceAnchor? = nil, mode: ViewMode? = nil
     ) {
       self.document = document
       self.theme = theme
       self.endsMissing = endsMissing
-      self.changedAt = changedAt
       self.file = file
       self.place = place
       self.mode = mode
@@ -171,7 +166,7 @@ extension Viewer {
   /// The latest content: the change held, the one being laid out, or what is shown.
   var latest: PageChange {
     changes.held ?? incoming?.change
-      ?? PageChange(document: document, theme: theme, endsMissing: false, changedAt: monotonicSeconds(), file: file)
+      ?? PageChange(document: document, theme: theme, endsMissing: false, file: file)
   }
 
   /// Starts new pages for `change` now, or holds it until the replacement being laid out is shown.
@@ -244,7 +239,6 @@ extension Viewer {
     giveCodeOffsets(to: pages[ViewMode.preview.pageIndex])
     forgetLinkHover()
     if next.change.endsMissing { fileMissing = false }
-    lastSwapMs = ((monotonicSeconds() - next.change.changedAt) * 1000).rounded()
     if let page = activePage {
       syncScrollBounds()
       // Shown within this page (a shorter page clamps it), but still the place the reader wants: a later, longer

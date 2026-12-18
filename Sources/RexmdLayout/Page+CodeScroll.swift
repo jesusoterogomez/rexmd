@@ -64,9 +64,6 @@ extension Page {
     return positions
   }
 
-  /// The numbers of the code blocks scrolled sideways, for the debug state.
-  public var scrolledCodeBlocks: [Int] { codeOffsetPoints.keys.sorted() }
-
   /// Takes the offsets `codeScrollPositions` gave on another page of the same file. Each goes to the first block with
   /// that code, now or when it is built; an offset past a block's range on this page is drawn at the end of the range.
   public func restoreCodeScrollPositions(_ positions: [String: Double]) {

@@ -27,8 +27,6 @@ import RexmdTerminal
   var file: URL
   var shownPath: String
   private var debugWriter: DebugStateWriter?
-  /// Whether `--debug-state` is on, so counts only it reads are worth taking.
-  var isWritingDebugState: Bool { debugWriter != nil }
   let terminal = TerminalSession()
   private var parser = InputParser()
   private var inputBuffer = [UInt8](repeating: 0, count: 65_536)
@@ -65,8 +63,6 @@ import RexmdTerminal
   let tilePainter = TilePainter()
   /// The reader's zoom of the page content, for the pane's lifetime (Viewer+Replacement.swift `changeZoom`).
   var zoom = 1.0
-  /// Frames that applied a new width, for the debug state, and the one in progress (ResizeStats.swift).
-  var resizeStats = ResizeStats()
   /// The pointer over the bar: what it hovers (Viewer+Bar.swift).
   var barPointer = BarPointer()
   /// Scrolling wide code blocks sideways (Viewer+CodeScroll.swift).
@@ -75,7 +71,6 @@ import RexmdTerminal
   var links = LinkState()
   /// Finding text on the page (Viewer+Find.swift).
   var find = FindState()
-  private var resizeFrame: (start: Double, apply: Double, draw: Double)?
   /// Input logged for diagnosis when `REXMD_INPUT_TRACE=1` (InputTrace.swift).
   let inputTrace = InputTrace.fromEnvironment()
 
@@ -123,8 +118,8 @@ import RexmdTerminal
   var pendingTheme: Theme?
   var fileWatcher: FileWatcher?
   var isReloading = false
-  /// When the first change not read yet reached the viewer; nil when every change was read.
-  var unreadChangeAt: Double?
+  /// A change reached the viewer while the file was being read: it is read again once that read is done.
+  var hasUnreadChange = false
   /// Changes waiting for the replacement being laid out to be shown.
   var changes = ReplacementQueue<PageChange>()
   /// The file is gone: the page area shows `File not found`.
@@ -133,12 +128,10 @@ import RexmdTerminal
   private var shownNotice: String?
   /// Pages for a new theme or file, being laid out until they can replace the shown ones.
   var incoming: Incoming?
-  var lastSwapMs: Double?
 
   // Input and diagnostics.
   private var monitor: NativeScrollMonitor?
   private var sources: [any DispatchSourceProtocol] = []
-  private var nativeEventCount = 0
   private var firstPaintMs: Double?
   /// When the size the gate opened on was first seen, on the monotonic clock.
   private var realSizeSeenAt: Double?
@@ -148,8 +141,6 @@ import RexmdTerminal
   private var frameWork = FrameWorkStats()
   private var frameIsMeasured = false
   private var frameMovedView = false
-  /// Visible tiles left for a later frame by frames that scrolled the view (`tileStartSeconds`), for the debug state.
-  private var deferredTiles = 0
   /// For `--debug-state`: the pane size last read, and what the first paint waits for until it is done.
   private var lastPaneRead: PaneSize?
   private var waitingFor: String? = "a pane size"
@@ -305,10 +296,7 @@ import RexmdTerminal
       lastPaneRead = size ?? lastPaneRead
       if let size, scaleChanged || size != geometry?.pane {
         inputTrace?.recordSize(size)
-        let widthChanged = scaleChanged || size.widthPx != geometry?.pane.widthPx
-        let applyStart = monotonicSeconds()
         apply(size)
-        if widthChanged { resizeFrame = (start: t, apply: monotonicSeconds() - applyStart, draw: 0) }
       }
     }
     if firstPaintMs == nil, geometry != nil {
@@ -333,7 +321,6 @@ import RexmdTerminal
       stepSelectionAutoscroll()
       stepFind(at: t)
       stepCodeIndicator(at: t)
-      let drawStart = monotonicSeconds()
       if terminal.isWriting {
         // The terminal has not taken the last frame yet (Rex stops reading while it takes in tiles): this frame is
         // skipped, so frames and their tiles do not pile up behind it. Its commands go with the next frame.
@@ -343,7 +330,6 @@ import RexmdTerminal
       } else {
         draw(at: t)
       }
-      resizeFrame?.draw = monotonicSeconds() - drawStart
     } else {
       frameIsMeasured = false
     }
@@ -353,11 +339,6 @@ import RexmdTerminal
       pending = ""
     }
     if frameIsMeasured, frameMovedView { frameWork.record(seconds: monotonicSeconds() - t) }
-    noteSelectionFrame(startedAt: t)
-    if let frame = resizeFrame {
-      resizeStats.record(total: monotonicSeconds() - frame.start, apply: frame.apply, draw: frame.draw)
-      resizeFrame = nil
-    }
     writeDebugState(at: t)
     if let debugCrash, firstPaintMs != nil { crashForTesting(debugCrash) }
   }
@@ -674,11 +655,10 @@ import RexmdTerminal
       if needsTile(key) {
         if !canDrawTile(index: key.index, laidOutHeightPx: page.laidOutHeightPx, isLayoutComplete: page.isLayoutComplete) {
           needsCatchUp = true
-        } else if !startsTile(
-          scrolls: scrolls, madeOne: madeTile, elapsed: monotonicSeconds() - tilesStart, limit: Self.tileStartSeconds)
+        } else if startsTile(
+          scrolls: scrolls, madeOne: madeTile, elapsed: monotonicSeconds() - tilesStart, limit: Self.tileStartSeconds),
+          tileRetry.mayMake(key, at: t)
         {
-          deferredTiles += 1
-        } else if tileRetry.mayMake(key, at: t) {
           makeTile(key, protecting: visible, at: t)
           madeTile = true
         }
@@ -1014,7 +994,6 @@ import RexmdTerminal
   }
 
   private func receive(_ event: NativeScrollEvent) {
-    nativeEventCount += 1
     let t = monotonicSeconds()
     // A sideways gesture over a wide code block scrolls it; the rest, even 0, goes to the scroll model with the phases.
     let vertical = receiveNative(event, at: t)
@@ -1028,25 +1007,15 @@ import RexmdTerminal
 
   private func writeDebugState(at t: Double) {
     guard debugWriter != nil else { return }
-    var state = DebugState(
+    let state = DebugState(
       mode: mode == .preview ? "preview" : "raw", offset: scroll.offset, pageHeightPx: activePage?.heightPx ?? 0,
-      widthPx: geometry?.pane.widthPx ?? 0, tiles: cache.count, nativeEvents: nativeEventCount, tooSmall: tooSmall,
+      widthPx: geometry?.pane.widthPx ?? 0, tiles: cache.count, tooSmall: tooSmall,
       firstPaintMs: firstPaintMs, layoutComplete: activePage?.isLayoutComplete ?? false,
       followingEnd: scheduler.follower.isFollowing, longestFrameGapMs: (longestFrameGap * 1000).rounded(),
-      lastEndFollowMs: scheduler.follower.lastDuration.map { ($0 * 1000).rounded() }, fileMissing: fileMissing,
-      background: String(format: "#%02x%02x%02x", theme.background.r, theme.background.g, theme.background.b),
-      replacing: incoming != nil, lastSwapMs: lastSwapMs, firstPaintAfterSizeMs: firstPaintAfterSizeMs,
-      frameWork: frameWork.summary, deferredTiles: deferredTiles,
+      lastEndFollowMs: scheduler.follower.lastDuration.map { ($0 * 1000).rounded() }, replacing: incoming != nil,
+      firstPaintAfterSizeMs: firstPaintAfterSizeMs, frameWork: frameWork.summary,
       pane: lastPaneRead.map { "\($0.columns)x\($0.rows) \($0.widthPx)x\($0.heightPx)px" } ?? "",
       waitingFor: waitingFor)
-    state.addSelection(self, at: t)
-    state.addFind(self)
-    if let page = activePage {
-      for block in page.scrolledCodeBlocks {
-        let px = page.codeBlockOffsetPx(block)
-        if px != 0 { state.codeOffsetsPx[String(block)] = px }
-      }
-    }
     debugWriter?.update(state, at: t)
   }
 }

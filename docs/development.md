@@ -24,7 +24,7 @@ swift build -c release
 .build/release/rexmd view Tests/Fixtures/sample.md
 ```
 
-`--debug-state PATH` makes the viewer write its state (sizes, offset, mode, timings, code blocks scrolled sideways) as
+`--debug-state PATH` makes the viewer write its state (sizes, offset, mode, timings, what the first paint waits for) as
 JSON to `PATH`; the end-to-end checks read it.
 
 ## Diagnostics

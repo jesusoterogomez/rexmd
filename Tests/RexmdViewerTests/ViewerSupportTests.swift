@@ -7,8 +7,7 @@ import Testing
 @Suite struct ViewerSupportTests {
   private func state(offset: Double) -> DebugState {
     DebugState(
-      mode: "preview", offset: offset, pageHeightPx: 4000, widthPx: 1200, tiles: 3, nativeEvents: 0, tooSmall: false,
-      firstPaintMs: nil)
+      mode: "preview", offset: offset, pageHeightPx: 4000, widthPx: 1200, tiles: 3, tooSmall: false, firstPaintMs: nil)
   }
 
   @Test func debugStateIsWrittenOnChangeAtMostEvery100Ms() {

@@ -212,8 +212,7 @@ extension Viewer {
     }
     submit(
       PageChange(
-        document: read, theme: latest.theme, endsMissing: true, changedAt: monotonicSeconds(), file: url, place: place,
-        mode: target))
+        document: read, theme: latest.theme, endsMissing: true, file: url, place: place, mode: target))
   }
 
   // MARK: History

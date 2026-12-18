@@ -24,20 +24,6 @@ struct FindState {
   var pendingReveal: Int?
 }
 
-extension DebugState {
-  /// Adds `viewer`'s find state.
-  @MainActor mutating func addFind(_ viewer: Viewer) {
-    findOpen = viewer.find.field.isOpen
-    guard viewer.find.isActive || viewer.find.field.isOpen else { return }
-    findQuery = viewer.find.field.query
-    findStatus = viewer.findStatusText()
-    if let page = viewer.activePage, page === viewer.find.page, let current = page.findCurrentIndex {
-      let range = page.findMatch(current)
-      findCurrent = [range.location, range.length]
-    }
-  }
-}
-
 /// Finding text on the page: Cmd-F and `/` open the field in the bar, typing searches as it goes, Enter and Shift-Enter
 /// step through the matches and Escape clears them (`findCommand`). The matches are drawn in the page (Page+Find.swift).
 extension Viewer {

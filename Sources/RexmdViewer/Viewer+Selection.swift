@@ -35,15 +35,6 @@ struct SelectionTracker {
   /// The bar's latest note (`Copied` after a copy, the zoom level after a zoom) and when it was given.
   var note: String?
   var notedAt: Double?
-  /// The text of the last copy, for the debug state.
-  var lastCopy: String?
-  /// How long the last copy took from the key to the pasteboard, in seconds, for the debug state.
-  var lastCopySeconds: Double?
-  var copyRequestedAt: Double?
-  /// The longest frame while a drag was in progress, in seconds, and the count of such frames and of those over 4 ms.
-  var longestDragFrame = 0.0
-  var dragFrames = 0
-  var slowDragFrames = 0
 }
 
 /// What a key did to the selection.
@@ -54,23 +45,6 @@ enum SelectionKeyOutcome {
   case done
   /// Handled; then do what this key does, as the selection's focus went to the document's end.
   case then(Key)
-}
-
-extension DebugState {
-  /// Adds `viewer`'s selection, copying and drag measurements.
-  @MainActor mutating func addSelection(_ viewer: Viewer, at t: Double) {
-    selection = viewer.activePage?.selection.map { [$0.location, $0.length] }
-    copiedText = viewer.selecting.lastCopy
-    longestDragFrameMs = (viewer.selecting.longestDragFrame * 1000 * 100).rounded() / 100
-    dragFrames = [viewer.selecting.dragFrames, viewer.selecting.slowDragFrames]
-    barStatus = viewer.barStatus(at: t)
-    zoom = viewer.zoom
-    resizeFrames = viewer.resizeStats.summary
-    tilesPartialWhole = [viewer.tilePainter.partialCount, viewer.tilePainter.wholeCount]
-    keptTileBytes = viewer.tilePainter.keptBytes
-    lastCopyMs = viewer.selecting.lastCopySeconds.map { ($0 * 1000).rounded() }
-    pointerIsText = viewer.selecting.pointerIsText
-  }
 }
 
 /// Selecting text with the mouse and the keyboard, and copying it.
@@ -186,15 +160,6 @@ extension Viewer {
     // The reader moved the view: it is their place now.
     readerPlace.forget()
     extendDrag(on: page, x: pointer.x, y: y)
-  }
-
-  /// Records how long a frame took while a drag was in progress.
-  func noteSelectionFrame(startedAt t: Double) {
-    guard selecting.drag != nil else { return }
-    let took = monotonicSeconds() - t
-    selecting.longestDragFrame = max(selecting.longestDragFrame, took)
-    selecting.dragFrames += 1
-    if took > 0.004 { selecting.slowDragFrames += 1 }
   }
 
   private func extendDrag(on page: Page, x: Int, y: Int) {
@@ -313,7 +278,6 @@ extension Viewer {
   /// to be built, a few milliseconds a frame (`stepPendingCopy`), while the bar says `Copying…`.
   private func copySelection() {
     guard let page = activePage, let range = page.selection else { return }
-    selecting.copyRequestedAt = monotonicSeconds()
     if range.upperBound > page.builtCharacters, !page.isFullyBuilt {
       selecting.page = page
       selecting.pendingCopy = range
@@ -353,27 +317,22 @@ extension Viewer {
     selecting.copiesInFlight += 1
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       let text = job.run()
-      let length = text.utf16.count
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
           guard let self else { return }
           self.selecting.copiesInFlight -= 1
           guard number == self.selecting.copyNumber else { return }
-          self.finishCopy(text, length: length)
+          self.finishCopy(text)
         }
       }
     }
   }
 
-  /// Puts `text` (`length` UTF-16 units when known) on the pasteboard.
-  private func finishCopy(_ text: String, length known: Int? = nil) {
+  /// Puts `text` on the pasteboard.
+  private func finishCopy(_ text: String) {
     guard !text.isEmpty else { return }
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(text, forType: .string)
     showNote("Copied")
-    let now = monotonicSeconds()
-    let length = known ?? text.utf16.count
-    selecting.lastCopy = length > 2000 ? "\(text.prefix(200))… (\(length) UTF-16 units)" : text
-    selecting.lastCopySeconds = selecting.copyRequestedAt.map { now - $0 }
   }
 }
