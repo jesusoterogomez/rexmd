@@ -32,8 +32,7 @@ public func linkAction(
   case .missing(let url): return .refuse("link to \(url.path): no such file")
   case .external(let text):
     guard text.hasPrefix("/") else { return .openExternally(text) }
-    let url = URL(fileURLWithPath: text)
-    if let reason = runnableExtensionReason(url) ?? inspect(url) {
+    if let reason = inspect(URL(fileURLWithPath: text)) {
       return .refuse("link to \(text): not opened, as opening it could run something (\(reason))")
     }
     return .openExternally(text)
@@ -57,7 +56,7 @@ private let runnableTypes: [UTType] =
 /// `runnableExtensions` (the link's or its target's) could; so could a file that cannot be inspected.
 public func whyOpeningRuns(fileAt url: URL) -> String? {
   let resolved = url.resolvingSymlinksInPath()
-  if let reason = runnableExtensionReason(resolved) { return reason }
+  if let reason = runnableExtensionReason(url) ?? runnableExtensionReason(resolved) { return reason }
   let keys: Set<URLResourceKey> = [
     .isDirectoryKey, .isPackageKey, .isApplicationKey, .isRegularFileKey, .isExecutableKey, .contentTypeKey,
   ]
