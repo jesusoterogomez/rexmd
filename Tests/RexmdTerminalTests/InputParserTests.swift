@@ -89,11 +89,11 @@ import Testing
     }
     // Modifier keys pressed alone (left shift) mean nothing to the viewer.
     #expect(p.feed(Array("\u{1b}[57441;2u".utf8)) == [])
-    // Tab and Backspace are the find field's: Tab commits it, Backspace edits it.
+    // Tab is parsed (it does nothing); Backspace is the find field's: it edits it.
     #expect(p.feed(Array("\u{1b}[9u\u{1b}[127u".utf8)) == [.key(.tab), .key(.backspace(.character))])
   }
 
-  /// The keys that edit and drive the find field: Backspace with its modifiers, Ctrl-U and Ctrl-W, Tab, Shift-Enter.
+  /// The keys that edit and drive the find field: Backspace with its modifiers, Ctrl-U and Ctrl-W, Shift-Enter (and Tab, which is parsed but does nothing).
   @Test func findFieldKeys() {
     var p = InputParser()
     let legacy: [([UInt8], Key)] = [

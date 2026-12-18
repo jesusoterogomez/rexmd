@@ -41,14 +41,14 @@ not fetched.
 | `g`, Home | Jump to the top of the document |
 | `G`, End | Jump to the end of the document |
 | `r` | Switch between the rendered preview and the raw source |
-| Cmd-F | Open [find](#find) in the bar |
-| `n`, `N` | Next or previous match, while find's matches are kept |
+| Cmd-F | Open [find](#find) |
+| Enter, Shift-Enter | Next or previous match, while find is open (the panel's ▼ and ▲ buttons do the same) |
 | Cmd-= or Cmd-+ | Zoom the page in one step |
 | Cmd-- | Zoom the page out one step |
 | Cmd-0 | Reset the zoom to 100 % |
 | Cmd-C | Copy the selection as plain text |
 | Cmd-A | Select the whole document |
-| Escape | Close find and clear its matches; else clear the selection |
+| Escape | Close find (the panel's ✕ button does the same) and clear its matches; else clear the selection |
 | Ctrl-C | Quit; a pane opened by rexmd closes with it |
 
 `q` does nothing. Closing the pane in Rex also quits it.
@@ -98,9 +98,10 @@ a frame, while the bar shows `Copying…`.
 
 ## Find
 
-Cmd-F opens a find field in the middle of the bar; the file path shortens to make room. The field shows what you
-type, a caret, and the count at its right end: `3 of 17`, `3 of 17+` while the rest of a long document is still being
-searched, or `No matches`. Every match is highlighted in the page, the current one in the theme's accent colour.
+Cmd-F opens a find panel at the top right of the page, just under the bar. It shows what you type, a caret, the count
+(`3/17`, `3/120+` while the rest of a long document is still being searched, or `0/0` for no matches), and three
+buttons: ▲ previous, ▼ next and ✕ close. Every match is highlighted in the page, the current one in the theme's accent
+colour. Cmd-F while the panel is open selects the query again.
 
 - **Searching:** the page updates as you type. The search ignores case until the query has a capital letter. Matches
   never cross a line break. Preview is searched as it is shown: `**bold**` is found as `bold`, and text inside tables
@@ -108,12 +109,11 @@ searched, or `No matches`. Every match is highlighted in the page, the current o
 - **Editing the query:** Backspace deletes a character, Option-Backspace a word, Cmd-Backspace or Ctrl-U everything,
   Cmd-V pastes the first line of the clipboard (find only reads the clipboard). Opening find again over an earlier
   query shows it selected, so typing replaces it.
-- **Stepping:** Enter goes to the next match and Shift-Enter to the previous, wrapping at the ends. The view scrolls
-  to the match, keeping it a few rows from the edge and putting a far one in the middle. A match in a wide code block
-  also scrolls the block sideways until it shows.
-- **Keeping the matches:** Tab closes the field and keeps the matches highlighted; the bar then shows `3 of 17` at its
-  right. `n` and `N` step through them, and Escape clears them. Escape while the field is open closes it and clears
-  the matches.
+- **Stepping:** Enter, or the ▼ button, goes to the next match; Shift-Enter, or ▲, to the previous, wrapping at the
+  ends. The view scrolls to the match, keeping it a few rows from the edge and putting a far one in the middle. A match
+  in a wide code block also scrolls the block sideways until it shows.
+- **Closing:** Escape, or the ✕ button, closes the panel and clears the matches. Nothing is kept after closing. Clicks
+  on the panel never reach the page: no selection starts and no link is followed.
 - **Switching views:** `r` types into the field while it is open; click the toggle instead. The query carries over
   to the other view, which picks the match at the same place in the source.
 - **Changes on disk:** when the file changes, the search runs again on the new text and keeps the match nearest the

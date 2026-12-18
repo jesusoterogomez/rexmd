@@ -33,10 +33,11 @@ Rex keys. Try it with `rexmd view docs/sample/README.md`.
 | Space / `b` | Page down or up |
 | `g` / `G` | Top or end |
 | `r` | Preview or raw |
-| Cmd-F | Find |
+| Cmd-F | Open find |
+| Enter / Shift-Enter | In find: next or previous match (or the ▼ / ▲ buttons) |
 | Cmd-C | Copy the selection |
 | Cmd-A | Select the whole document |
-| Escape | Close find; else clear the selection |
+| Escape | Close find (or its ✕ button); else clear the selection |
 | Cmd-= / Cmd-- / Cmd-0 | Zoom in, out, reset |
 | Ctrl-C | Quit |
 

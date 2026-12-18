@@ -6,6 +6,8 @@ import RexmdScroll
 struct BarPointer {
   /// The bar part under the pointer; nil when it is over none (or not over the pane).
   var hover: BarHover?
+  /// The find panel part under the pointer; nil when it is over none (or the panel is closed).
+  var panel: FindPanelTarget?
   /// The system pointer's place on screen at the last motion report, to tell when it left the pane: the terminal
   /// reports no motion outside the pane and sends nothing when the pointer leaves.
   var screenLocation: CGPoint?
@@ -35,14 +37,14 @@ func barNote(text: String?, hover: BarHover?) -> BarNote? {
 extension Viewer {
   /// What shows left of the toggle at time `t`.
   func barNoteShown(at t: Double) -> BarNote? {
-    barNote(text: barStatus(at: t) ?? keptFindNote, hover: barPointer.hover)
+    barNote(text: barStatus(at: t), hover: barPointer.hover)
   }
 
   /// The path's clickable extent with what the bar shows at time `t`.
   private func pathExtent(at t: Double) -> Range<Int>? {
     guard let layout = currentChromeLayout else { return nil }
     return ChromeRenderer.pathExtent(
-      layout: layout, path: shownPath, scale: scale, note: barNoteShown(at: t), finding: find.field.isOpen)
+      layout: layout, path: shownPath, scale: scale, note: barNoteShown(at: t))
   }
 
   /// A motion report with no button held: what the pointer hovers in the bar, and the pointer's shape: the I-beam over
@@ -50,16 +52,21 @@ extension Viewer {
   func pointerMovedOverBar(x: Int, y: Int) {
     guard let layout = currentChromeLayout else { return }
     barPointer.hover = barHover(x: x, y: y, layout: layout, pathExtent: pathExtent(at: monotonicSeconds()))
+    barPointer.panel = findPanelLayout?.target(atX: x, y: y)
     barPointer.screenLocation = NSEvent.mouseLocation
-    barPointer.overPage = y >= layout.barHeightPx
+    // Over the find panel the pointer is the default arrow, as over the bar.
+    barPointer.overPage = y >= layout.barHeightPx && barPointer.panel == nil
     setPointer(text: barPointer.overPage)
   }
 
   /// Drops the hover once the system pointer has moved with no report from the terminal: it left the pane. Called once
   /// a frame.
   func checkBarPointerLeft() {
-    guard barPointer.hover != nil, let seen = barPointer.screenLocation else { return }
-    if !pointerStayed(at: NSEvent.mouseLocation, since: seen) { barPointer.hover = nil }
+    guard barPointer.hover != nil || barPointer.panel != nil, let seen = barPointer.screenLocation else { return }
+    if !pointerStayed(at: NSEvent.mouseLocation, since: seen) {
+      barPointer.hover = nil
+      barPointer.panel = nil
+    }
   }
 
   /// A press on the path's text reveals the file in Finder: with Cmd held or without, since a click

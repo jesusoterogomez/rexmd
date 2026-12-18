@@ -52,7 +52,7 @@ import RexmdTerminal
   var mode = ViewMode.preview
   var scroll = ScrollModel()
   private var scheduler = LayoutScheduler(clock: monotonicSeconds)
-  private var scrollbar = ScrollbarModel(scale: DisplayScale.fallback)
+  var scrollbar = ScrollbarModel(scale: DisplayScale.fallback)
   private var scrollbarScale = DisplayScale.fallback
   private var chromeLayout: ChromeLayout?
   var currentChromeLayout: ChromeLayout? { chromeLayout }
@@ -90,6 +90,8 @@ import RexmdTerminal
   /// The link footer at the page area's bottom while a link is hovered, and the size of the image it holds.
   private var footer = ChromeSlot<FooterSpec>()
   private var footerSize: (widthPx: Int, heightPx: Int)?
+  /// The find panel at the page area's top right while find is open.
+  private var findPanel = ChromeSlot<FindPanelSpec>()
   private var nextImageID: UInt32 = 1
   /// Commands for the terminal not written yet: transmissions and deletes.
   private var pending = ""
@@ -605,6 +607,8 @@ import RexmdTerminal
     var backdropBottomHeightPx: Int
     var footer: UInt32?
     var footerX, footerY: Int
+    var findPanel: UInt32?
+    var findPanelX, findPanelY: Int
   }
 
   private func draw(at t: Double) {
@@ -676,11 +680,11 @@ import RexmdTerminal
     let paneWidth = geometry.pane.widthPx
     let barSpec = BarSpec(
       widthPx: paneWidth, heightPx: layout.barHeightPx, path: shownPath, mode: mode, theme: theme, scale: scale,
-      note: barNoteShown(at: t), hover: barPointer.hover, find: barFind())
+      note: barNoteShown(at: t), hover: barPointer.hover)
     show(&bar, .bar, barSpec, at: t) {
       ChromeRenderer.bar(
         layout: layout, widthPx: $0.widthPx, path: $0.path, mode: $0.mode, theme: $0.theme, scale: $0.scale,
-        note: $0.note, hover: $0.hover, find: $0.find)
+        note: $0.note, hover: $0.hover)
     }
     let progressSpec = layout.progressHeightPx > 0
       ? ProgressSpec(widthPx: paneWidth, heightPx: layout.progressHeightPx, theme: theme) : nil
@@ -730,6 +734,18 @@ import RexmdTerminal
       footerID = id
       footerPlace = (place.x, place.y)
     }
+    // While find is open, its panel floats at the page area's top right, above everything else. Rendered again only when
+    // its text, the hovered button, its size or place, the scale or the theme changes.
+    let panelLayout = notice == nil ? findPanelLayout : nil
+    let panelSpec = panelLayout.map {
+      FindPanelSpec(
+        layout: $0, content: findPanelContent(), hover: barPointer.panel.flatMap { $0.isButton ? $0 : nil }, theme: theme,
+        scale: scale)
+    }
+    show(&findPanel, .findPanel, panelSpec, at: t) {
+      ChromeRenderer.findPanel(layout: $0.layout, content: $0.content, hover: $0.hover, theme: $0.theme, scale: $0.scale)
+    }
+    let panelID = panelSpec == nil ? nil : findPanel.imageID
     guard let barID = bar.imageID else {
       if firstPaintMs == nil { waitingFor = "the bar image" }
       return
@@ -741,7 +757,8 @@ import RexmdTerminal
       geometry: geometry, pageIndex: pageIndex, slices: slices, tiles: tileIDs, bar: barID, progress: progress.imageID ?? 0,
       progressWidthPx: progressWidth, thumb: thumb.imageID, thumbTopPx: thumbTop, notice: notice,
       backdrop: backdrop.imageID, backdropHeightPx: gapPx, backdropBottomStartPx: gaps.bottomStartPx,
-      backdropBottomHeightPx: gaps.bottomPx, footer: footerID, footerX: footerPlace.x, footerY: footerPlace.y)
+      backdropBottomHeightPx: gaps.bottomPx, footer: footerID, footerX: footerPlace.x, footerY: footerPlace.y,
+      findPanel: panelID, findPanelX: Int(panelLayout?.box.minX ?? 0), findPanelY: Int(panelLayout?.box.minY ?? 0))
     let work = tickWork(frameChanged: key != lastFrame, hasPending: !pending.isEmpty, isAnimating: scroll.isAnimating)
     lastTickWasIdle = work == .spareTime
     switch work {
@@ -763,7 +780,9 @@ import RexmdTerminal
         backdrop: backdrop.imageID, backdropRow: geometry.pageTop.row, backdropOffsetY: geometry.pageTop.offsetPx,
         backdropHeightPx: gapPx, backdropBottomRow: bottomRow, backdropBottomOffsetY: bottomOffsetY,
         backdropBottomHeightPx: gaps.bottomPx, footer: footerID, footerWidthPx: footerSize?.widthPx ?? 0,
-        footerHeightPx: footerSize?.heightPx ?? 0, footerX: footerPlace.x, footerY: footerPlace.y)
+        footerHeightPx: footerSize?.heightPx ?? 0, footerX: footerPlace.x, footerY: footerPlace.y, findPanel: panelID,
+        findPanelWidthPx: Int(panelLayout?.box.width ?? 0), findPanelHeightPx: Int(panelLayout?.box.height ?? 0),
+        findPanelX: Int(panelLayout?.box.minX ?? 0), findPanelY: Int(panelLayout?.box.minY ?? 0))
       let (output, placed) = encodeFrame(input)
       pending = output
       placedTiles = placed
@@ -947,6 +966,8 @@ import RexmdTerminal
         switchMode(to: target)
         return
       }
+      // The find panel takes its presses whole: no selection starts under it and no link is followed.
+      if pressFindPanel(x: mouse.xPx, y: mouse.yPx) { return }
       let length = thumbLengthPx(of: page)
       let top = scrollbar.thumbTopPx(offset: scroll.clampedOffset, maxOffset: scroll.maxOffset, thumbLength: length)
       switch drag.press(
@@ -974,7 +995,7 @@ import RexmdTerminal
       } else {
         scrollbar.pointerMoved(x: mouse.xPx, y: mouse.yPx, at: t)
         pointerMovedOverBar(x: mouse.xPx, y: mouse.yPx)
-        updateLinkHover(x: mouse.xPx, y: mouse.yPx)
+        if barPointer.panel == nil { updateLinkHover(x: mouse.xPx, y: mouse.yPx) } else { setHoveredLink(nil) }
       }
     case .release:
       drag.release()
@@ -984,7 +1005,8 @@ import RexmdTerminal
   }
 
   private func handleReply(id: UInt32, ok: Bool, message: String) {
-    let chromeIDs = Set([bar.imageID, progress.imageID, thumb.imageID, backdrop.imageID, footer.imageID].compactMap { $0 })
+    let chromeIDs = Set(
+      [bar.imageID, progress.imageID, thumb.imageID, backdrop.imageID, footer.imageID, findPanel.imageID].compactMap { $0 })
     switch routeReply(id: id, ok: ok, message: message, cache: &cache, chromeImageIDs: chromeIDs) {
     case .none: return
     case .error(let line): ViewerLog.write(line)
@@ -999,7 +1021,7 @@ import RexmdTerminal
         bar.forget(imageID: id) ? .bar
         : progress.forget(imageID: id) ? .progress
         : thumb.forget(imageID: id) ? .thumb : backdrop.forget(imageID: id) ? .backdrop
-        : footer.forget(imageID: id) ? .footer : nil
+        : footer.forget(imageID: id) ? .footer : findPanel.forget(imageID: id) ? .findPanel : nil
       if let part { chromeLost(part, at: monotonicSeconds(), reason: "keeps being lost (\(message))") }
       lastFrame = nil
     case .unknownGone: lastFrame = nil

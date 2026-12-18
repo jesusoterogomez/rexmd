@@ -105,8 +105,8 @@ import Testing
 }
 
 @Suite struct FindKeyTests {
-  private func command(_ key: Key, open: Bool = false, matches: Bool = false) -> FindCommand? {
-    findCommand(for: key, isOpen: open, hasMatches: matches)
+  private func command(_ key: Key, open: Bool = false) -> FindCommand? {
+    findCommand(for: key, isOpen: open)
   }
 
   @Test func cmdFOpensTheField() {
@@ -127,7 +127,14 @@ import Testing
     #expect(command(.control("w"), open: true) == .delete(.word))
     #expect(command(.command("v"), open: true) == .paste)
     #expect(command(.enter, open: true) == .next && command(.shiftEnter, open: true) == .previous)
-    #expect(command(.tab, open: true) == .commit && command(.escape, open: true) == .close)
+    #expect(command(.escape, open: true) == .close)
+  }
+
+  /// Tab does nothing to find, and neither do `n` and `N` as keys of find: open they are typed, closed they are the page's.
+  @Test func tabAndNAreNotFindKeys() {
+    #expect(command(.tab, open: true) == nil && command(.tab) == nil)
+    #expect(command(.char("n")) == nil && command(.char("N")) == nil)
+    #expect(command(.char("n"), open: true) == .type("n") && command(.char("N"), open: true) == .type("N"))
   }
 
   /// Scrolling keys and Ctrl-C are not find's while the field is open, and neither are other Cmd keys.
@@ -137,16 +144,56 @@ import Testing
     }
   }
 
-  /// With the field closed, `n` and `N` step and Escape clears only while matches are kept; otherwise they are not find's.
-  @Test func nAndEscapeAreFindsOnlyWhileMatchesAreKept() {
-    #expect(command(.char("n")) == nil && command(.char("N")) == nil && command(.escape) == nil)
-    #expect(command(.char("n"), matches: true) == .next && command(.char("N"), matches: true) == .previous)
-    #expect(command(.escape, matches: true) == .close)
-    // Enter and the editing keys mean nothing with the field closed.
-    #expect(command(.enter, matches: true) == nil && command(.backspace(.character), matches: true) == nil)
-    #expect(command(.tab, matches: true) == nil && command(.shiftEnter, matches: true) == nil)
-    // The page's keys stay the page's.
-    #expect(command(.char("j"), matches: true) == nil && command(.char("r"), matches: true) == nil)
+  /// With the field closed nothing but Cmd-F is find's: there are no kept matches to step or clear.
+  @Test func aClosedFieldTakesOnlyCmdF() {
+    let keys: [Key] = [
+      .escape, .enter, .shiftEnter, .tab, .backspace(.character), .char("n"), .char("N"), .char("j"), .char("r"),
+      .command("v"), .control("u"),
+    ]
+    for key in keys { #expect(command(key) == nil, "\(key)") }
+  }
+}
+
+@Suite struct FindPanelClickTests {
+  /// A 1200 px pane at scale 2 with a 76 px bar and the scrollbar's column at 1174 px.
+  private let layout = FindPanelLayout(paneWidthPx: 1200, barHeightPx: 76, rightLimitPx: 1174, scale: 2)!
+
+  @Test func theButtonsMapToPreviousNextAndClose() {
+    #expect(findCommand(forPanel: .previous) == .previous)
+    #expect(findCommand(forPanel: .next) == .next)
+    #expect(findCommand(forPanel: .close) == .close)
+    // The rest of the panel only keeps focus.
+    #expect(findCommand(forPanel: .field) == nil)
+  }
+
+  @Test func aClickAtAButtonsCentreMapsToItsCommand() {
+    func command(_ button: CGRect) -> FindCommand? {
+      layout.target(atX: Int(button.midX), y: Int(button.midY)).flatMap { findCommand(forPanel: $0) }
+    }
+    #expect(command(layout.previousButton) == .previous)
+    #expect(command(layout.nextButton) == .next)
+    #expect(command(layout.closeButton) == .close)
+    // The query area is the panel's, but does nothing.
+    #expect(layout.target(atX: Int(layout.textLeftPx) + 4, y: Int(layout.box.midY)) == .field)
+  }
+
+  /// The panel is placed above the tiles, thumb and footer, with its own placement.
+  @Test func theFrameDrawsThePanelAboveTheRest() {
+    let frame = FrameInput(
+      slices: [], tileImage: { _ in 1 }, previouslyPlaced: [], bar: 1, progress: 2, progressWidthPx: 0, paneWidthPx: 1200,
+      thumb: nil, thumbRow: 0, thumbOffsetY: 0, thumbX: 0, lastRow: 59, cellWidthPx: 16, cellHeightPx: 30,
+      barHeightPx: 76, findPanel: 9, findPanelWidthPx: 640, findPanelHeightPx: 72, findPanelX: 500, findPanelY: 92)
+    let (out, _) = encodeFrame(frame)
+    // Pixel (500, 92) is column 32 and 4 px in, row 4 and 2 px down.
+    #expect(
+      out.contains(
+        Kitty.place(
+          id: 9, placement: 4, row: 4, column: 32, srcX: 0, srcY: 0, srcW: 640, srcH: 72, offsetX: 4, offsetY: 2, z: 3)))
+    let (without, _) = encodeFrame(
+      FrameInput(
+        slices: [], tileImage: { _ in 1 }, previouslyPlaced: [], bar: 1, progress: 2, progressWidthPx: 0, paneWidthPx: 1200,
+        thumb: nil, thumbRow: 0, thumbOffsetY: 0, thumbX: 0, lastRow: 59, barHeightPx: 76))
+    #expect(!without.contains("p=4"))
   }
 }
 
@@ -168,13 +215,16 @@ import Testing
     #expect(steppedFindIndex(current: 1, count: 3, isComplete: false, forward: true) == 2)
   }
 
-  @Test func theBarSaysWhereTheCurrentMatchIs() {
-    #expect(findStatus(query: "", matchCount: 0, current: nil, isComplete: true).isEmpty)
-    #expect(findStatus(query: "a", matchCount: 17, current: 2, isComplete: true) == "3 of 17")
-    #expect(findStatus(query: "a", matchCount: 17, current: 2, isComplete: false) == "3 of 17+")
-    #expect(findStatus(query: "a", matchCount: 0, current: nil, isComplete: true) == "No matches")
-    #expect(findStatus(query: "a", matchCount: 0, current: nil, isComplete: false) == "Searching…")
-    #expect(findStatus(query: "a", matchCount: 4, current: nil, isComplete: false) == "4+ found")
+  @Test func thePanelSaysWhereTheCurrentMatchIs() {
+    #expect(findCountText(query: "", matchCount: 0, current: nil, isComplete: true).isEmpty)
+    #expect(findCountText(query: "", matchCount: 5, current: 1, isComplete: false).isEmpty)
+    #expect(findCountText(query: "a", matchCount: 315, current: 0, isComplete: true) == "1/315")
+    #expect(findCountText(query: "a", matchCount: 17, current: 2, isComplete: true) == "3/17")
+    #expect(findCountText(query: "a", matchCount: 120, current: 2, isComplete: false) == "3/120+")
+    #expect(findCountText(query: "a", matchCount: 0, current: nil, isComplete: true) == "0/0")
+    #expect(findCountText(query: "a", matchCount: 0, current: nil, isComplete: false) == "0/0+")
+    // Before a current match is chosen it counts as 0.
+    #expect(findCountText(query: "a", matchCount: 4, current: nil, isComplete: false) == "0/4+")
   }
 
   /// A match in view stays; one near the view moves it as little as it takes; one far away is centred.

@@ -172,14 +172,18 @@ import Testing
     #expect(abs(alphas[1] - 38) <= 1 && abs(alphas[2] - 77) <= 1 && abs(alphas[3] - 115) <= 1, "\(alphas)")
   }
 
-  // MARK: the find field
+  // MARK: the find panel
 
-  private func findBar(
-    _ find: BarFind?, theme: Theme, path: String = "~/a.md", note: BarNote? = nil, widthPx: Int = 1200
-  ) -> (ChromeLayout, CGImage) {
-    let scale = widthPx == 1200 ? 2.0 : 1.0
-    let l = ChromeLayout(paneWidthPx: widthPx, cellHeightPx: widthPx == 1200 ? 30 : 15, scale: scale)
-    return (l, ChromeRenderer.bar(layout: l, widthPx: widthPx, path: path, mode: .preview, theme: theme, scale: scale, note: note, find: find))
+  private func panel(
+    _ content: FindPanelContent, hover: FindPanelTarget? = nil, theme: Theme, paneWidthPx: Int = 1200
+  ) -> (FindPanelLayout, CGImage) {
+    let layout = FindPanelLayout(paneWidthPx: paneWidthPx, barHeightPx: 76, rightLimitPx: paneWidthPx - 26, scale: 2)!
+    return (layout, ChromeRenderer.findPanel(layout: layout, content: content, hover: hover, theme: theme, scale: 2))
+  }
+
+  /// A rect in panel-image coordinates for one in pane coordinates.
+  private func local(_ rect: CGRect, in layout: FindPanelLayout) -> CGRect {
+    rect.offsetBy(dx: -layout.box.minX, dy: -layout.box.minY)
   }
 
   /// The pixels that differ between two bar images, as a bounding box; nil when they are alike.
@@ -195,77 +199,111 @@ import Testing
     return box
   }
 
-  /// With find open the bar draws the field in its centre and nothing else changes while the path has room: the field
-  /// has an `accent` outline, its query and caret in `foreground`, and its status in `muted`, in the dark and the light
-  /// theme.
-  @Test func theFindFieldShowsTheQueryCaretAndStatus() {
+  /// The bar shows only the path and the toggle, whatever find is doing: it takes no find parameter, and the whole path's
+  /// room is the path's.
+  @Test func theBarHasNoFindField() {
+    let theme = Theme.fallbackDark
+    let l = ChromeLayout(paneWidthPx: 600, cellHeightPx: 15, scale: 1)
+    let path = "~/projects/some/deeply/nested/folder/structure/with-a-long-document-name.md"
+    let image = ChromeRenderer.bar(layout: l, widthPx: 600, path: path, mode: .preview, theme: theme, scale: 1)
+    #expect(image.width == 600 && image.height == l.barHeightPx)
+    // The bar's centre between the path's room and the toggle holds no panel: only the background (and the path's text).
+    let extent = ChromeRenderer.pathExtent(layout: l, path: path, scale: 1, note: nil)
+    #expect(extent.map { $0.upperBound <= l.pathLeftPx + l.pathMaxWidthPx } == true)
+  }
+
+  /// The panel is an image of the panel's size on transparency: a rounded box in the bar's background with a `border`
+  /// outline, clear corners, a divider, and the query and count; in the dark and the light theme.
+  @Test func thePanelIsARoundedBoxWithAnOutline() {
     for (name, theme) in Self.fallbacks {
-      let (l, plain) = findBar(nil, theme: theme)
-      let (_, withField) = findBar(BarFind(query: "needle", status: "3 of 17"), theme: theme)
-      let box = l.findFieldBox
-      #expect(box.width > 0 && box.height == l.rawSegment.height && box.maxX < l.rawSegment.minX, "\(name)")
-      // Only the field changed.
-      let diff = changed(plain, withField)
-      #expect(diff.map { box.insetBy(dx: -1, dy: -1).contains($0) } == true, "\(name): \(String(describing: diff))")
-      let image = pixels(of: withField)
-      func at(_ x: Int, _ y: Int) -> RGB {
-        let o = (y * image.width + x) * 4
-        return RGB(r: image.bytes[o], g: image.bytes[o + 1], b: image.bytes[o + 2])
-      }
-      #expect(at(Int(box.midX), Int(box.minY)) == theme.accent, "\(name): outline")
-      let inside = colors(in: box.insetBy(dx: 8, dy: 3), of: withField)
-      #expect(inside.contains(theme.foreground), "\(name): caret")
-      // The status is ink in `muted`'s direction at the right end, and not there without it.
-      let (_, noStatus) = findBar(BarFind(query: "needle", status: ""), theme: theme)
-      let statusChange = changed(noStatus, withField)
-      #expect(statusChange.map { $0.minX > box.midX } == true, "\(name): status")
-      #expect(colors(in: statusChange ?? .zero, of: withField).contains { lies($0, between: theme.chipBackground, and: theme.muted) })
+      let (layout, image) = panel(FindPanelContent(query: "needle", count: "3/17"), theme: theme)
+      #expect(image.width == Int(layout.box.width) && image.height == Int(layout.box.height), "\(name)")
+      let all = pixels(of: image)
+      func at(_ x: Int, _ y: Int) -> [UInt8] { Array(all.bytes[(y * all.width + x) * 4..<(y * all.width + x) * 4 + 4]) }
+      #expect(at(0, 0)[3] == 0 && at(all.width - 1, all.height - 1)[3] == 0, "\(name): clear corners")
+      // The top edge's middle is the border, just inside it the background, and the outline is opaque.
+      #expect(at(all.width / 2, 0)[3] == 255, "\(name)")
+      let edge = at(all.width / 2, 0)
+      #expect(RGB(r: edge[0], g: edge[1], b: edge[2]) == theme.border, "\(name): outline")
+      let inner = at(all.width / 2, 4)
+      #expect(RGB(r: inner[0], g: inner[1], b: inner[2]) == theme.background, "\(name): background")
+      // The divider sits left of the buttons, in the border colour.
+      let dividerX = Int(layout.dividerX - layout.box.minX)
+      let middle = at(dividerX, all.height / 2)
+      #expect(RGB(r: middle[0], g: middle[1], b: middle[2]) == theme.border, "\(name): divider")
+    }
+  }
+
+  /// The query is `foreground`, the caret `accent`, the count `muted`'s direction at the text's right end.
+  @Test func thePanelShowsTheQueryAccentCaretAndCount() {
+    for (name, theme) in Self.fallbacks {
+      let (layout, withCount) = panel(FindPanelContent(query: "needle", count: "3/17"), theme: theme)
+      let (_, noCount) = panel(FindPanelContent(query: "needle", count: ""), theme: theme)
+      let text = local(CGRect(x: layout.textLeftPx, y: layout.box.minY, width: layout.textRightPx - layout.textLeftPx, height: layout.box.height), in: layout)
+      let inside = colors(in: text, of: withCount)
+      #expect(inside.contains(theme.foreground), "\(name): query")
+      #expect(inside.contains(theme.accent), "\(name): caret")
+      let countChange = changed(noCount, withCount)
+      #expect(countChange.map { $0.minX > text.midX && $0.maxX <= text.maxX } == true, "\(name): count at the right of the text")
+      #expect(colors(in: countChange ?? .zero, of: withCount).contains { lies($0, between: theme.background, and: theme.muted) })
     }
   }
 
   /// An empty query shows the hint and a caret; a selected one a wash and no caret; a long query keeps its end in view.
-  @Test func theFindFieldShowsHintSelectionAndTheEndOfALongQuery() {
+  @Test func thePanelShowsHintSelectionAndTheEndOfALongQuery() {
     for (name, theme) in Self.fallbacks {
-      let (l, empty) = findBar(BarFind(query: "", status: ""), theme: theme)
-      let (_, typed) = findBar(BarFind(query: "x", status: ""), theme: theme)
-      let (_, selected) = findBar(BarFind(query: "x", status: "", isSelected: true), theme: theme)
-      let text = l.findFieldBox.insetBy(dx: 8, dy: 3)
-      #expect(colors(in: text, of: empty).contains(theme.foreground), "\(name): caret in an empty field")
+      let (layout, empty) = panel(FindPanelContent(query: "", count: ""), theme: theme)
+      let (_, typed) = panel(FindPanelContent(query: "x", count: ""), theme: theme)
+      let (_, selected) = panel(FindPanelContent(query: "x", count: "", isSelected: true), theme: theme)
+      let text = local(CGRect(x: layout.textLeftPx, y: layout.box.minY, width: layout.textRightPx - layout.textLeftPx, height: layout.box.height), in: layout)
+      #expect(colors(in: text, of: empty).contains(theme.accent), "\(name): caret in an empty field")
       #expect(changed(empty, typed) != nil, "\(name): hint")
-      // The caret is the rightmost solid `foreground` after a short query: a selected query has none.
       func caretColumn(_ image: CGImage) -> Int? {
         (Int(text.minX)..<Int(text.maxX)).last { x in
-          colors(in: CGRect(x: x, y: Int(text.minY), width: 1, height: Int(text.height)), of: image).contains(theme.foreground)
+          colors(in: CGRect(x: x, y: Int(text.minY), width: 1, height: Int(text.height)), of: image).contains(theme.accent)
         }
       }
-      #expect((caretColumn(selected) ?? 0) < (caretColumn(typed) ?? 0), "\(name): a selected query has no caret")
+      #expect(caretColumn(selected) == nil, "\(name): a selected query has no caret")
+      #expect(caretColumn(typed) != nil, "\(name): a typed query has one")
       #expect(changed(typed, selected) != nil, "\(name): wash")
-      // A query far wider than the field is drawn from its end: the caret stays inside the field.
+      // A query far wider than the panel is drawn from its end: the caret stays inside the text's room.
       let long = String(repeating: "abcdefghij", count: 20) + "END"
-      let (_, wide) = findBar(BarFind(query: long, status: "No matches"), theme: theme)
-      #expect(colors(in: l.findFieldBox.insetBy(dx: 8, dy: 3), of: wide).contains(theme.foreground), "\(name)")
+      let (_, wide) = panel(FindPanelContent(query: long, count: "0/0"), theme: theme)
+      #expect(caretColumn(wide) != nil, "\(name): the caret of a long query")
     }
   }
 
-  /// The path shortens to make room: a long path loses its middle where a short field fits beside it, and a note is left out.
-  @Test func theFindFieldTakesRoomFromThePathAndLeavesOutNotes() {
-    let theme = Theme.fallbackDark
-    let path = "~/projects/some/deeply/nested/folder/structure/with-a-long-document-name.md"
-    let (l, without) = findBar(nil, theme: theme, path: path, widthPx: 600)
-    let (_, with) = findBar(BarFind(query: "", status: ""), theme: theme, path: path, widthPx: 600)
-    #expect(l.findPathMaxWidthPx < l.pathMaxWidthPx)
-    // The path's room ended before the field's: nothing of the path is drawn past it.
-    let roomEnd = CGFloat(l.pathLeftPx + l.findPathMaxWidthPx)
-    let rowsAbove = CGFloat(l.barHeightPx - l.progressHeightPx)
-    let pathRoom = CGRect(x: roomEnd, y: 0, width: l.findFieldBox.minX - roomEnd, height: rowsAbove)
-    #expect(colors(in: pathRoom, of: with).allSatisfy { $0 == theme.background })
-    #expect(changed(without, with) != nil)
-    // A note shows without find and not with it.
-    let (_, noted) = findBar(nil, theme: theme, note: .text("Copied"))
-    let (_, notedFinding) = findBar(BarFind(query: "", status: ""), theme: theme, note: .text("Copied"))
-    let (_, finding) = findBar(BarFind(query: "", status: ""), theme: theme)
-    #expect(changed(noted, findBar(nil, theme: theme).1) != nil)
-    #expect(changed(notedFinding, finding) == nil)
+  /// A hovered button has a brighter icon and a faint fill; the other buttons and the text do not change.
+  @Test func aHoveredButtonIsBrighterWithAFaintFill() {
+    for (name, theme) in Self.fallbacks {
+      let content = FindPanelContent(query: "needle", count: "3/17")
+      let (layout, plain) = panel(content, theme: theme)
+      for (target, button) in [
+        (FindPanelTarget.previous, layout.previousButton), (.next, layout.nextButton), (.close, layout.closeButton),
+      ] {
+        let (_, hovered) = panel(content, hover: target, theme: theme)
+        let box = local(button, in: layout)
+        let diff = changed(plain, hovered)
+        #expect(diff.map { box.insetBy(dx: -1, dy: -1).contains($0) } == true, "\(name) \(target): \(String(describing: diff))")
+        // The fill is a faint shift from the background: some pixel of the button is neither background nor the icon's muted.
+        let inside = colors(in: box.insetBy(dx: 2, dy: 2), of: hovered)
+        #expect(inside.contains { $0 != theme.background && lies($0, between: theme.background, and: theme.foreground) }, "\(name) \(target)")
+      }
+    }
+  }
+
+  /// Every button has an icon in `muted`, drawn at its centre, not at its edge.
+  @Test func eachButtonDrawsItsIconInMuted() {
+    for (name, theme) in Self.fallbacks {
+      let (layout, image) = panel(FindPanelContent(query: "", count: ""), theme: theme)
+      for button in [layout.previousButton, layout.nextButton, layout.closeButton] {
+        let box = local(button, in: layout)
+        let centre = box.insetBy(dx: box.width / 2 - 14, dy: box.height / 2 - 10)
+        #expect(colors(in: centre, of: image).contains { $0 != theme.background }, "\(name): icon")
+        let edges = CGRect(x: box.minX, y: box.minY + 2, width: 6, height: box.height - 4)
+        #expect(colors(in: edges, of: image).allSatisfy { $0 == theme.background }, "\(name): button's edge is empty")
+      }
+    }
   }
 
   // MARK: bytes for the terminal

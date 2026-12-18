@@ -40,14 +40,11 @@ public struct BarSpec: Equatable, Sendable {
   public var note: BarNote?
   /// The part under the pointer, drawn as hovered; nil for none.
   public var hover: BarHover?
-  /// The find field in the bar's centre; nil while find is closed.
-  public var find: BarFind?
 
   public init(
     widthPx: Int, heightPx: Int, path: String, mode: ViewMode, theme: Theme, scale: Double, note: BarNote? = nil,
-    hover: BarHover? = nil, find: BarFind? = nil
+    hover: BarHover? = nil
   ) {
-    self.find = find
     self.widthPx = widthPx
     self.heightPx = heightPx
     self.path = path
@@ -56,6 +53,25 @@ public struct BarSpec: Equatable, Sendable {
     self.scale = scale
     self.note = note
     self.hover = hover
+  }
+}
+
+/// What the find panel image shows. It is rendered again only when one of these changes: its text, the hovered button,
+/// its size or place (`layout`), the scale or the theme.
+public struct FindPanelSpec: Equatable, Sendable {
+  public var layout: FindPanelLayout
+  public var content: FindPanelContent
+  /// The button under the pointer, drawn as hovered; nil for none.
+  public var hover: FindPanelTarget?
+  public var theme: Theme
+  public var scale: Double
+
+  public init(layout: FindPanelLayout, content: FindPanelContent, hover: FindPanelTarget?, theme: Theme, scale: Double) {
+    self.layout = layout
+    self.content = content
+    self.hover = hover
+    self.theme = theme
+    self.scale = scale
   }
 }
 

@@ -1,5 +1,6 @@
 import Foundation
 import RexmdLayout
+import RexmdScroll
 import RexmdTerminal
 
 /// The find field's text and what editing does to it.
@@ -93,48 +94,46 @@ public enum FindCommand: Equatable, Sendable {
   /// Paste the pasteboard's text into the field.
   case paste
   case next, previous
-  /// Close the field and keep the matches shown, to be stepped with `n` and `N`.
-  case commit
-  /// Close the field, or the kept matches, and clear them.
+  /// Close the field and clear the matches.
   case close
 }
 
-/// The find command for `key`. Cmd-F opens the field. While it is open every printable
-/// key goes into it, and Enter steps to the next match, Shift-Enter to the previous, Tab commits, Escape closes; the
-/// arrows and paging keys keep scrolling and Ctrl-C quits. With the field closed and matches kept (`hasMatches`), `n` and
-/// `N` step and Escape clears them. Nil for any other key.
-public func findCommand(for key: Key, isOpen: Bool, hasMatches: Bool) -> FindCommand? {
+/// The find command for `key`. Cmd-F opens the field. While it is open every printable key goes into it, and Enter steps
+/// to the next match, Shift-Enter to the previous, Escape closes it (clearing the matches); the arrows and paging keys keep
+/// scrolling and Ctrl-C quits. Nil for any other key, and for every key but Cmd-F while the field is closed.
+public func findCommand(for key: Key, isOpen: Bool) -> FindCommand? {
   if key == .command("f") { return .open }
-  if isOpen {
-    switch key {
-    case .escape: return .close
-    case .enter: return .next
-    case .shiftEnter: return .previous
-    case .tab: return .commit
-    case .backspace(let deletion): return .delete(deletion)
-    case .control("u"): return .delete(.line)
-    case .control("w"): return .delete(.word)
-    case .command("v"): return .paste
-    case .char(let character): return .type(character)
-    default: return nil
-    }
-  }
+  guard isOpen else { return nil }
   switch key {
-  case .char("n") where hasMatches: return .next
-  case .char("N") where hasMatches: return .previous
-  case .escape where hasMatches: return .close
+  case .escape: return .close
+  case .enter: return .next
+  case .shiftEnter: return .previous
+  case .backspace(let deletion): return .delete(deletion)
+  case .control("u"): return .delete(.line)
+  case .control("w"): return .delete(.word)
+  case .command("v"): return .paste
+  case .char(let character): return .type(character)
   default: return nil
   }
 }
 
-/// What the bar says of a search: `3 of 17`, with a `+` after the count while the page is not searched through; `No matches`
-/// once it is, and none; nothing for an empty query.
-public func findStatus(query: String, matchCount: Int, current: Int?, isComplete: Bool) -> String {
+/// What a click on `target` of the find panel does: ▲ steps back, ▼ forward, ✕ closes and clears; the rest of the panel
+/// does nothing (a click there keeps focus in the query).
+public func findCommand(forPanel target: FindPanelTarget) -> FindCommand? {
+  switch target {
+  case .previous: .previous
+  case .next: .next
+  case .close: .close
+  case .field: nil
+  }
+}
+
+/// What the panel says of a search: `current/total` (`3/17`), with a `+` after the total while the page is not searched
+/// through, as in `3/120+`; `0/0` once it is, with no match; nothing for an empty query. Before a current match is chosen
+/// it counts as 0.
+public func findCountText(query: String, matchCount: Int, current: Int?, isComplete: Bool) -> String {
   guard !query.isEmpty else { return "" }
-  let plus = isComplete ? "" : "+"
-  guard matchCount > 0 else { return isComplete ? "No matches" : "Searching…" }
-  guard let current else { return "\(matchCount)\(plus) found" }
-  return "\(current + 1) of \(matchCount)\(plus)"
+  return "\(current.map { $0 + 1 } ?? 0)/\(matchCount)\(isComplete ? "" : "+")"
 }
 
 /// The match to step to from `current` among `count` found so far, or nil when there are none. Stepping past the last

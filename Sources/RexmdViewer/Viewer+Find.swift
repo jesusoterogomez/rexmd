@@ -7,7 +7,7 @@ import RexmdTerminal
 /// The viewer's find state: the field, and where the search stands on the page.
 struct FindState {
   var field = FindField()
-  /// Whether a search is on the page: the field is open with a query, or it was closed with Tab and its matches are kept.
+  /// Whether a search is on the page: the field is open with a query.
   var isActive = false
   /// The page the search runs on and draws its matches on. A different shown page (the other mode, new text) starts the
   /// search again on it.
@@ -24,8 +24,9 @@ struct FindState {
   var pendingReveal: Int?
 }
 
-/// Finding text on the page: Cmd-F opens the field in the bar, typing searches as it goes, Enter and Shift-Enter
-/// step through the matches and Escape clears them (`findCommand`). The matches are drawn in the page (Page+Find.swift).
+/// Finding text on the page: Cmd-F opens the find panel, typing searches as it goes, Enter and Shift-Enter (or its ▼ and
+/// ▲ buttons) step through the matches and Escape (or its ✕ button) closes it and clears them (`findCommand`). The
+/// matches are drawn in the page (Page+Find.swift).
 extension Viewer {
   /// The search this long per frame: about a millisecond of the page's text, searched in windows.
   static let findBudget = Duration.milliseconds(1)
@@ -34,7 +35,12 @@ extension Viewer {
 
   /// A key for find. Returns whether find took it.
   func handleFindKey(_ key: Key) -> Bool {
-    guard let command = findCommand(for: key, isOpen: find.field.isOpen, hasMatches: find.isActive) else { return false }
+    guard let command = findCommand(for: key, isOpen: find.field.isOpen) else { return false }
+    perform(command)
+    return true
+  }
+
+  private func perform(_ command: FindCommand) {
     switch command {
     case .open: openFind()
     case .type(let character): edit { $0.type(character) }
@@ -44,10 +50,8 @@ extension Viewer {
       if let text = NSPasteboard.general.string(forType: .string) { edit { $0.paste(text) } }
     case .next: step(forward: true)
     case .previous: step(forward: false)
-    case .commit: commitFind()
     case .close: closeFind()
     }
-    return true
   }
 
   private func edit(_ change: (inout FindField) -> Void) {
@@ -71,16 +75,11 @@ extension Viewer {
     guard find.field.isOpen || find.isActive else { return }
     clearFindMatches()
     find.field.close()
+    barPointer.panel = nil
     find.isActive = false
     find.anchor = nil
     find.currentLine = nil
     find.pendingReveal = nil
-  }
-
-  /// Closes the field and keeps the matches shown, for `n` and `N`; with nothing typed there is nothing to keep.
-  private func commitFind() {
-    guard !find.field.query.isEmpty else { return closeFind() }
-    find.field.close()
   }
 
   private func clearFindMatches() {
@@ -153,7 +152,7 @@ extension Viewer {
 
   // MARK: Stepping
 
-  /// Enter, Shift-Enter, `n` and `N`.
+  /// Enter and Shift-Enter, and the panel's ▼ and ▲.
   private func step(forward: Bool) {
     guard find.isActive, let page = activePage, page === find.page else { return }
     guard let current = page.findCurrentIndex else {
@@ -202,26 +201,37 @@ extension Viewer {
     return true
   }
 
-  // MARK: The bar
+  // MARK: The panel
 
-  /// What the bar's find field shows while it is open.
-  func barFind() -> BarFind? {
-    guard find.field.isOpen else { return nil }
-    return BarFind(query: find.field.query, status: findStatusText(), isSelected: find.field.isSelected)
+  /// Where the find panel is while find is open: at the page area's top right, left of the scrollbar's column. Nil while it
+  /// is closed, and in a pane with no room for it.
+  var findPanelLayout: FindPanelLayout? {
+    guard find.field.isOpen, isShowingPage, let geometry else { return nil }
+    return FindPanelLayout(
+      paneWidthPx: geometry.pane.widthPx, barHeightPx: geometry.barHeightPx, rightLimitPx: scrollbar.thumbLeftPx,
+      scale: scale)
   }
 
-  /// The count as the bar shows it: `3 of 17`, `3 of 17+` while the page is still being searched, `No matches`.
-  func findStatusText() -> String {
+  /// What the panel shows: the query and the count.
+  func findPanelContent() -> FindPanelContent {
+    FindPanelContent(query: find.field.query, count: findCountTextShown(), isSelected: find.field.isSelected)
+  }
+
+  /// The count as the panel shows it: `3/17`, `3/17+` while the page is still being searched, `0/0`.
+  private func findCountTextShown() -> String {
     let query = find.field.query
-    guard let page = find.page, page === activePage else { return findStatus(query: query, matchCount: 0, current: nil, isComplete: false) }
-    return findStatus(
+    guard let page = find.page, page === activePage else {
+      return findCountText(query: query, matchCount: 0, current: nil, isComplete: false)
+    }
+    return findCountText(
       query: query, matchCount: page.findMatchCount, current: page.findCurrentIndex, isComplete: page.isFindComplete)
   }
 
-  /// With the field closed and matches kept, the bar's note says where the current one is.
-  var keptFindNote: String? {
-    guard find.isActive, !find.field.isOpen else { return nil }
-    let status = findStatusText()
-    return status.isEmpty ? nil : status
+  /// A press at (`x`, `y`) on the panel: the ▲ and ▼ buttons step, ✕ closes, the rest of it only keeps focus. Returns
+  /// whether the press was on the panel, so that it never reaches the page.
+  func pressFindPanel(x: Int, y: Int) -> Bool {
+    guard let target = findPanelLayout?.target(atX: x, y: y) else { return false }
+    if let command = findCommand(forPanel: target) { perform(command) }
+    return true
   }
 }

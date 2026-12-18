@@ -115,34 +115,6 @@ import Testing
     #expect(l.mode(atX: Int(l.rawSegment.midX), y: 76) == nil)
   }
 
-  /// The find field is centred in a wide pane, up to 300 pt, and keeps clear of the toggle and the path's start; the path
-  /// gets what is left up to 12 pt before it. In a narrower pane it moves left and shrinks, then takes the path's room,
-  /// and in one too narrow for 80 pt it is not there.
-  @Test func findFieldTakesTheCentreAndLeavesRoomForThePath() {
-    let wide = ChromeLayout(paneWidthPx: 2400, cellHeightPx: 30, scale: 2)
-    #expect(wide.findFieldBox.width == 600 && wide.findFieldBox.midX == 1200)
-    #expect(wide.findFieldBox.height == wide.rawSegment.height && wide.findFieldBox.minY == wide.rawSegment.minY)
-    #expect(wide.findPathMaxWidthPx == Int(wide.findFieldBox.minX) - 24 - wide.pathLeftPx)
-    // 600 pt: the centred field would run into the toggle, so it moves left of it.
-    let medium = ChromeLayout(paneWidthPx: 1200, cellHeightPx: 30, scale: 2)
-    #expect(medium.findFieldBox.maxX == medium.rawSegment.minX - 24)
-    #expect(medium.findFieldBox.minX >= CGFloat(medium.pathLeftPx + 144))
-    #expect(medium.findPathMaxWidthPx > 0 && medium.findPathMaxWidthPx < medium.pathMaxWidthPx)
-    for widthPt in [260, 320, 400, 500, 640, 900, 1400] {
-      let l = ChromeLayout(paneWidthPx: widthPt * 2, cellHeightPx: 30, scale: 2)
-      let box = l.findFieldBox
-      guard box.width > 0 else { continue }
-      #expect(box.minX >= CGFloat(l.pathLeftPx) && box.maxX <= l.rawSegment.minX - 24, "\(widthPt) pt")
-      #expect(box.width <= 600 && box.width >= 160, "\(widthPt) pt")
-      #expect(CGFloat(l.pathLeftPx + l.findPathMaxWidthPx) <= box.minX, "\(widthPt) pt")
-    }
-    // Too narrow for the field: it is not drawn and the path keeps its room.
-    let narrow = ChromeLayout(paneWidthPx: 400, cellHeightPx: 30, scale: 2)
-    #expect(narrow.findFieldBox == .zero && narrow.findPathMaxWidthPx == narrow.pathMaxWidthPx)
-    let tiny = ChromeLayout(paneWidthPx: 10, cellHeightPx: 30, scale: 2)
-    #expect(tiny.findFieldBox == .zero)
-  }
-
   /// A pane too narrow for the toggle and its margins gives the path no room and shrinks the segments, equally, to fit
   /// between 10 pt margins; neither ever has a negative width.
   @Test func narrowPane() {

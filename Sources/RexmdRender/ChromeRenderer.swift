@@ -3,6 +3,7 @@ import CoreGraphics
 import CoreText
 import RexmdLayout
 import RexmdScroll
+import RexmdTerminal
 
 /// Draws the viewer's chrome as images in the pixel format of tiles: the top bar, the progress strip and the scrollbar
 /// thumb. The viewer places them over the page.
@@ -23,19 +24,13 @@ public enum ChromeRenderer {
   /// Text is placed by `baseline(of:in:)`: its line box centred in the rows above the edge (the path) or in its
   /// segment (a label), raised as needed to keep its descenders whole within them.
   ///
-  /// With `find`, the find field takes the bar's centre (`ChromeLayout.findFieldBox`), the path shortens to make room
-  /// (`findPathMaxWidthPx`) and a `note` is left out.
-  ///
   /// The image is premultiplied RGBA; `straightRGBA(_:)` gives the bytes to transmit. `widthPx` and the bar's height
   /// must be positive.
   public static func bar(
     layout: ChromeLayout, widthPx: Int, path: String, mode: ViewMode, theme: Theme, scale: Double,
-    note: BarNote? = nil, hover: BarHover? = nil, find: BarFind? = nil
+    note: BarNote? = nil, hover: BarHover? = nil
   ) -> CGImage {
     precondition(widthPx > 0 && layout.barHeightPx > 0, "a bar has a positive width and height")
-    // While the find field shows, it takes the bar's centre: the path shortens to make room, and there is no note.
-    let finding = find != nil && layout.findFieldBox.width > 0
-    let note = finding ? nil : note
     let context = topDownContext(data: nil, widthPx: widthPx, heightPx: layout.barHeightPx)
     let rowsAbove = layout.barHeightPx - layout.progressHeightPx
     context.setFillColor(srgb(theme.background.r, theme.background.g, theme.background.b))
@@ -45,8 +40,7 @@ public enum ChromeRenderer {
 
     // A note takes the right end of the path's room, and the path is fitted to what is left, so they never overlap.
     if let note { drawNote(note, layout: layout, theme: theme, scale: scale, rowsAbove: rowsAbove, context: context) }
-    let pathWidth = finding ? layout.findPathMaxWidthPx : pathWidthPx(layout: layout, scale: scale, note: note)
-    if let find, finding { drawFind(find, box: layout.findFieldBox, theme: theme, scale: scale, context: context) }
+    let pathWidth = pathWidthPx(layout: layout, scale: scale, note: note)
     if pathWidth > 0 {
       let font = systemFont(points: 13, scale: scale)
       // A hovered path reads as a link: it reveals the file in Finder.
@@ -98,10 +92,9 @@ public enum ChromeRenderer {
   /// The page pixels the path's text covers along the bar, for clicking it: from its left edge to the end of the text
   /// as drawn (shortened to fit, and fitted around `note`); nil when no path is drawn.
   public static func pathExtent(
-    layout: ChromeLayout, path: String, scale: Double, note: BarNote?, finding: Bool = false
+    layout: ChromeLayout, path: String, scale: Double, note: BarNote?
   ) -> Range<Int>? {
-    let finding = finding && layout.findFieldBox.width > 0
-    let pathWidth = finding ? layout.findPathMaxWidthPx : pathWidthPx(layout: layout, scale: scale, note: note)
+    let pathWidth = pathWidthPx(layout: layout, scale: scale, note: note)
     guard pathWidth > 0, !path.isEmpty else { return nil }
     let shown = fitted(path, font: systemFont(points: 13, scale: scale), color: srgb(0, 0, 0), maxWidth: CGFloat(pathWidth))
     let end = layout.pathLeftPx + Int(min(width(of: shown), CGFloat(pathWidth)).rounded(.up))
@@ -165,51 +158,93 @@ public enum ChromeRenderer {
     }
   }
 
-  /// The find field: a rounded box (`chipBackground` at 60 %, a 1 px `accent` outline, 6 pt corners) with the query in
-  /// 13 pt `foreground` and a caret after it (the hint `Find` in `muted` while it is empty), and the status at the right
-  /// end in 12 pt `muted`. A query wider than its room shows its end, so the caret stays in view. A selected query has an
-  /// `accent` wash behind it and no caret.
-  private static func drawFind(_ find: BarFind, box: CGRect, theme: Theme, scale: Double, context: CGContext) {
-    let radius = min(6 * scale, box.height / 2)
+  /// The find panel, an image of `layout.box`'s size on transparency: a rounded box (the bar's `background`, a 1 px `border`
+  /// outline, 10 pt corners) with, left to right, the query in 14 pt `foreground` and an `accent` caret after it (the hint
+  /// `Find` in `muted` while it is empty), the count right-aligned in 13 pt `muted`, a divider in `border`, and the
+  /// previous, next and close buttons: thin chevrons and an x drawn as paths in `muted`. The `hover`ed button has a brighter
+  /// icon and a faint rounded fill behind it. A query wider than its room shows its end, so the caret stays in view; a
+  /// selected query has an `accent` wash behind it and no caret; the count is left out when it would crowd the query.
+  /// The image is premultiplied RGBA; `straightRGBA(_:)` gives the bytes to transmit.
+  public static func findPanel(
+    layout: FindPanelLayout, content: FindPanelContent, hover: FindPanelTarget?, theme: Theme, scale: Double
+  ) -> CGImage {
+    let widthPx = max(1, Int(layout.box.width)), heightPx = max(1, Int(layout.box.height))
+    let context = topDownContext(data: nil, widthPx: widthPx, heightPx: heightPx)
+    // Drawn in the panel's own coordinates.
+    context.translateBy(x: -layout.box.minX, y: -layout.box.minY)
+    let box = layout.box
+    context.clear(box)
+    let radius = min(10 * scale, box.height / 2)
     context.addPath(CGPath(roundedRect: box, cornerWidth: radius, cornerHeight: radius, transform: nil))
-    context.setFillColor(srgb(theme.chipBackground.r, theme.chipBackground.g, theme.chipBackground.b, alpha: 0.6))
+    context.setFillColor(srgb(theme.background.r, theme.background.g, theme.background.b))
     context.fillPath()
     let outline = box.insetBy(dx: 0.5, dy: 0.5)
     let outlineRadius = max(0, radius - 0.5)
     context.addPath(CGPath(roundedRect: outline, cornerWidth: outlineRadius, cornerHeight: outlineRadius, transform: nil))
-    context.setStrokeColor(srgb(theme.accent.r, theme.accent.g, theme.accent.b))
+    context.setStrokeColor(srgb(theme.border.r, theme.border.g, theme.border.b))
     context.setLineWidth(1)
     context.strokePath()
 
+    drawFindText(content, layout: layout, theme: theme, scale: scale, context: context)
+
+    let dividerHeight = (box.height * 0.5).rounded()
+    context.setFillColor(srgb(theme.border.r, theme.border.g, theme.border.b))
+    context.fill(
+      CGRect(
+        x: layout.dividerX, y: (box.midY - dividerHeight / 2).rounded(), width: max(1, scale.rounded() / 2),
+        height: dividerHeight))
+    let buttons: [(FindPanelTarget, CGRect)] = [
+      (.previous, layout.previousButton), (.next, layout.nextButton), (.close, layout.closeButton),
+    ]
+    for (target, button) in buttons {
+      let isHovered = hover == target
+      let tint = isHovered ? mix(theme.muted, theme.foreground, 0.7) : theme.muted
+      if isHovered {
+        let size = min(button.width, box.height) - (4 * scale).rounded()
+        let wash = CGRect(x: button.midX - size / 2, y: box.midY - size / 2, width: size, height: size)
+        context.addPath(CGPath(roundedRect: wash, cornerWidth: 6 * scale, cornerHeight: 6 * scale, transform: nil))
+        context.setFillColor(srgb(theme.foreground.r, theme.foreground.g, theme.foreground.b, alpha: 0.1))
+        context.fillPath()
+      }
+      drawIcon(target, center: CGPoint(x: button.midX, y: box.midY), color: srgb(tint.r, tint.g, tint.b), scale: scale, context: context)
+    }
+    return image(of: context)
+  }
+
+  /// The panel's query and count, in the room `layout` gives them.
+  private static func drawFindText(
+    _ content: FindPanelContent, layout: FindPanelLayout, theme: Theme, scale: Double, context: CGContext
+  ) {
+    let box = layout.box
     let pad = (10 * scale).rounded()
-    var textRight = box.maxX - pad
-    if !find.status.isEmpty {
-      let font = systemFont(points: 12, scale: scale, weight: .regular)
-      let status = line(find.status, font: font, color: srgb(theme.muted.r, theme.muted.g, theme.muted.b))
-      let statusWidth = width(of: status)
-      // Left out when it would crowd the query out of a narrow field.
-      if statusWidth + 2 * pad <= box.width / 2 {
-        let origin = CGPoint(x: (textRight - statusWidth).rounded(), y: baseline(of: font, in: box))
-        draw(status, at: origin, clip: box, context: context)
+    var textRight = layout.textRightPx
+    if !content.count.isEmpty {
+      let font = systemFont(points: 13, scale: scale, weight: .regular)
+      let count = line(content.count, font: font, color: srgb(theme.muted.r, theme.muted.g, theme.muted.b))
+      let countWidth = width(of: count)
+      // Left out when it would crowd the query out of a narrow panel.
+      if countWidth + pad <= (layout.textRightPx - layout.textLeftPx) / 2 {
+        let origin = CGPoint(x: (textRight - countWidth).rounded(), y: baseline(of: font, in: box))
+        draw(count, at: origin, clip: box, context: context)
         textRight = origin.x - pad
       }
     }
-    let area = CGRect(x: box.minX + pad, y: box.minY, width: max(0, textRight - box.minX - pad), height: box.height)
+    let area = CGRect(x: layout.textLeftPx, y: box.minY, width: max(0, textRight - layout.textLeftPx), height: box.height)
     guard area.width > 0 else { return }
-    let font = systemFont(points: 13, scale: scale, weight: .regular)
+    let font = systemFont(points: 14, scale: scale, weight: .regular)
     let textBaseline = baseline(of: font, in: box)
     let ascent = CTFontGetAscent(font), descent = CTFontGetDescent(font)
     let caretWidth = max(1, scale.rounded())
-    let foreground = srgb(theme.foreground.r, theme.foreground.g, theme.foreground.b)
+    let caret = srgb(theme.accent.r, theme.accent.g, theme.accent.b)
     var caretX = area.minX
-    if find.query.isEmpty {
+    if content.query.isEmpty {
       let hint = line("Find", font: font, color: srgb(theme.muted.r, theme.muted.g, theme.muted.b))
       draw(hint, at: CGPoint(x: area.minX + caretWidth + (3 * scale).rounded(), y: textBaseline), clip: area, context: context)
     } else {
-      let text = line(find.query, font: font, color: foreground)
+      let text = line(content.query, font: font, color: srgb(theme.foreground.r, theme.foreground.g, theme.foreground.b))
       let textWidth = width(of: text)
       let x = textWidth + caretWidth <= area.width ? area.minX : (area.maxX - textWidth - caretWidth).rounded()
-      if find.isSelected {
+      if content.isSelected {
         context.setFillColor(srgb(theme.accent.r, theme.accent.g, theme.accent.b, alpha: 0.3))
         context.fill(
           CGRect(x: x, y: textBaseline - ascent, width: textWidth, height: ascent + descent).intersection(area))
@@ -217,10 +252,43 @@ public enum ChromeRenderer {
       draw(text, at: CGPoint(x: x, y: textBaseline), clip: area, context: context)
       caretX = (x + textWidth).rounded()
     }
-    guard !find.isSelected || find.query.isEmpty else { return }
-    context.setFillColor(foreground)
+    guard !content.isSelected || content.query.isEmpty else { return }
+    context.setFillColor(caret)
     context.fill(
       CGRect(x: caretX, y: textBaseline - ascent, width: caretWidth, height: ascent + descent).intersection(area))
+  }
+
+  /// A button's icon about `center`: a chevron up (previous) or down (next), or an x (close), as a round-capped stroke
+  /// about 1.5 pt thick.
+  private static func drawIcon(_ target: FindPanelTarget, center: CGPoint, color: CGColor, scale: Double, context: CGContext) {
+    let path = CGMutablePath()
+    switch target {
+    case .previous, .next:
+      let halfWidth = 5 * scale, halfHeight = 2.6 * scale
+      let tip = target == .previous ? -halfHeight : halfHeight
+      path.move(to: CGPoint(x: center.x - halfWidth, y: center.y - tip))
+      path.addLine(to: CGPoint(x: center.x, y: center.y + tip))
+      path.addLine(to: CGPoint(x: center.x + halfWidth, y: center.y - tip))
+    case .close:
+      let half = 4.5 * scale
+      path.move(to: CGPoint(x: center.x - half, y: center.y - half))
+      path.addLine(to: CGPoint(x: center.x + half, y: center.y + half))
+      path.move(to: CGPoint(x: center.x + half, y: center.y - half))
+      path.addLine(to: CGPoint(x: center.x - half, y: center.y + half))
+    case .field: return
+    }
+    context.addPath(path)
+    context.setStrokeColor(color)
+    context.setLineWidth(max(1, 1.5 * scale))
+    context.setLineCap(.round)
+    context.setLineJoin(.round)
+    context.strokePath()
+  }
+
+  /// `from` moved `fraction` of the way to `to`.
+  private static func mix(_ from: RGB, _ to: RGB, _ fraction: Double) -> RGB {
+    func channel(_ a: UInt8, _ b: UInt8) -> UInt8 { UInt8((Double(a) + (Double(b) - Double(a)) * fraction).rounded()) }
+    return RGB(r: channel(from.r, to.r), g: channel(from.g, to.g), b: channel(from.b, to.b))
   }
 
   /// The bytes of `image` to transmit to the terminal: RGBA, top row first, four bytes per pixel, with straight (not
