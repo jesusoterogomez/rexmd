@@ -20,10 +20,12 @@ draws the page itself, as pixels, and shows them with the kitty graphics protoco
 Mermaid is not compiled into rexmd. The library, `mermaid.min.js`, is installed inside `rexmd-handler.app`, and nothing
 of it is touched until a document with a `mermaid` block is read and one of its diagrams has never been drawn: only then
 is the file read, WebKit loaded (it is not linked; the viewer opens it with `dlopen`) and one offscreen `WKWebView` made,
-which evaluates the library once. That starts as soon as the file is parsed, so the web view loads while the first page
-is laid out. A document without a diagram, or whose diagrams are all in the disk cache, never starts any of this. The
-web view draws one diagram at a time: Mermaid renders the SVG, WebKit draws it on a canvas at the page's pixel scale,
-and the PNG comes back to be decoded on a background queue, so the frame loop never waits on it. Until then the block
+which evaluates the library once. Whether to start is decided as soon as the file is parsed, and the web view is made
+right after the first paint, not when the block scrolls into view; it is not made earlier because making it takes tens
+of milliseconds of the main thread, which would hold that paint back. A document without a diagram, or whose diagrams
+are all in the disk cache, never starts any of this. The web view draws one diagram at a time: Mermaid renders the SVG,
+WebKit draws it on a canvas at the page's pixel scale, and the PNG comes back to be decoded on a background queue, so
+the frame loop never waits on it. Until then the block
 is an empty box in the code background, as tall as the diagram was the last time it was drawn (at another zoom or in
 another theme), or else as an estimate from its kind and shape (the longest path and widest rank of a graph, the
 messages of a sequence diagram); its source shows only if Mermaid cannot draw it. When the image arrives, new pages are

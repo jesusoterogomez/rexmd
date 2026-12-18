@@ -223,7 +223,9 @@ import RexmdTerminal
     // The gate's wait starts now: the file is parsed, and the page built, while it waits for a stable size.
     _ = gate.observe(PaneSize.read(fd: STDOUT_FILENO), at: monotonicSeconds())
     if let data { document = parseMarkdown(data) }
-    // Diagrams never drawn before start their web view now, while the page is built and the gate waits.
+    // Diagrams never drawn before have their web view made right after the first paint, which making it would delay;
+    // diagrams on disk are read meanwhile.
+    diagrams.holdsRenderer = true
     diagrams.prepare(sources: MermaidDiagram.sources(in: document.blocks))
 
     let app = NSApplication.shared
@@ -950,6 +952,10 @@ import RexmdTerminal
         firstPaintMs = (Date().timeIntervalSince1970 - startTime) * 1000
         firstPaintAfterSizeMs = realSizeSeenAt.map { (monotonicSeconds() - $0) * 1000 }
         waitingFor = nil
+      }
+      if diagrams.holdsRenderer, !slices.isEmpty {
+        // After this frame's write: the web view's making waits for the main queue.
+        DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.diagrams.holdsRenderer = false } }
       }
       if diagramsShownMs == nil, !slices.isEmpty, page.showsDrawnDiagrams, let startTime {
         diagramsShownMs = (Date().timeIntervalSince1970 - startTime) * 1000

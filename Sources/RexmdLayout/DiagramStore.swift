@@ -118,8 +118,26 @@ import Foundation
     }
   }
 
+  /// While set, no renderer is made: diagrams to draw wait, and one `prepare(sources:)` asked for is made once it is
+  /// cleared; reading from disk goes on. Making the web view takes tens of milliseconds of the main thread, so the
+  /// viewer holds it until its first paint, which it would otherwise delay.
+  public var holdsRenderer = false {
+    didSet {
+      guard oldValue, !holdsRenderer else { return }
+      if wantsRenderer { startRenderer() }
+      renderNext()
+    }
+  }
+  /// Set when `prepare(sources:)` wanted a renderer while `holdsRenderer` was set.
+  private var wantsRenderer = false
+
   /// Makes the renderer if none is kept, to be let go `idleRelease` from now unless it draws something first.
   private func startRenderer() {
+    guard !holdsRenderer else {
+      wantsRenderer = true
+      return
+    }
+    wantsRenderer = false
     guard renderer == nil, !isUnavailable else { return }
     renderer = makeRenderer()
     if renderer == nil { isUnavailable = true } else { renderersMade += 1 }
@@ -231,8 +249,10 @@ import Foundation
       scheduleRelease()
       return
     }
-    queued.removeFirst()
     if renderer.map({ !$0.isUsable }) ?? false { renderer = nil }
+    // Held: it waits, first in the queue.
+    if holdsRenderer && renderer == nil && !isUnavailable { return }
+    queued.removeFirst()
     if renderer == nil && !isUnavailable {
       renderer = makeRenderer()
       if renderer == nil { isUnavailable = true } else { renderersMade += 1 }

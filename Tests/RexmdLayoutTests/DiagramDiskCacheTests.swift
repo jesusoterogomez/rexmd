@@ -227,6 +227,35 @@ private func key(_ source: String, theme: Theme = .fallbackDark, scale: CGFloat 
     #expect(DiagramDiskCache(directory: directory, salt: { "lib" }).loadNow(key("graph TD", scale: 6)) == nil)
   }
 
+  @Test func aHeldStoreMakesNoRendererUntilLetGoButStillReadsFromDisk() async {
+    let directory = cacheDirectory()
+    var made = 0
+    let first = DiagramStore(disk: DiagramDiskCache(directory: directory, salt: { "lib" })) { DiskTestRenderer() }
+    await OnceWaiter.wait { resume in first.request(key("graph TD"), owner: nil) { resume() } }
+    first.disk?.waitUntilIdle()
+    let store = DiagramStore(disk: DiagramDiskCache(directory: directory, salt: { "lib" })) {
+      made += 1
+      return DiskTestRenderer()
+    }
+    store.holdsRenderer = true
+    // On disk: read while held.
+    await OnceWaiter.wait { resume in store.request(key("graph TD"), owner: nil) { resume() } }
+    #expect(store.result(for: key("graph TD")) != nil && made == 0)
+    // Not on disk: neither prepared nor drawn while held.
+    var drawn = false
+    store.request(key("graph LR"), owner: nil) { drawn = true }
+    await OnceWaiter.wait { resume in store.prepare(sources: ["graph LR"]) { resume() } }
+    store.disk?.waitUntilIdle()
+    await OnceWaiter.wait { resume in DispatchQueue.main.async { resume() } }
+    #expect(made == 0 && !drawn && !store.hasRenderer)
+    // Let go: one renderer, which draws what waited.
+    await OnceWaiter.wait { resume in
+      store.request(key("graph LR"), owner: nil) { resume() }
+      store.holdsRenderer = false
+    }
+    #expect(made == 1 && drawn)
+  }
+
   @Test func aDocumentWhoseDiagramsAreNotOnDiskStartsTheRendererAtOnce() async {
     let directory = cacheDirectory()
     var made = 0
