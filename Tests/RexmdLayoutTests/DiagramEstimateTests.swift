@@ -146,8 +146,7 @@ private let samples: [String] = [
   /// The estimate against the vendored Mermaid's own drawing, for every kind in `samples`: within a third.
   @Test(.enabled(if: CGSessionCopyCurrentDictionary() != nil, "needs a window server"))
   func theEstimateIsCloseToWhatMermaidDraws() async throws {
-    let library = try #require(MermaidLibrary.locate(in: MermaidLibrary.candidates(executable: nil)))
-    let renderer = WebDiagramRenderer(library: library)
+    let renderer = WebDiagramRenderer(library: vendoredMermaid)
     for source in samples {
       var outcome: DiagramResult?
       await OnceWaiter.wait { resume in

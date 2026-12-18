@@ -11,6 +11,13 @@ let fixturesDirectory = URL(fileURLWithPath: #filePath)
   .deletingLastPathComponent()
   .appendingPathComponent("Fixtures")
 
+/// The repository's vendored `mermaid.min.js`, which the binary itself never looks for.
+let vendoredMermaid = URL(fileURLWithPath: #filePath)
+  .deletingLastPathComponent()
+  .deletingLastPathComponent()
+  .deletingLastPathComponent()
+  .appendingPathComponent("Sources/RexmdLayout/Resources/mermaid.min.js")
+
 /// The URL of `Tests/Fixtures/<name>`.
 func fixture(_ name: String) -> URL {
   fixturesDirectory.appendingPathComponent(name)

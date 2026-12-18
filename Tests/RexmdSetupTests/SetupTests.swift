@@ -133,10 +133,24 @@ private struct Sandbox {
     if rex { manager.createFile(atPath: self.rex.path, contents: Data(), attributes: [.posixPermissions: 0o755]) }
   }
 
-  func installer(_ launchServices: RecordingLaunchServices) -> Installer {
+  func installer(_ launchServices: RecordingLaunchServices, executable: URL? = nil) -> Installer {
     Installer(
-      paths: paths, launchServices: launchServices, rexmdExecutable: rexmd,
+      paths: paths, launchServices: launchServices, rexmdExecutable: executable ?? rexmd,
       searchPath: "/nonexistent:\(pathDirectory.path)")
+  }
+
+  /// Homebrew's layout around `bin`, which stands for the keg's libexec: prefix/bin/rexmd links to the keg's
+  /// bin/rexmd, which links to the rexmd beside the handler app. Returns the first link.
+  func linkLikeHomebrew() throws -> URL {
+    let manager = FileManager.default
+    for dir in ["keg/bin", "prefix/bin"] {
+      try manager.createDirectory(at: root.appendingPathComponent(dir), withIntermediateDirectories: true)
+    }
+    try manager.createSymbolicLink(
+      atPath: root.appendingPathComponent("keg/bin/rexmd").path, withDestinationPath: "../../bin/rexmd")
+    let linked = root.appendingPathComponent("prefix/bin/rexmd")
+    try manager.createSymbolicLink(atPath: linked.path, withDestinationPath: "../../keg/bin/rexmd")
+    return linked
   }
 
   func writeMdViewerConfig(previous: String) throws {
@@ -194,6 +208,21 @@ private let mdViewerURL = URL(fileURLWithPath: "/opt/homebrew/md-viewer.app")
   let config = try #require(try Config.load(from: box.paths.configFile))
   #expect(config.previousHandler == cursorID)
   #expect(ls.defaultsSet.count == 2)
+}
+
+@Test func setupFindsTheHandlerAppBesideTheRealRexmdAndRecordsTheLinkRun() throws {
+  let box = try Sandbox()
+  defer { box.remove() }
+  let linked = try box.linkLikeHomebrew()
+  let ls = RecordingLaunchServices(apps: [cursorID: cursorURL], markdownDefault: cursorID)
+  ls.registeredBundleID = HandlerIdentity.bundleID
+
+  _ = try box.installer(ls, executable: linked).setup()
+
+  #expect(ls.registered == [box.paths.handlerApp])
+  // The link the user ran, which an upgrade keeps, not the versioned path it resolves to.
+  let config = try #require(try Config.load(from: box.paths.configFile))
+  #expect(config.rexmdPath == linked.path)
 }
 
 @Test func setupWithoutHandlerAppChangesNothing() throws {
@@ -302,6 +331,25 @@ private let mdViewerURL = URL(fileURLWithPath: "/opt/homebrew/md-viewer.app")
   #expect(!ls.changedAnything)
   #expect(!messages.isEmpty)
   #expect(!FileManager.default.fileExists(atPath: box.paths.directory.path))
+}
+
+@Test func uninstallSaysWhereRexmdIsLeft() throws {
+  let box = try Sandbox()
+  defer { box.remove() }
+  let ls = RecordingLaunchServices(apps: [cursorID: cursorURL], markdownDefault: cursorID)
+  let messages = try box.installer(ls).uninstall()
+  #expect(
+    messages.last
+      == "rexmd and rexmd-handler.app are still in \(box.bin.path); delete them to remove rexmd completely.")
+
+  // Installed by Homebrew: a link into a keg in the Cellar.
+  let keg = box.root.appendingPathComponent("Cellar/rexmd/1.0/libexec")
+  try FileManager.default.createDirectory(at: keg, withIntermediateDirectories: true)
+  FileManager.default.createFile(atPath: keg.appendingPathComponent("rexmd").path, contents: Data())
+  let linked = box.root.appendingPathComponent("rexmd")
+  try FileManager.default.createSymbolicLink(atPath: linked.path, withDestinationPath: "Cellar/rexmd/1.0/libexec/rexmd")
+  let brewMessages = try box.installer(ls, executable: linked).uninstall()
+  #expect(brewMessages.last == "rexmd itself is still installed: run \"brew uninstall rexmd\" to remove it completely.")
 }
 
 @Test func uninstallFallsBackToTextEdit() throws {
@@ -414,6 +462,29 @@ private let mdViewerURL = URL(fileURLWithPath: "/opt/homebrew/md-viewer.app")
   let other = Doctor(paths: box.paths, launchServices: ls).checks()[1]
   #expect(other.status == .fail)
   #expect(other.text.contains(otherCopy.path))
+}
+
+@Test func doctorFindsTheFilesInstalledBesideTheRealRexmd() throws {
+  let box = try Sandbox()
+  defer { box.remove() }
+  let linked = try box.linkLikeHomebrew()
+  let app = box.bin.appendingPathComponent("rexmd-handler.app")
+
+  let found = Doctor.bundledHandlerLine(executable: linked)
+  #expect(found == DoctorLine(.ok, "rexmd-handler.app beside rexmd at \(app.path)"))
+
+  try FileManager.default.removeItem(at: app)
+  let missing = Doctor.bundledHandlerLine(executable: linked)
+  #expect(missing.status == .fail)
+  #expect(missing.message.contains(box.bin.path) && missing.message.contains("reinstall rexmd"))
+}
+
+@Test func doctorReportsTheMermaidLibrary() {
+  let library = URL(fileURLWithPath: "/opt/rexmd/rexmd-handler.app/Contents/Resources/mermaid.min.js")
+  #expect(Doctor.mermaidLine(library: library) == DoctorLine(.ok, "Mermaid library at \(library.path)"))
+  let missing = Doctor.mermaidLine(library: nil)
+  #expect(missing.status == .fail)
+  #expect(missing.message.contains("mermaid.min.js") && missing.message.contains("reinstall rexmd"))
 }
 
 @Test func doctorNativeScroll() {

@@ -2,48 +2,6 @@ import AppKit
 import Foundation
 import ImageIO
 
-/// Where the vendored Mermaid library, `mermaid.min.js`, is installed.
-///
-/// It is not compiled into the binary: `scripts/build-app.sh` puts it in the handler app's resources, which the install
-/// copies beside `rexmd` and `rexmd setup` into Application Support. A development build finds the repository's copy.
-enum MermaidLibrary {
-  static let fileName = "mermaid.min.js"
-  /// This source file, in the repository the binary was built from.
-  private static let thisFile = #filePath
-
-  /// The places looked in, in order: the handler app beside the running executable, the handler app `rexmd setup`
-  /// installed, and the repository this file was built from.
-  static func candidates(
-    executable: URL? = Bundle.main.executableURL, home: URL = FileManager.default.homeDirectoryForCurrentUser,
-    sourceFile: String = thisFile
-  ) -> [URL] {
-    let resources = "rexmd-handler.app/Contents/Resources/" + fileName
-    var places: [URL] = []
-    if let executable {
-      places.append(executable.resolvingSymlinksInPath().deletingLastPathComponent().appendingPathComponent(resources))
-    }
-    places.append(home.appendingPathComponent("Library/Application Support/rexmd/" + resources))
-    places.append(
-      URL(fileURLWithPath: sourceFile).deletingLastPathComponent().appendingPathComponent("Resources/" + fileName))
-    return places
-  }
-
-  /// The first readable file among `candidates`, without reading it.
-  static func locate(in candidates: [URL] = candidates()) -> URL? {
-    candidates.first { FileManager.default.isReadableFile(atPath: $0.path) }
-  }
-
-  /// What tells one copy of the library from another without reading it: its size and modification time, which a new
-  /// version changes. Nil when `library` cannot be read.
-  static func stamp(of library: URL) -> String? {
-    guard FileManager.default.isReadableFile(atPath: library.path),
-      let attributes = try? FileManager.default.attributesOfItem(atPath: library.path),
-      let size = attributes[.size] as? NSNumber, let modified = attributes[.modificationDate] as? Date
-    else { return nil }
-    return "mermaid \(size.int64Value) \(modified.timeIntervalSince1970)"
-  }
-}
-
 /// Draws Mermaid diagrams with the vendored library in an offscreen `WKWebView`.
 ///
 /// WebKit is not linked: it is loaded with `dlopen` when the first renderer is made, and the web view is driven through

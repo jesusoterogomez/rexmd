@@ -48,11 +48,11 @@ public struct Installer {
   /// again refreshes the app and the paths and keeps the recorded handler. Returns the lines to print.
   public func setup() throws -> [String] {
     let manager = FileManager.default
-    let builtApp = rexmdExecutable.deletingLastPathComponent().appendingPathComponent(SupportPaths.handlerAppName)
+    let builtApp = SupportPaths.bundledHandlerApp(besideExecutable: rexmdExecutable)
     guard manager.fileExists(atPath: builtApp.appendingPathComponent("Contents/Info.plist").path) else {
       throw SetupError(
         "\(SupportPaths.handlerAppName) not found beside rexmd in \(builtApp.deletingLastPathComponent().path): "
-          + "build it with scripts/build-app.sh (scripts/install.sh does both) and run setup again")
+          + "reinstall rexmd (from a checkout, scripts/install.sh builds both) and run setup again")
     }
     guard let rexPath = findExecutable(named: "rex", searchPath: searchPath) else {
       throw SetupError("rex not found on PATH: run \"rexmd setup\" from a Rex pane")
@@ -164,10 +164,15 @@ public struct Installer {
             + "Delete the lines from \"-- >>> rexmd\" through \"-- <<< rexmd <<<\" by hand.")
       }
     }
-    let installDirectory = rexmdExecutable.deletingLastPathComponent().path
-    messages.append(
-      "rexmd and \(SupportPaths.handlerAppName) are still in \(installDirectory); "
-        + "delete them to remove rexmd completely.")
+    // Homebrew keeps the files in a keg under its Cellar, which `brew uninstall` removes with the links into it.
+    let realDirectory = rexmdExecutable.resolvingSymlinksInPath().deletingLastPathComponent()
+    if realDirectory.pathComponents.contains("Cellar") {
+      messages.append("rexmd itself is still installed: run \"brew uninstall rexmd\" to remove it completely.")
+    } else {
+      messages.append(
+        "rexmd and \(SupportPaths.handlerAppName) are still in \(realDirectory.path); "
+          + "delete them to remove rexmd completely.")
+    }
     return messages
   }
 }

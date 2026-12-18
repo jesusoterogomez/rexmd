@@ -103,6 +103,29 @@ public struct Doctor {
         + "(key block in \(file.path))")
   }
 
+  /// The handler app `rexmd setup` copies, beside the real `executable` (symlinks resolved).
+  public static func bundledHandlerLine(executable: URL) -> DoctorLine {
+    let app = SupportPaths.bundledHandlerApp(besideExecutable: executable)
+    guard FileManager.default.fileExists(atPath: app.appendingPathComponent("Contents/Info.plist").path) else {
+      return DoctorLine(
+        .fail,
+        "\(SupportPaths.handlerAppName) missing beside rexmd in \(app.deletingLastPathComponent().path): "
+          + "reinstall rexmd")
+    }
+    return DoctorLine(.ok, "\(SupportPaths.handlerAppName) beside rexmd at \(app.path)")
+  }
+
+  /// The Mermaid library diagrams are drawn with, as the viewer finds it; nil when it found none.
+  public static func mermaidLine(library: URL?) -> DoctorLine {
+    guard let library else {
+      return DoctorLine(
+        .fail,
+        "Mermaid library (mermaid.min.js) not found beside rexmd or in the installed handler app, so diagrams show "
+          + "as code: reinstall rexmd")
+    }
+    return DoctorLine(.ok, "Mermaid library at \(library.path)")
+  }
+
   func handlerAppLine() -> DoctorLine {
     let plist = paths.handlerApp.appendingPathComponent("Contents/Info.plist")
     guard FileManager.default.fileExists(atPath: plist.path) else {

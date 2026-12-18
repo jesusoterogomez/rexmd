@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import RexmdLayout
 import RexmdSetup
 import RexmdViewer
 
@@ -66,7 +67,11 @@ func runInstallStep(_ step: () throws -> [String]) -> Never {
 @MainActor func runDoctor() -> Never {
   let rexConfigFile = RexKeyBlock.configFile(
     home: FileManager.default.homeDirectoryForCurrentUser, environment: ProcessInfo.processInfo.environment)
-  var lines = Doctor(paths: .current, launchServices: SystemLaunchServices(), rexConfigFile: rexConfigFile).checks()
+  // The files installed with this rexmd, found as setup and the viewer find them, then the installation itself.
+  var lines = [
+    Doctor.bundledHandlerLine(executable: ownExecutable()), Doctor.mermaidLine(library: MermaidLibrary.installed()),
+  ]
+  lines += Doctor(paths: .current, launchServices: SystemLaunchServices(), rexConfigFile: rexConfigFile).checks()
   // Ends a pause of Rex's sidebar swipe that a rexmd no longer running left behind, then reports the guard.
   let environment = ProcessInfo.processInfo.environment
   let recovered = SwipeGuardStore.system(environment: environment, log: { _ in }).perform(.recover)

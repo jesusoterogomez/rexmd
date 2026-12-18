@@ -21,6 +21,14 @@ public struct SupportPaths: Sendable {
   public var configFile: URL { directory.appendingPathComponent("config.json") }
   /// The installed handler app, the one registered with macOS.
   public var handlerApp: URL { directory.appendingPathComponent(Self.handlerAppName, isDirectory: true) }
+  /// The handler app installed with rexmd, the one `rexmd setup` copies into `directory`: beside the real
+  /// `executable`, its symlinks resolved. Homebrew links bin/rexmd to the keg's libexec/rexmd, which has the app beside
+  /// it; an install into ~/.local/bin has the binary and the app side by side.
+  public static func bundledHandlerApp(besideExecutable executable: URL) -> URL {
+    executable.resolvingSymlinksInPath().deletingLastPathComponent()
+      .appendingPathComponent(handlerAppName, isDirectory: true)
+  }
+
   /// The viewer's and the handler's error log.
   public var log: URL { directory.appendingPathComponent("viewer.log") }
 

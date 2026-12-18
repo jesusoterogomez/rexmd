@@ -393,19 +393,38 @@ private let flowchart = """
     #expect(made == 1 && store.renderersMade == 0)
   }
 
-  @Test func theLibraryIsLookedForBesideTheExecutableThenInstalledThenInTheRepository() throws {
+  @Test func theLibraryIsLookedForBesideTheExecutableThenInstalled() throws {
     let places = MermaidLibrary.candidates(
-      executable: URL(fileURLWithPath: "/opt/bin/rexmd"), home: URL(fileURLWithPath: "/Users/someone"),
-      sourceFile: "/src/rexmd/Sources/RexmdLayout/MermaidRenderer.swift")
+      executable: URL(fileURLWithPath: "/opt/bin/rexmd"), home: URL(fileURLWithPath: "/Users/someone"))
     #expect(
       places.map(\.path) == [
         "/opt/bin/rexmd-handler.app/Contents/Resources/mermaid.min.js",
         "/Users/someone/Library/Application Support/rexmd/rexmd-handler.app/Contents/Resources/mermaid.min.js",
-        "/src/rexmd/Sources/RexmdLayout/Resources/mermaid.min.js",
       ])
     #expect(MermaidLibrary.locate(in: places) == nil)
-    // A development build finds the repository's copy.
-    #expect(MermaidLibrary.locate(in: MermaidLibrary.candidates(executable: nil)) != nil)
+    #expect(MermaidLibrary.candidates(executable: nil, home: URL(fileURLWithPath: "/Users/someone")).count == 1)
+  }
+
+  @Test func theLibraryIsFoundBesideTheRealExecutableThroughSymlinks() throws {
+    // Homebrew's layout: prefix/bin/rexmd links to the keg's bin/rexmd, which links to libexec/rexmd beside the app.
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("rexmd-mermaid-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let keg = root.appendingPathComponent("Cellar/rexmd/1.0")
+    let resources = keg.appendingPathComponent("libexec/rexmd-handler.app/Contents/Resources")
+    for directory in [resources, keg.appendingPathComponent("bin"), root.appendingPathComponent("bin")] {
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+    FileManager.default.createFile(atPath: keg.appendingPathComponent("libexec/rexmd").path, contents: Data())
+    let library = resources.appendingPathComponent("mermaid.min.js")
+    try Data("mermaid".utf8).write(to: library)
+    try FileManager.default.createSymbolicLink(
+      atPath: keg.appendingPathComponent("bin/rexmd").path, withDestinationPath: "../libexec/rexmd")
+    let linked = root.appendingPathComponent("bin/rexmd")
+    try FileManager.default.createSymbolicLink(atPath: linked.path, withDestinationPath: "../Cellar/rexmd/1.0/bin/rexmd")
+
+    let found = MermaidLibrary.locate(
+      in: MermaidLibrary.candidates(executable: linked, home: root.appendingPathComponent("home")))
+    #expect(found?.resolvingSymlinksInPath().path == library.resolvingSymlinksInPath().path)
   }
 
   @Test func aDiagramThatFailsLeavesTheCodeWithItsErrorOnOneLine() async {
@@ -491,8 +510,7 @@ private let flowchart = """
   /// the image for a look.
   @Test(.enabled(if: CGSessionCopyCurrentDictionary() != nil, "needs a window server"), .timeLimit(.minutes(1)))
   func theVendoredLibraryDrawsADiagramAndReportsAnError() async throws {
-    let library = try #require(MermaidLibrary.locate(in: MermaidLibrary.candidates(executable: nil)))
-    let renderer = WebDiagramRenderer(library: library)
+    let renderer = WebDiagramRenderer(library: vendoredMermaid)
     let theme = Theme.fallbackDark
     func render(_ source: String) async -> DiagramResult? {
       var outcome: DiagramResult?
