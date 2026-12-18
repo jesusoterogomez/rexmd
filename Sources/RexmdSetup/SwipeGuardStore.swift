@@ -284,28 +284,44 @@ final class RexSidebarSwipeRunner: Sendable {
 /// `rexmd swipe-watchdog`: a small process, detached from the pane, that ends a pause its owner can no longer end (a
 /// pane killed outright, a viewer frozen). One runs at a time, held by `swipe-watchdog.lock`. It wakes once every
 /// `SwipeGuardTiming.watchdogSeconds`; when the owner is gone or its lease has run out it turns the swipe back on,
-/// deletes the record and exits. It exits as soon as there is no record, and also when Rex cannot be reached, leaving
-/// the record for the next viewer to start, or `rexmd doctor`.
+/// deletes the record and exits. It exits as soon as there is no record. When Rex has quit with the swipe off, it stays,
+/// only looking every few seconds whether Rex runs again (never launching it), and switches once Rex is back
+/// (`SwipeWatchdogPlan`). When Rex runs but cannot be reached, or after a day without Rex, it exits and leaves the record
+/// for the next viewer to start, or `rexmd doctor`.
 public enum SwipeWatchdog {
   /// The hidden subcommand that runs it.
   public static let command = "swipe-watchdog"
 
-  /// The loop: `sleep` waits that many seconds; `beforeExit` runs, with the store's lock still held, once the
+  /// The loop: `isRexRunning` tells whether Rex.app runs, `now` is seconds since 1970, `sleep` waits that many
+  /// seconds; `beforeExit` runs, with the store's lock still held, once the
   /// watchdog has decided to stop, so it can let go of its own lock before a viewer could look for it. Returns the
   /// last result.
   @discardableResult
   public static func run(
-    store: SwipeGuardStore, interval: Double = SwipeGuardTiming.watchdogSeconds, sleep: (Double) -> Void,
-    beforeExit: () -> Void
+    store: SwipeGuardStore, interval: Double = SwipeGuardTiming.watchdogSeconds, isRexRunning: () -> Bool,
+    now: () -> Double, sleep: (Double) -> Void, beforeExit: () -> Void
   ) -> SwipeGuardResult {
+    var plan = SwipeWatchdogPlan(interval: interval)
     while true {
-      var stops = false
+      var next = SwipeWatchdogPlan.Next.stop
       let result = store.perform(.recover) { result in
-        stops = result.after == nil || !result.applied
-        if stops { beforeExit() }
+        next = plan.next(after: result, rexIsRunning: isRexRunning(), now: now())
+        if next == .stop { beforeExit() }
       }
-      if stops { return result }
-      sleep(interval)
+      switch next {
+      case .stop:
+        return result
+      case .check(let seconds):
+        sleep(seconds)
+      case .waitForRex:
+        // Only looks whether Rex runs: no switch, nothing that could launch it. Past the wait's end, the next
+        // `recover` fails as Rex is still gone, and the plan stops.
+        while !isRexRunning(), !plan.hasWaitedLongEnough(now: now()) { sleep(SwipeGuardTiming.rexPollSeconds) }
+        if isRexRunning() {
+          plan.rexCameBack(now: now())
+          sleep(SwipeGuardTiming.rexSettleSeconds)
+        }
+      }
     }
   }
 
@@ -319,7 +335,9 @@ public enum SwipeWatchdog {
     }
     let store = SwipeGuardStore.system(paths: paths, environment: environment, log: log)
     guard let lock = store.takeWatchdogLock() else { return 0 }
-    let result = run(store: store, sleep: { Thread.sleep(forTimeInterval: $0) }, beforeExit: { close(lock) })
+    let result = run(
+      store: store, isRexRunning: rexIsRunning, now: { Date().timeIntervalSince1970 },
+      sleep: { Thread.sleep(forTimeInterval: $0) }, beforeExit: { close(lock) })
     if !result.applied {
       log("Rex's sidebar swipe is still off; the next rexmd to start, or rexmd doctor, turns it back on")
     }

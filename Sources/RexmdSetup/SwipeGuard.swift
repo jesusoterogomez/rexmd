@@ -51,6 +51,16 @@ public enum SwipeGuardTiming {
   public static let renewSeconds = 1.0
   /// How often the watchdog looks at the record.
   public static let watchdogSeconds = 1.0
+  /// How often a watchdog waiting for Rex to be opened again looks whether it runs.
+  public static let rexPollSeconds = 3.0
+  /// How long it then gives Rex to start before switching.
+  public static let rexSettleSeconds = 2.0
+  /// How long it keeps trying, from when Rex is back, before leaving the record for the next start or doctor.
+  public static let rexReconnectSeconds = 30.0
+  /// The longest backoff between those tries.
+  public static let rexRetryMaxSeconds = 8.0
+  /// How long it waits for Rex at most.
+  public static let rexWaitSeconds = 24 * 3600.0
 }
 
 /// Whether the guard runs: on unless `REXMD_SWIPE_GUARD` is `0`, `off`, `false` or `no`.
@@ -144,6 +154,66 @@ public func swipeGuardStep(
     return ownerGone || !leaseHolds(held, now: now) ? restore : nothing
   case .release:
     return held == nil ? dropStale : restore
+  }
+}
+
+/// What the watchdog does after each look at the record (`SwipeWatchdog.run`), at `now`, seconds since 1970.
+///
+/// While a pause is held it looks again every `interval`. A pause that could not be ended because Rex is not running is
+/// waited out: the watchdog looks whether Rex runs every `rexPollSeconds`, for up to `rexWaitSeconds`. Once Rex is back
+/// it is given `rexSettleSeconds`, then tried with a growing backoff for up to `rexReconnectSeconds`. A switch that
+/// fails while Rex runs and was never missed stops it at once, as does giving up: the record stays for the next viewer to
+/// start, or `rexmd doctor`.
+public struct SwipeWatchdogPlan: Equatable, Sendable {
+  public enum Next: Equatable, Sendable {
+    case stop
+    /// Look again after that many seconds.
+    case check(Double)
+    /// Wait until Rex runs, or until the wait is over.
+    case waitForRex
+  }
+
+  let interval: Double
+  /// When the watchdog found Rex gone with a pause to end; nil while it has not missed Rex.
+  private(set) var rexGoneSince: Double?
+  /// When it saw Rex again after that, and the tries made since.
+  private(set) var rexBackSince: Double?
+  private(set) var retries = 0
+
+  public init(interval: Double = SwipeGuardTiming.watchdogSeconds) { self.interval = interval }
+
+  /// What to do after `result`, one look at the record, with Rex running or not.
+  public mutating func next(after result: SwipeGuardResult, rexIsRunning: Bool, now: Double) -> Next {
+    guard result.after != nil else { return .stop }
+    if result.applied {
+      self = SwipeWatchdogPlan(interval: interval)
+      return .check(interval)
+    }
+    guard rexIsRunning else {
+      rexBackSince = nil
+      retries = 0
+      let since = rexGoneSince ?? now
+      rexGoneSince = since
+      return now - since >= SwipeGuardTiming.rexWaitSeconds ? .stop : .waitForRex
+    }
+    guard rexGoneSince != nil else { return .stop }
+    let back = rexBackSince ?? now
+    rexBackSince = back
+    guard now - back < SwipeGuardTiming.rexReconnectSeconds else { return .stop }
+    let delay = min(Double(1 << min(retries, 16)), SwipeGuardTiming.rexRetryMaxSeconds)
+    retries += 1
+    return .check(delay)
+  }
+
+  /// Whether the wait for Rex is over at `now`.
+  public func hasWaitedLongEnough(now: Double) -> Bool {
+    rexGoneSince.map { now - $0 >= SwipeGuardTiming.rexWaitSeconds } ?? true
+  }
+
+  /// Rex runs again: its tries count from `now`.
+  public mutating func rexCameBack(now: Double) {
+    rexBackSince = now
+    retries = 0
   }
 }
 

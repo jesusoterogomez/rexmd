@@ -283,6 +283,10 @@ private final class FakeRex: @unchecked Sendable {
   private var _stored: String?
   private var _calls: [SwipeSwitch] = []
   var succeeds = true
+  /// Whether Rex.app is running. While it is not, a switch fails without reaching it, as `RexSidebarSwipeRunner`'s
+  /// does: it never launches Rex. Those attempts are counted apart.
+  var running = true
+  private(set) var attemptsWhileAway = 0
   var now = 1000.0
   var alive: Set<Int32> = [me, other]
 
@@ -293,10 +297,32 @@ private final class FakeRex: @unchecked Sendable {
 
   func apply(_ change: SwipeSwitch) -> Bool {
     lock.withLock {
+      guard running else {
+        attemptsWhileAway += 1
+        return false
+      }
       _calls.append(change)
       if succeeds { _stored = change.value.rawValue }
       return succeeds
     }
+  }
+
+  /// The watchdog over this Rex, as process 300; `sleep` advances the clock, after `onSleep`.
+  @discardableResult
+  func watchdog(
+    _ directory: URL, sleeps: inout [Double], exited: inout Bool, onSleep: (Double) -> Void = { _ in }
+  ) -> SwipeGuardResult {
+    var slept: [Double] = [], didExit = false
+    let result = SwipeWatchdog.run(
+      store: store(directory, pid: 300), isRexRunning: { self.running }, now: { self.now },
+      sleep: { seconds in
+        slept.append(seconds)
+        self.now += seconds
+        onSleep(self.now)
+      }, beforeExit: { didExit = true })
+    sleeps = slept
+    exited = didExit
+    return result
   }
 
   func store(_ directory: URL, pid: Int32) -> SwipeGuardStore {
@@ -353,10 +379,9 @@ private func temporaryDirectory() throws -> URL {
   let directory = try temporaryDirectory()
   defer { try? FileManager.default.removeItem(at: directory) }
   let rex = FakeRex(stored: "swipe")
-  var sleeps = 0, exited = false
-  _ = SwipeWatchdog.run(
-    store: rex.store(directory, pid: 300), sleep: { _ in sleeps += 1 }, beforeExit: { exited = true })
-  #expect(sleeps == 0 && exited && rex.calls.isEmpty)
+  var sleeps: [Double] = [], exited = false
+  rex.watchdog(directory, sleeps: &sleeps, exited: &exited)
+  #expect(sleeps.isEmpty && exited && rex.calls.isEmpty)
 }
 
 @Test func theWatchdogRestoresWhenTheLeaseRunsOut() throws {
@@ -365,15 +390,10 @@ private func temporaryDirectory() throws -> URL {
   let rex = FakeRex(stored: "swipe")
   _ = rex.store(directory, pid: me).perform(.enter)
   // The owner is alive but stopped renewing (its pane is frozen, say): one wake a second until the lease is out.
-  var sleeps = 0
-  let result = SwipeWatchdog.run(
-    store: rex.store(directory, pid: 300),
-    sleep: { seconds in
-      sleeps += 1
-      rex.now += seconds
-    }, beforeExit: {})
-  #expect(sleeps == 4)
-  #expect(rex.calls == [.pause, .restore] && result.applied)
+  var sleeps: [Double] = [], exited = false
+  let result = rex.watchdog(directory, sleeps: &sleeps, exited: &exited)
+  #expect(sleeps == [1, 1, 1, 1])
+  #expect(rex.calls == [.pause, .restore] && result.applied && exited)
   #expect(rex.store(directory, pid: me).read() == nil)
 }
 
@@ -383,35 +403,129 @@ private func temporaryDirectory() throws -> URL {
   let rex = FakeRex(stored: "swipe")
   let pane = rex.store(directory, pid: me)
   _ = pane.perform(.enter)
-  var sleeps = 0
-  _ = SwipeWatchdog.run(
-    store: rex.store(directory, pid: 300),
-    sleep: { seconds in
-      sleeps += 1
-      rex.now += seconds
-      // The pane renews each second for ten seconds, then the pointer leaves it.
-      _ = pane.perform(sleeps < 10 ? .enter : .leave)
-    }, beforeExit: {})
-  #expect(sleeps == 10)
+  var sleeps: [Double] = [], exited = false, wakes = 0
+  rex.watchdog(directory, sleeps: &sleeps, exited: &exited) { _ in
+    wakes += 1
+    // The pane renews each second for ten seconds, then the pointer leaves it.
+    _ = pane.perform(wakes < 10 ? .enter : .leave)
+  }
+  #expect(sleeps.count == 10)
   #expect(rex.calls == [.pause, .restore])
 }
 
-@Test func theWatchdogRestoresForADeadOwnerAndKeepsTheRecordWhenRexIsGone() throws {
+@Test func theWatchdogStopsWhenRexRunsButCannotBeReached() throws {
   let directory = try temporaryDirectory()
   defer { try? FileManager.default.removeItem(at: directory) }
   let rex = FakeRex(stored: "swipe")
   _ = rex.store(directory, pid: me).perform(.enter)
   rex.alive = []
   rex.succeeds = false
-  var sleeps = 0, exited = false
-  let failed = SwipeWatchdog.run(
-    store: rex.store(directory, pid: 300), sleep: { _ in sleeps += 1 }, beforeExit: { exited = true })
-  #expect(sleeps == 0 && exited && !failed.applied)
+  var sleeps: [Double] = [], exited = false
+  let failed = rex.watchdog(directory, sleeps: &sleeps, exited: &exited)
+  #expect(sleeps.isEmpty && exited && !failed.applied)
   #expect(rex.store(directory, pid: 300).read() != nil)
   // The next start (or doctor) restores it once Rex answers.
   rex.succeeds = true
   _ = rex.store(directory, pid: 400).perform(.recover)
   #expect(rex.stored == "swipe" && rex.store(directory, pid: 400).read() == nil)
+}
+
+/// A pause whose owner died with Rex: Rex quit while a pane had the swipe off.
+private func pauseLeftByAQuitRex(_ directory: URL) -> FakeRex {
+  let rex = FakeRex(stored: "swipe")
+  _ = rex.store(directory, pid: me).perform(.enter)
+  rex.alive = []
+  rex.running = false
+  return rex
+}
+
+@Test func theWatchdogWaitsForRexToComeBackThenRestores() throws {
+  let directory = try temporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let rex = pauseLeftByAQuitRex(directory)
+  var sleeps: [Double] = [], exited = false
+  // Rex is opened again a minute later.
+  let result = rex.watchdog(directory, sleeps: &sleeps, exited: &exited) { now in
+    if now >= 1060 { rex.running = true }
+  }
+  #expect(result.applied && exited)
+  #expect(rex.calls == [.pause, .restore] && rex.stored == "swipe")
+  #expect(rex.store(directory, pid: me).read() == nil)
+  // Only the first try met Rex gone: while waiting it only looks, every few seconds, whether Rex runs.
+  #expect(rex.attemptsWhileAway == 1)
+  let poll = SwipeGuardTiming.rexPollSeconds
+  #expect(poll >= 2 && poll <= 5)
+  #expect(sleeps.dropLast().allSatisfy { $0 == poll })
+  // Rex gets a moment to start before the switch.
+  #expect(sleeps.last == SwipeGuardTiming.rexSettleSeconds)
+}
+
+@Test func theWatchdogRetriesWithBackoffWhileRexStarts() throws {
+  let directory = try temporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let rex = pauseLeftByAQuitRex(directory)
+  rex.succeeds = false
+  var sleeps: [Double] = [], exited = false
+  // Rex is back at 1060 and answers from 1068 on.
+  let result = rex.watchdog(directory, sleeps: &sleeps, exited: &exited) { now in
+    if now >= 1060 { rex.running = true }
+    if now >= 1068 { rex.succeeds = true }
+  }
+  #expect(result.applied && exited && rex.stored == "swipe")
+  #expect(Array(sleeps.suffix(4)) == [SwipeGuardTiming.rexSettleSeconds, 1, 2, 4])
+}
+
+@Test func theWatchdogGivesUpThirtySecondsAfterRexCameBack() throws {
+  let directory = try temporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let rex = pauseLeftByAQuitRex(directory)
+  rex.succeeds = false
+  var sleeps: [Double] = [], exited = false
+  let result = rex.watchdog(directory, sleeps: &sleeps, exited: &exited) { now in
+    if now >= 1060 { rex.running = true }
+  }
+  #expect(!result.applied && exited)
+  // The record stays for the next start, or doctor.
+  #expect(rex.store(directory, pid: me).read() != nil)
+  #expect(rex.now - 1060 >= SwipeGuardTiming.rexReconnectSeconds)
+  #expect(rex.now - 1060 <= SwipeGuardTiming.rexReconnectSeconds + 8)
+  #expect(sleeps.allSatisfy { $0 <= 8 })
+}
+
+@Test func theWatchdogGivesUpAfterADayWithoutRex() throws {
+  let directory = try temporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let rex = pauseLeftByAQuitRex(directory)
+  var sleeps: [Double] = [], exited = false
+  let result = rex.watchdog(directory, sleeps: &sleeps, exited: &exited)
+  #expect(!result.applied && exited)
+  #expect(rex.store(directory, pid: me).read() != nil)
+  #expect(SwipeGuardTiming.rexWaitSeconds == 24 * 3600)
+  #expect(rex.now - 1000 >= SwipeGuardTiming.rexWaitSeconds)
+  #expect(rex.now - 1000 < SwipeGuardTiming.rexWaitSeconds + SwipeGuardTiming.rexPollSeconds + 1)
+  // Rex is never launched: no switch reaches it while it is gone, and the waiting costs one look a poll.
+  #expect(rex.calls == [.pause])
+  #expect(rex.attemptsWhileAway == 2)
+}
+
+@Test func theWatchdogWatchesAPauseTakenOverWhenRexComesBack() throws {
+  let directory = try temporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let rex = pauseLeftByAQuitRex(directory)
+  let pane = rex.store(directory, pid: other)
+  rex.alive = [other]
+  var sleeps: [Double] = [], exited = false, renewals = 0
+  // Rex is back, and a new pane has the pointer before the watchdog switches: it takes the pause over, renews it for a
+  // while, then the pointer leaves.
+  let result = rex.watchdog(directory, sleeps: &sleeps, exited: &exited) { now in
+    guard now >= 1060 else { return }
+    rex.running = true
+    renewals += 1
+    _ = pane.perform(renewals < 5 ? .enter : .leave)
+  }
+  #expect(exited && result.after == nil)
+  #expect(rex.calls == [.pause, .restore])
+  #expect(rex.stored == "swipe")
 }
 
 @Test func theWatchdogStartsInASessionOfItsOwnAndIsReaped() throws {
