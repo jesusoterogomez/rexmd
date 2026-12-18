@@ -80,11 +80,22 @@ placed there by the terminal's latest report of it, is this pane's from its firs
 for its own gesture and send no ticks for it.
 
 The monitor only listens: it cannot keep an event from Rex. Rex acts on a two-finger sideways swipe first, to show or
-hide its sidebar, so while the pointer is over a rexmd pane the viewer turns that gesture off, and turns it back on when
-the pointer leaves. It only ever switches `swipe` to `off` and back: with Option-Swipe or Off set, it does nothing. The
-pointer is over the pane from the terminal's first mouse report; it has left once the system pointer is outside the
-pane's rectangle, the same test the hover effects use, since the terminal reports nothing when the pointer leaves. The
-switches run on a queue of their own, one at a time, the latest wish winning, so a frame never waits for them.
+hide its sidebar, so the viewer turns that gesture off where a sideways swipe means something to rexmd, and back on
+elsewhere. It only ever switches `swipe` to `off` and back: with Option-Swipe or Off set, it does nothing. The pointer
+is over the pane from the terminal's first mouse report; it has left once the system pointer is outside the pane's
+rectangle, the same test the hover effects use, since the terminal reports nothing when the pointer leaves. Leaving the
+pane, or another app coming to the front, turns the swipe back on at once.
+
+Within the pane the pause is wanted only near a target (`SwipeScope`): a drawn diagram, wide or not, or a code block
+whose widest line overhangs its box, in page coordinates and with a margin of half a text row, so the switch (0.1 to
+0.3 s) is under way before the pointer gets there; or anywhere while the diagram viewer is open, or while a diagram is
+held by the mouse. The page asks only the code boxes near the pointer for their rects (`swipeTargetRects`), and the
+viewer asks again every frame from the system pointer's place, so a page that scrolls, reloads or is laid out again
+under a still pointer counts too. Leaving a target turns the swipe back on only after 0.4 s, so moving to a neighbouring
+target or across a gap doesn't switch twice. A trackpad gesture that begins while the pause is asked for holds it until
+the gesture and its momentum end, then the 0.4 s run from there; a gesture whose end never arrives lets go after 2 s
+without events. The switches run on a queue of their own, one at a time, the latest wish winning, so a frame never waits
+for them.
 
 Rex shows a notice for every action another program asks it for, but not for one run through AppleScript, which Rex
 handles inside the app. So the [key block](usage.md#rex-key-block) defines two actions that queue Rex's
@@ -95,13 +106,17 @@ checks once, with `rex actions`, that init.lua has them; when it doesn't, it fal
 isn't running, since `tell application` would launch it.
 
 Several panes share one record, `~/Library/Application Support/rexmd/swipe-guard.json`: the setting to restore, the
-process that owns the pause, and when it last confirmed the pointer was still over its pane. Changes to it are made
+process that owns the pause, and when it last confirmed the pointer was still over a target. Changes to it are made
 under a lock (`swipe-guard.lock`) and written atomically. Moving from one pane straight to another hands the pause over
 without turning the swipe on in between; only the owner turns it back on. The owner renews its confirmation once a
 second. A pause whose owner has ended, or whose confirmation is more than 3 seconds old, is over: a detached helper
 (`rexmd swipe-watchdog`, one at a time, started in its own session so closing the pane does not end it) checks once a
-second, turns the swipe back on and exits; it also exits when there is no pause left. When Rex cannot be reached, the
-record stays for the next viewer to start, or `rexmd doctor`, to finish.
+second, turns the swipe back on and exits; it also exits when there is no pause left. When Rex has quit with the swipe
+off, the helper stays: every 3 seconds it only asks whether Rex.app runs (`NSRunningApplication`, which runs nothing
+and never launches Rex). Once Rex is back it waits 2 seconds for Rex to start, then switches, retrying after 1, 2, 4
+and 8 seconds for up to 30 seconds, and exits. After a day without Rex, or when Rex runs but can't be reached, the
+record stays for the next viewer to start, or `rexmd doctor`, to finish. "Restore Sidebar Swipe (rexmd)" in Rex's
+command palette turns the swipe back on by hand.
 
 ## Theme and live reload
 

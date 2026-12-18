@@ -119,17 +119,30 @@ that `rexmd setup` adds.
 ### Rex's sidebar swipe pauses over rexmd
 
 Rex shows or hides its sidebar on a two-finger sideways swipe (Settings, Sidebar Swipe Gesture). Rex acts on that swipe
-before rexmd sees it, so it would toggle the sidebar instead of scrolling a wide code block or diagram sideways. While
-the pointer is over a rexmd pane, rexmd turns the sidebar swipe off; when the pointer leaves the pane, when Rex is no
-longer the app in front, or when the viewer quits, it turns it back on. The rest of Rex keeps your setting.
+before rexmd sees it, so it would toggle the sidebar instead of scrolling a wide code block or diagram sideways. So
+rexmd turns the sidebar swipe off while the pointer is over:
 
+- a Mermaid diagram, wide or not;
+- a code block wider than the page, which scrolls sideways;
+- the diagram viewer, anywhere in the pane, while it is open.
+
+Everywhere else in the pane (text, headings, tables, the bar, the find panel) the swipe shows or hides the sidebar as
+usual. rexmd turns it back on when the pointer leaves those places, when it leaves the pane, when Rex is no longer the
+app in front, or when the viewer quits. The rest of Rex keeps your setting.
+
+- It turns it back on about 0.4 seconds after the pointer leaves a diagram or code block, so moving to a neighbouring
+  one doesn't switch it twice. It never does so in the middle of a swipe that started over one: it waits until the
+  swipe, and the scrolling that carries on after it, has ended. Dragging a diagram with the mouse counts as over it.
 - It does this only when the setting is **Swipe**. With **Option-Swipe** or **Off** it changes nothing.
 - The switch goes through two actions in the [Rex key block](#rex-key-block), and Rex shows nothing when it happens.
   Until `rexmd setup` has added them, rexmd switches through Rex's own setting action, and Rex shows a short notice
   each time; `rexmd doctor` says so.
 - If you change the setting yourself while it is paused, your choice stays.
 - If a viewer stops without turning the swipe back on (killed outright, or frozen), a small background helper does it
-  within about 3 seconds. If Rex isn't running then, the next rexmd to start, or `rexmd doctor`, does it.
+  within about 3 seconds. If Rex quit while the swipe was off, the helper waits for you to open Rex again (it never
+  opens Rex itself) and turns the swipe back on a few seconds after Rex starts. After a day without Rex it gives up,
+  and the next rexmd to start, or `rexmd doctor`, does it.
+- To turn the swipe back on by hand, run **Restore Sidebar Swipe (rexmd)** from Rex's command palette.
 - `REXMD_SWIPE_GUARD=0` turns this off for viewers started with it set; the sidebar swipe then works over rexmd panes
   too, and sideways swipes in them toggle the sidebar.
 
@@ -253,7 +266,8 @@ rexmd wrote, and any second rexmd block, is replaced too, leaving one. `rexmd un
   stops reaching rexmd; run `rexmd setup` again.
 - **Sidebar swipe actions:** the block also adds two actions with no key, "Pause Sidebar Swipe (rexmd)" and "Restore
   Sidebar Swipe (rexmd)". The viewer runs them to [pause Rex's sidebar swipe](#rexs-sidebar-swipe-pauses-over-rexmd)
-  over its pane without a notice.
+  over diagrams and sideways-scrolling code blocks without a notice. Both are in Rex's command palette; the second is
+  the way to turn the swipe back on by hand.
 - **Reload:** setup and uninstall run `rex config reload` after changing the block, so the running Rex takes the
   change at once. When that fails they print the command to run by hand.
 - **Check:** `rexmd doctor` reports whether the current block is in `init.lua` (a block from an earlier rexmd, an
@@ -307,8 +321,8 @@ line removes.
   again from a Rex pane.
 - **Cmd-A, Cmd-F or the zoom keys do nothing, or Rex's action, in a rexmd pane.** Check that the key
   block is in Rex's `init.lua`, and run `rexmd setup` again to restore it or bring it up to date.
-- **Rex's sidebar swipe stays off.** Run `rexmd doctor`, with Rex running: it turns the swipe back on when no viewer
-  holds it.
+- **Rex's sidebar swipe stays off.** Run **Restore Sidebar Swipe (rexmd)** from Rex's command palette, or run
+  `rexmd doctor` with Rex running: it turns the swipe back on when no viewer holds it.
 - **A key or click does nothing.** `REXMD_INPUT_TRACE=1 rexmd view FILE` logs everything the viewer receives to
   `~/Library/Application Support/rexmd/input-trace.log`. [Diagnostics](development.md#diagnostics) lists this and the
   other diagnostic settings.
