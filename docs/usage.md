@@ -116,6 +116,21 @@ that `rexmd setup` adds.
   footer; holding Cmd lights up the path and the footer's hint.
 - **Pane divider:** dragging a Rex pane divider re-lays out the page while the divider moves.
 
+### Rex's sidebar swipe pauses over rexmd
+
+Rex shows or hides its sidebar on a two-finger sideways swipe (Settings, Sidebar Swipe Gesture). Rex acts on that swipe
+before rexmd sees it, so it would toggle the sidebar instead of scrolling a wide code block or diagram sideways. While
+the pointer is over a rexmd pane, rexmd turns the sidebar swipe off; when the pointer leaves the pane, when Rex is no
+longer the app in front, or when the viewer quits, it turns it back on. The rest of Rex keeps your setting.
+
+- It does this only when the setting is **Swipe**. With **Option-Swipe** or **Off** it changes nothing.
+- Rex shows a short notice each time the setting changes.
+- If you change the setting yourself while it is paused, your choice stays.
+- If a viewer stops without turning the swipe back on (killed outright, or frozen), a small background helper does it
+  within about 3 seconds. If Rex isn't running then, the next rexmd to start, or `rexmd doctor`, does it.
+- `REXMD_SWIPE_GUARD=0` turns this off for viewers started with it set; the sidebar swipe then works over rexmd panes
+  too, and sideways swipes in them toggle the sidebar.
+
 ## Selecting and copying
 
 Drag over the text to select it. A double-click selects a word, a triple-click selects a paragraph, and a Shift-click
@@ -252,6 +267,8 @@ rexmd doctor
 - **Key block:** the [Rex key block](#rex-key-block) is in Rex's `init.lua`, and `rex keymap` shows Cmd-A and Cmd-F
   bound to it. A failed line says to run `rexmd setup`, or `rex config reload` when the block is there but Rex has not
   read it.
+- **Sidebar swipe:** whether rexmd [pauses Rex's sidebar swipe](#rexs-sidebar-swipe-pauses-over-rexmd), and whether a
+  viewer has it paused now. When a viewer that is no longer running left it off, doctor turns it back on.
 - **Trackpad:** the viewer receives trackpad scroll events. It asks you to scroll on the trackpad for a few seconds;
   this check is skipped when standard input is not a terminal.
 
@@ -267,7 +284,8 @@ rm -rf ~/.local/bin/rexmd ~/.local/bin/rexmd-handler.app
 
 `rexmd uninstall` gives the Markdown default back to the app setup recorded (TextEdit when none was recorded or that app
 is gone), but only while the rexmd handler app is still the default; when another app has become the default, it leaves
-that app in place. It removes `~/Library/Application Support/rexmd/`, which holds the handler app, `config.json` and
+that app in place. It turns Rex's sidebar swipe back on if a viewer has it paused. It removes
+`~/Library/Application Support/rexmd/`, which holds the handler app, `config.json` and
 the logs, and takes the Rex key block out of `init.lua`. It leaves the two files in `~/.local/bin`, which the `rm`
 line removes.
 
@@ -284,6 +302,8 @@ line removes.
   again from a Rex pane.
 - **Cmd-A, Cmd-F or the zoom keys do nothing, or Rex's action, in a rexmd pane.** Check that the key
   block is in Rex's `init.lua`, and run `rexmd setup` again to restore it or bring it up to date.
+- **Rex's sidebar swipe stays off.** Run `rexmd doctor`, with Rex running: it turns the swipe back on when no viewer
+  holds it.
 - **A key or click does nothing.** `REXMD_INPUT_TRACE=1 rexmd view FILE` logs everything the viewer receives to
   `~/Library/Application Support/rexmd/input-trace.log`. [Diagnostics](development.md#diagnostics) lists this and the
   other diagnostic settings.

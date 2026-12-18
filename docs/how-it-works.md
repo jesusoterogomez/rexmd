@@ -79,6 +79,23 @@ The diagram viewer and wide code blocks do not wait for a tick: a gesture made w
 placed there by the terminal's latest report of it, is this pane's from its first event. Rex can take a sideways swipe
 for its own gesture and send no ticks for it.
 
+The monitor only listens: it cannot keep an event from Rex. Rex acts on a two-finger sideways swipe first, to show or
+hide its sidebar, so while the pointer is over a rexmd pane the viewer turns that gesture off through Rex's
+`client.setting.interface.window.sidebar_swipe` action (`rex api call client.perform`), and turns it back on when the
+pointer leaves. The pointer is over the pane from the terminal's first mouse report; it has left once the system
+pointer is outside the pane's rectangle, the same test the hover effects use, since the terminal reports nothing when
+the pointer leaves. The calls run on a queue of their own, one at a time, the latest wish winning, so a frame never
+waits for `rex`.
+
+Several panes share one record, `~/Library/Application Support/rexmd/swipe-guard.json`: the setting to restore, the
+process that owns the pause, and when it last confirmed the pointer was still over its pane. Changes to it are made
+under a lock (`swipe-guard.lock`) and written atomically. Moving from one pane straight to another hands the pause over
+without turning the swipe on in between; only the owner turns it back on. The owner renews its confirmation once a
+second. A pause whose owner has ended, or whose confirmation is more than 3 seconds old, is over: a detached helper
+(`rexmd swipe-watchdog`, one at a time, started in its own session so closing the pane does not end it) checks once a
+second, turns the swipe back on and exits; it also exits when there is no pause left. When Rex cannot be reached, the
+record stays for the next viewer to start, or `rexmd doctor`, to finish.
+
 ## Theme and live reload
 
 - **Theme.** The viewer asks the terminal for its foreground, background and 16 ANSI colours (OSC 10, 11 and 4) when it
