@@ -86,9 +86,8 @@ extension Viewer {
 
   /// The shown page's wide code block at pane position (`x`, `y`) in the page area.
   private func codeBlock(atPaneX x: Int, y: Int) -> (Page, Int)? {
-    guard isShowingPage, let geometry, let page = activePage, y >= geometry.viewTopPx,
-      y < geometry.viewTopPx + geometry.viewHeightPx,
-      let block = page.scrollableCodeBlock(atX: Double(x), y: scroll.offset.rounded() + Double(y - geometry.viewTopPx))
+    guard isShowingPage, let page = activePage, let point = pagePoint(x: x, y: y),
+      let block = page.scrollableCodeBlock(atX: point.x, y: point.y)
     else { return nil }
     return (page, block)
   }

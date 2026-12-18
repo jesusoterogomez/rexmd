@@ -58,8 +58,7 @@ extension Viewer {
   /// a frame.
   func checkBarPointerLeft() {
     guard barPointer.hover != nil, let seen = barPointer.screenLocation else { return }
-    let now = NSEvent.mouseLocation
-    if abs(now.x - seen.x) > 2 || abs(now.y - seen.y) > 2 { barPointer.hover = nil }
+    if !pointerStayed(at: NSEvent.mouseLocation, since: seen) { barPointer.hover = nil }
   }
 
   /// A press on the path's text reveals the file in Finder: with Cmd held or without, since a click

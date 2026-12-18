@@ -490,6 +490,12 @@ import RexmdTerminal
 
   var activePage: Page? { pages[mode.pageIndex] }
 
+  /// The shown page's position under pane position (`x`, `y`); nil outside the page area.
+  func pagePoint(x: Int, y: Int) -> (x: Double, y: Double)? {
+    guard let geometry, y >= geometry.viewTopPx, y < geometry.viewTopPx + geometry.viewHeightPx else { return nil }
+    return (Double(x), scroll.offset.rounded() + Double(y - geometry.viewTopPx))
+  }
+
   /// The page for `mode`, built now when it is not yet.
   private func page(for mode: ViewMode, initialLines: Int? = nil) -> Page {
     if let page = pages[mode.pageIndex] { return page }

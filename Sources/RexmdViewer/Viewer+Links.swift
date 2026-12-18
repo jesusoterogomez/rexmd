@@ -40,9 +40,8 @@ extension Viewer {
 
   /// The link under pane position (`x`, `y`), nil when it is off the page area or not on a link.
   func pageLink(atX x: Int, y: Int) -> PageLink? {
-    guard let geometry, let page = activePage, y >= geometry.viewTopPx, y < geometry.viewTopPx + geometry.viewHeightPx
-    else { return nil }
-    return page.link(atX: Double(x), y: scroll.offset.rounded() + Double(y - geometry.viewTopPx))
+    guard let page = activePage, let point = pagePoint(x: x, y: y) else { return nil }
+    return page.link(atX: point.x, y: point.y)
   }
 
   // MARK: Clicking
@@ -97,14 +96,11 @@ extension Viewer {
       if links.hovered != nil { setHoveredLink(nil) }
       return
     }
-    if let seen = links.screenLocation {
-      let now = NSEvent.mouseLocation
-      if abs(now.x - seen.x) > 2 || abs(now.y - seen.y) > 2 {
-        links.pointer = nil
-        links.screenLocation = nil
-        setHoveredLink(nil)
-        return
-      }
+    if let seen = links.screenLocation, !pointerStayed(at: NSEvent.mouseLocation, since: seen) {
+      links.pointer = nil
+      links.screenLocation = nil
+      setHoveredLink(nil)
+      return
     }
     let basis = HoverBasis(page: ObjectIdentifier(page), offset: Int(scroll.offset.rounded()))
     guard basis != links.basis else { return }
