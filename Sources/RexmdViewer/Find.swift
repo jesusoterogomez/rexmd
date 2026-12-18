@@ -50,11 +50,7 @@ public struct FindField: Equatable, Sendable {
   /// Backspace: a character, a word (the white space before the caret, then the run of letters and digits or of other
   /// characters before that), or the whole query. A selected query goes whole whichever it is.
   public mutating func delete(_ deletion: Deletion) {
-    if isSelected {
-      query = ""
-      isSelected = false
-      return
-    }
+    if isSelected { return replaceSelection() }
     switch deletion {
     case .character:
       if !query.isEmpty { query.removeLast() }

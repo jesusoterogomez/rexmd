@@ -143,18 +143,18 @@ public final class FileWatcher: @unchecked Sendable {
   /// Records a change and makes sure a check runs when the burst is due to be reported.
   private func noteChange() {
     guard !isStopped else { return }
-    debounce.change(at: Self.now())
+    debounce.change(at: monotonicSeconds())
     scheduleCheck()
   }
 
   private func scheduleCheck() {
     guard !isCheckScheduled, let due = debounce.reportAt else { return }
     isCheckScheduled = true
-    queue.asyncAfter(deadline: .now() + max(0, due - Self.now())) { [weak self] in
+    queue.asyncAfter(deadline: .now() + max(0, due - monotonicSeconds())) { [weak self] in
       guard let self else { return }
       isCheckScheduled = false
       guard !isStopped else { return }
-      if debounce.isDue(at: Self.now()) {
+      if debounce.isDue(at: monotonicSeconds()) {
         debounce.reported()
         let onChange = onChange
         DispatchQueue.main.async { MainActor.assumeIsolated { onChange() } }
@@ -163,8 +163,6 @@ public final class FileWatcher: @unchecked Sendable {
       }
     }
   }
-
-  private static func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
 
   /// `path` with every symbolic link in it resolved, when it exists; otherwise as given.
   private static func resolved(_ path: String) -> String {

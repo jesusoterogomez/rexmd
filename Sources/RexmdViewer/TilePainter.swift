@@ -26,7 +26,7 @@ import RexmdRender
   private var kept: [TileKey: Kept] = [:]
   private var uses = 0
   private let budgetBytes: Int
-  /// Tiles made by drawing only their changed rows, and tiles drawn whole, for the debug state.
+  /// Tiles made by drawing only their changed rows, and tiles drawn whole.
   private(set) var partialCount = 0, wholeCount = 0
 
   init(budgetBytes: Int = 24_000_000) {
@@ -74,7 +74,7 @@ import RexmdRender
     }
   }
 
-  /// The bytes of tile pixels kept, for the debug state.
+  /// The bytes of tile pixels kept.
   var keptBytes: Int { kept.values.reduce(0) { $0 + $1.pixels.bytes } }
 
   /// Forgets every kept tile, as when every tile is deleted.
