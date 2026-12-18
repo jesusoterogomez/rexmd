@@ -1,7 +1,7 @@
 import AppKit
 
-/// Where a sideways swipe means something to the page, for the viewer's swipe guard: drawn diagrams and code blocks
-/// that scroll sideways.
+/// Where a sideways swipe means something to the page, for the viewer's swipe guard: diagrams, drawn or waiting to be,
+/// and code blocks that scroll sideways.
 extension Page {
   /// The page rects (`codeBlockBox`) of the drawn diagrams, wide or not, and of the code blocks wider than their box,
   /// that are laid out and reach into the band from `minY` to `maxY`, in page order. Never lays out; looks at only the
@@ -23,7 +23,9 @@ extension Page {
       let box = codeBoxes[index]
       if box.diagram != nil || codeScrollRange(of: box) > 0 { rects.append(rect) }
     }
-    return rects.reversed()
+    // A diagram still waiting to be drawn shows as a placeholder, which is no code box; it is a diagram all the same.
+    let pending = pendingDiagramRects().filter { Double($0.maxY) >= minY && Double($0.minY) <= maxY }
+    return (rects.reversed() + pending).sorted { $0.minY < $1.minY }
   }
 
   /// The first box number, below `limit` (all of them by default), for which `isPast` holds; `limit` when none does.

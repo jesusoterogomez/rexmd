@@ -175,6 +175,9 @@ private let flowchart = """
     #expect(abs(Int(rect.minX) - left.lowerBound) <= 1)
     // It is no code block: nothing to copy or scroll, no diagram to open.
     #expect(page.codeBlockText(0) == nil && !page.isDiagram(0))
+    // It is a diagram to the swipe guard all the same, while the band reaches it.
+    #expect(page.swipeTargetRects(fromY: 0, toY: Double(rect.maxY)) == [rect])
+    #expect(page.swipeTargetRects(fromY: Double(rect.maxY) + 1, toY: Double(rect.maxY) + 100).isEmpty)
   }
 
   @Test func aDiagramWaitingAtANewZoomKeepsItsDrawnSizeSoNothingMoves() async throws {

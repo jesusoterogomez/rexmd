@@ -67,13 +67,14 @@ public enum RexKeyBlock {
       end,
     }
 
-    -- The viewer pauses Rex's sidebar swipe while the pointer is over a rexmd pane and restores it after, running these
+    -- The viewer pauses Rex's sidebar swipe while the pointer is over a diagram or a code block that scrolls sideways,
+    -- and restores it after, running these
     -- through AppleScript: from inside Rex the change shows no notice. No key runs them.
     local function rexmd_sidebar_swipe(name, title, value)
       rex.action{
         name = name,
         title = title,
-        description = "Used by rexmd while the pointer is over its pane, so sideways swipes scroll there.",
+        description = "Used by rexmd while the pointer is over a diagram or wide code, so sideways swipes scroll it.",
         run = function(ctx, args)
           rex.client.queue("client.setting.interface.window.sidebar_swipe", { value = value })
           return {}

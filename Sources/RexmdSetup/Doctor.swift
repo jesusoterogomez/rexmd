@@ -159,7 +159,7 @@ public struct Doctor {
         "sidebar swipe guard: Rex's sidebar swipe pauses over rexmd panes, but Rex shows a notice at each switch "
           + "until init.lua has rexmd's sidebar swipe actions: run \"rexmd setup\"")
     case .swipe:
-      return DoctorLine(.ok, "sidebar swipe guard: Rex's sidebar swipe pauses while the pointer is over a rexmd pane")
+      return DoctorLine(.ok, "sidebar swipe guard: Rex's sidebar swipe pauses while the pointer is over a diagram or a sideways-scrolling code block")
     case let setting?:
       return DoctorLine(.ok, "sidebar swipe guard: not needed, Rex's sidebar swipe is \(setting.rawValue)")
     case nil:
