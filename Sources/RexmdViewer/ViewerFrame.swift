@@ -93,6 +93,10 @@ public struct FrameInput {
   public var codeCopyHeightPx: Int
   public var codeCopyX: Int
   public var codeCopyY: Int
+  /// While the diagram viewer is open: the part of its picture that shows, its zoom pill and its close button.
+  public var diagram: FrameImage?
+  public var diagramControls: FrameImage?
+  public var diagramClose: FrameImage?
 
   public init(
     slices: [Slice], tileImage: @escaping (Int) -> UInt32, previouslyPlaced: Set<UInt32>, bar: UInt32, progress: UInt32,
@@ -103,8 +107,12 @@ public struct FrameInput {
     backdropBottomHeightPx: Int = 0, footer: UInt32? = nil, footerWidthPx: Int = 0, footerHeightPx: Int = 0,
     footerX: Int = 0, footerY: Int = 0, findPanel: UInt32? = nil, findPanelWidthPx: Int = 0, findPanelHeightPx: Int = 0,
     findPanelX: Int = 0, findPanelY: Int = 0, codeCopy: UInt32? = nil, codeCopyWidthPx: Int = 0, codeCopyHeightPx: Int = 0,
-    codeCopyX: Int = 0, codeCopyY: Int = 0
+    codeCopyX: Int = 0, codeCopyY: Int = 0, diagram: FrameImage? = nil, diagramControls: FrameImage? = nil,
+    diagramClose: FrameImage? = nil
   ) {
+    self.diagram = diagram
+    self.diagramControls = diagramControls
+    self.diagramClose = diagramClose
     self.codeCopy = codeCopy
     self.codeCopyWidthPx = codeCopyWidthPx
     self.codeCopyHeightPx = codeCopyHeightPx
@@ -158,7 +166,9 @@ public struct FrameInput {
 /// (its placement is deleted when that is 0 or less, since a zero width means the whole image to the terminal); the
 /// thumb, when there is one, `z=2`; the link footer, when there is one, placement 3 at `z=1`; the find panel, when find
 /// is open, placement 4 at `z=3`, above them all; the code block copy button, when a block is hovered, placement 5 at `z=2`, under
-/// the find panel (an image deleted takes its placements with it). Tile images placed before and not now lose their placement. Returns the output
+/// the find panel (an image deleted takes its placements with it); while the diagram viewer is open, the shown part of its
+/// picture at `z=1` (over the backdrop, which then covers the page area) and its zoom pill and close button at `z=3`. Tile
+/// images placed before and not now lose their placement. Returns the output
 /// and the tile images placed.
 public func encodeFrame(_ input: FrameInput) -> (output: String, placed: Set<UInt32>) {
   var out = Kitty.beginSync + input.commands
@@ -224,11 +234,37 @@ public func encodeFrame(_ input: FrameInput) -> (output: String, placed: Set<UIn
       id: button, placement: 5, row: row, column: column, srcX: 0, srcY: 0, srcW: input.codeCopyWidthPx,
       srcH: input.codeCopyHeightPx, offsetX: offsetX, offsetY: offsetY, z: 2)
   }
+  for (image, z) in [(input.diagram, 1), (input.diagramControls, 3), (input.diagramClose, 3)] {
+    guard let image, image.widthPx > 0, image.heightPx > 0 else { continue }
+    let (row, offsetY) = cellPosition(ofPx: image.y, cellPx: input.cellHeightPx)
+    let (column, offsetX) = cellPosition(ofPx: image.x, cellPx: input.cellWidthPx)
+    out += Kitty.place(
+      id: image.id, placement: 1, row: row, column: column, srcX: image.sourceX, srcY: image.sourceY,
+      srcW: image.widthPx, srcH: image.heightPx, offsetX: offsetX, offsetY: offsetY, z: z)
+  }
   for id in input.previouslyPlaced.subtracting(placed).sorted() {
     out += Kitty.deletePlacement(id: id, placement: 1)
   }
   out += Kitty.endSync
   return (out, placed)
+}
+
+/// An image placed whole or in part: its id, the source rect shown, and the pane position of that rect's top-left
+/// corner.
+public struct FrameImage: Equatable, Sendable {
+  public var id: UInt32
+  public var sourceX, sourceY, widthPx, heightPx: Int
+  public var x, y: Int
+
+  public init(id: UInt32, sourceX: Int = 0, sourceY: Int = 0, widthPx: Int, heightPx: Int, x: Int, y: Int) {
+    self.id = id
+    self.sourceX = sourceX
+    self.sourceY = sourceY
+    self.widthPx = widthPx
+    self.heightPx = heightPx
+    self.x = x
+    self.y = y
+  }
 }
 
 /// Where the page area shows the page's own background instead of the terminal's: `topPx` rows from the area's top

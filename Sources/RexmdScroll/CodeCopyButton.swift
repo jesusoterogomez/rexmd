@@ -10,7 +10,16 @@ public enum CodeCopyState: Equatable, Sendable {
   case copied
 }
 
+/// What the button in a hovered block's corner does: copy a code block, or open a diagram in the diagram viewer. Both
+/// look and sit alike; only the icon differs.
+public enum CodeCopyIcon: Equatable, Sendable {
+  case copy
+  /// Two diagonal arrows pointing out.
+  case expand
+}
+
 /// Where the copy button goes on a code block, in pane pixels with y growing downward from the pane's top-left corner.
+/// A drawn diagram's expand button goes the same way, its box being the part of its picture in the column.
 ///
 /// It is a `sizePoints` (22 pt) square, `insetPoints` (6 pt) in from the top and right edges of the part of the block that
 /// shows in the page area. A block whose top is scrolled out of the area has the button at the top of what shows, so it

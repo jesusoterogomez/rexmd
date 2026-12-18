@@ -23,7 +23,7 @@ public enum GesturePhase: Sendable { case none, began, changed, ended }
 ///
 /// Times are in seconds, from any clock that only moves forward; a time earlier than the latest one passed in is
 /// taken as the latest one. Non-finite deltas and sizes are ignored. The model reads no clock and is deterministic.
-public struct ScrollModel {
+public struct ScrollModel: Sendable {
   /// May lie outside `0...maxOffset` while the page is stretched past an edge (`overscroll` is not 0).
   public private(set) var offset: Double = 0
 

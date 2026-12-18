@@ -111,12 +111,14 @@ import Foundation
 
   // MARK: The diagram viewer
 
-  /// `source` drawn in `theme`'s colours at `scale` device pixels per point, when it is kept; nil while it is not drawn
-  /// or could not be.
-  public func picture(source: String, theme: Theme, scale: CGFloat) -> CGImage? {
-    guard case .image(let image, _) = result(for: DiagramKey(source: source, colors: DiagramColors(theme), scale: scale))
+  /// `source` drawn in `theme`'s colours at `scale` device pixels per point, with its natural size in points, when it is
+  /// kept; nil while it is not drawn or could not be.
+  public func picture(source: String, theme: Theme, scale: CGFloat) -> (image: CGImage, naturalSize: CGSize)? {
+    guard
+      case .image(let image, let size) = result(
+        for: DiagramKey(source: source, colors: DiagramColors(theme), scale: scale))
     else { return nil }
-    return image
+    return (image, size)
   }
 
   /// Draws `source` in `theme`'s colours at `scale` for the diagram viewer, unless it is kept or on its way, and calls

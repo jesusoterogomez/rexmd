@@ -173,6 +173,8 @@ private let flowchart = """
     #expect(page.codeBlockOffsetPx(block) == range)
     ctx = drawWhole(page)
     #expect(columns(of: FakeRenderer.edge, in: ctx, rows: band) == (columnRight - FakeRenderer.edgePx)...(columnRight - 1))
+    // Its box, where the expand button goes, stays the column however far it is scrolled.
+    #expect(page.codeBlockBox(block) == CGRect(x: columnLeft, y: rows.lowerBound, width: columnRight - columnLeft, height: 200))
     // The indicator shows over its bottom edge while it scrolls.
     #expect(!page.showCodeIndicator(block, step: 3).isEmpty)
   }
@@ -215,7 +217,7 @@ private let flowchart = """
     await OnceWaiter.wait { resume in
       store.requestPicture(source: "graph TD", theme: .fallbackDark, scale: 4, owner: owner) { resume() }
     }
-    #expect(store.picture(source: "graph TD", theme: .fallbackDark, scale: 4)?.width == 800)
+    #expect(store.picture(source: "graph TD", theme: .fallbackDark, scale: 4)?.image.width == 800)
     // More than the viewer keeps: the oldest goes.
     for scale in [5, 6, 7, 8] as [CGFloat] {
       await OnceWaiter.wait { resume in

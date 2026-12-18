@@ -286,7 +286,7 @@ public enum ChromeRenderer {
   }
 
   /// `from` moved `fraction` of the way to `to`.
-  private static func mix(_ from: RGB, _ to: RGB, _ fraction: Double) -> RGB {
+  static func mix(_ from: RGB, _ to: RGB, _ fraction: Double) -> RGB {
     func channel(_ a: UInt8, _ b: UInt8) -> UInt8 { UInt8((Double(a) + (Double(b) - Double(a)) * fraction).rounded()) }
     return RGB(r: channel(from.r, to.r), g: channel(from.g, to.g), b: channel(from.b, to.b))
   }
@@ -394,9 +394,12 @@ public enum ChromeRenderer {
   /// block's `codeBackground` a shade lighter (toward the page's own colour on a light theme), a 1 px `border` outline and
   /// 6 pt corners, and a copy icon (two overlapping rounded rectangles, drawn as paths) in `muted`, brighter in the
   /// `hover` state. In the `copied` state the box grows to the left to hold `Copied` in 12 pt `accent`, and the icon is a
-  /// check mark in `accent`. The icon stays centred in the square at the image's right end. The image is premultiplied
-  /// RGBA; `straightRGBA(_:)` gives the bytes to transmit.
-  public static func codeCopyButton(state: CodeCopyState, theme: Theme, scale: Double) -> CGImage {
+  /// check mark in `accent`. The icon stays centred in the square at the image's right end. With the `expand` icon (a
+  /// diagram's button) the icon is two diagonal arrows pointing out instead, and there is no copied state. The image is
+  /// premultiplied RGBA; `straightRGBA(_:)` gives the bytes to transmit.
+  public static func codeCopyButton(
+    state: CodeCopyState, icon: CodeCopyIcon = .copy, theme: Theme, scale: Double
+  ) -> CGImage {
     let size = CGFloat(CodeCopyButton.sizePx(scale: scale))
     let font = systemFont(points: 12, scale: scale)
     let accent = srgb(theme.accent.r, theme.accent.g, theme.accent.b)
@@ -437,6 +440,10 @@ public enum ChromeRenderer {
       return image(of: context)
     }
     let tint = state == .hover ? mix(theme.muted, theme.foreground, 0.7) : theme.muted
+    if icon == .expand {
+      drawExpandIcon(center: center, color: srgb(tint.r, tint.g, tint.b), scale: scale, context: context)
+      return image(of: context)
+    }
     let side = 8 * scale, step = 3 * scale, corner = 2 * scale
     let back = CGRect(x: center.x - 5.5 * scale, y: center.y - 5.5 * scale, width: side, height: side)
     let front = back.offsetBy(dx: step, dy: step)
@@ -465,14 +472,14 @@ public enum ChromeRenderer {
   /// The whole-pixel baseline for a line in `font` in `box`: its line box (ascent over descent) centred down `box`,
   /// then raised, when the line box is taller than `box`, until its descent ends within `box`, so descenders are
   /// whole and only the tallest marks (an accent on a capital) can reach past the top.
-  private static func baseline(of font: CTFont, in box: CGRect) -> CGFloat {
+  static func baseline(of font: CTFont, in box: CGRect) -> CGFloat {
     let ascent = CTFontGetAscent(font), descent = CTFontGetDescent(font)
     let centred = (box.midY - (ascent + descent) / 2 + ascent).rounded()
     return min(centred, box.maxY - descent.rounded(.up))
   }
 
   /// Draws `line` with its baseline starting at `origin`, clipped to `clip`.
-  private static func draw(_ line: CTLine, at origin: CGPoint, clip: CGRect, context: CGContext) {
+  static func draw(_ line: CTLine, at origin: CGPoint, clip: CGRect, context: CGContext) {
     context.saveGState()
     context.clip(to: clip)
     // The context is flipped, so the text matrix flips glyphs back upright.
@@ -482,7 +489,7 @@ public enum ChromeRenderer {
     context.restoreGState()
   }
 
-  private static func line(_ text: String, font: CTFont, color: CGColor) -> CTLine {
+  static func line(_ text: String, font: CTFont, color: CGColor) -> CTLine {
     let attributes: [NSAttributedString.Key: Any] = [
       NSAttributedString.Key(kCTFontAttributeName as String): font,
       NSAttributedString.Key(kCTForegroundColorAttributeName as String): color,
@@ -490,19 +497,19 @@ public enum ChromeRenderer {
     return CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
   }
 
-  private static func width(of line: CTLine) -> CGFloat {
+  static func width(of line: CTLine) -> CGFloat {
     CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
   }
 
-  private static func systemFont(points: Double, scale: Double, weight: NSFont.Weight = .medium) -> CTFont {
+  static func systemFont(points: Double, scale: Double, weight: NSFont.Weight = .medium) -> CTFont {
     NSFont.systemFont(ofSize: points * scale, weight: weight) as CTFont
   }
 
-  private static func srgb(_ r: UInt8, _ g: UInt8, _ b: UInt8, alpha: Double = 1) -> CGColor {
+  static func srgb(_ r: UInt8, _ g: UInt8, _ b: UInt8, alpha: Double = 1) -> CGColor {
     CGColor(srgbRed: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: alpha)
   }
 
-  private static func image(of context: CGContext) -> CGImage {
+  static func image(of context: CGContext) -> CGImage {
     guard let image = context.makeImage() else { preconditionFailure("a bitmap context always makes an image") }
     return image
   }

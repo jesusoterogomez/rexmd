@@ -75,18 +75,38 @@ public struct FindPanelSpec: Equatable, Sendable {
   }
 }
 
-/// What the code block copy button image shows. It is rendered again only when its state, the scale or the theme changes,
-/// not when it moves.
+/// What the code block copy button image shows (or a diagram's expand button, by its `icon`). It is rendered again only
+/// when its state, icon, the scale or the theme changes, not when it moves.
 public struct CodeCopySpec: Equatable, Sendable {
   public var state: CodeCopyState
+  public var icon: CodeCopyIcon
   public var theme: Theme
   public var scale: Double
 
-  public init(state: CodeCopyState, theme: Theme, scale: Double) {
+  public init(state: CodeCopyState, icon: CodeCopyIcon = .copy, theme: Theme, scale: Double) {
     self.state = state
+    self.icon = icon
     self.theme = theme
     self.scale = scale
   }
+}
+
+/// What the diagram viewer's zoom pill image shows: rendered again only when the zoom shown, the hovered button, its
+/// place, the scale or the theme changes.
+public struct DiagramControlsSpec: Equatable, Sendable {
+  public var layout: DiagramViewerLayout
+  public var zoomLabel: String
+  public var hover: DiagramViewerTarget?
+  public var theme: Theme
+  public var scale: Double
+}
+
+/// What the diagram viewer's close button image shows.
+public struct DiagramCloseSpec: Equatable, Sendable {
+  public var layout: DiagramViewerLayout
+  public var isHovered: Bool
+  public var theme: Theme
+  public var scale: Double
 }
 
 /// A chrome image of known pixel size.

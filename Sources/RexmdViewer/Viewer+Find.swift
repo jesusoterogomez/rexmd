@@ -204,9 +204,9 @@ extension Viewer {
   // MARK: The panel
 
   /// Where the find panel is while find is open: at the page area's top right, left of the scrollbar's column. Nil while it
-  /// is closed, and in a pane with no room for it.
+  /// is closed, while the diagram viewer hides it, and in a pane with no room for it.
   var findPanelLayout: FindPanelLayout? {
-    guard find.field.isOpen, isShowingPage, let geometry else { return nil }
+    guard find.field.isOpen, isShowingPage, diagramViewer == nil, let geometry else { return nil }
     return FindPanelLayout(
       paneWidthPx: geometry.pane.widthPx, barHeightPx: geometry.barHeightPx, rightLimitPx: scrollbar.thumbLeftPx,
       scale: scale)

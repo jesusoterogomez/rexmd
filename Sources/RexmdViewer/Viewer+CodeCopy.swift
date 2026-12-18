@@ -42,7 +42,7 @@ extension Viewer {
 
   /// A motion report with no button held, or a press, at (`x`, `y`): finds the code block under the pointer.
   func updateCodeCopyHover(x: Int, y: Int) {
-    guard barPointer.panel == nil, selecting.drag == nil, isShowingPage, let page = activePage else {
+    guard barPointer.panel == nil, selecting.drag == nil, diagramViewer == nil, isShowingPage, let page = activePage else {
       setCodeCopyHover(nil, on: nil, pointer: (x, y))
       return
     }
@@ -55,7 +55,7 @@ extension Viewer {
   /// a new page), and drops the hover when the pointer left the pane or a selection drag started. Costs a comparison
   /// while the pointer is over no block.
   func stepCodeCopyHover() {
-    guard selecting.drag == nil, barPointer.panel == nil, isShowingPage, let page = activePage,
+    guard selecting.drag == nil, barPointer.panel == nil, diagramViewer == nil, isShowingPage, let page = activePage,
       let pointer = links.pointer
     else {
       if codeCopy.block != nil { setCodeCopyHover(nil, on: nil, pointer: nil) }
@@ -77,12 +77,15 @@ extension Viewer {
     setPointer(text: barPointer.overPage)
   }
 
-  /// A press at (`x`, `y`) on the button copies the block and shows `Copied`. Returns whether the press was on the button,
-  /// so that it never starts a selection, follows a link or moves the page.
+  /// A press at (`x`, `y`) on the button copies the block and shows `Copied`; on a diagram's button it opens the diagram
+  /// viewer. Returns whether the press was on the button, so that it never starts a selection, follows a link or moves
+  /// the page.
   func pressCodeCopyButton(x: Int, y: Int) -> Bool {
     updateCodeCopyHover(x: x, y: y)
     guard codeCopy.isOverButton, let page = activePage, let block = codeCopy.block else { return false }
-    if let text = page.codeBlockText(block), !text.isEmpty {
+    if page.isDiagram(block) {
+      openDiagramViewer(on: page, block: block)
+    } else if let text = page.codeBlockText(block), !text.isEmpty {
       writeToPasteboard(text)
       codeCopy.copied = (ObjectIdentifier(page), block, monotonicSeconds())
       noteCodeInput()
@@ -105,6 +108,7 @@ extension Viewer {
       }
     }
     return CodeCopySpec(
-      state: codeCopyState(isOverButton: codeCopy.isOverButton, copiedAt: copiedAt, now: t), theme: theme, scale: scale)
+      state: codeCopyState(isOverButton: codeCopy.isOverButton, copiedAt: copiedAt, now: t),
+      icon: page.isDiagram(block) ? .expand : .copy, theme: theme, scale: scale)
   }
 }

@@ -54,8 +54,8 @@ extension Viewer {
     barPointer.hover = barHover(x: x, y: y, layout: layout, pathExtent: pathExtent(at: monotonicSeconds()))
     barPointer.panel = findPanelLayout?.target(atX: x, y: y)
     barPointer.screenLocation = NSEvent.mouseLocation
-    // Over the find panel the pointer is the default arrow, as over the bar.
-    barPointer.overPage = y >= layout.barHeightPx && barPointer.panel == nil
+    // Over the find panel the pointer is the default arrow, as over the bar, and over the diagram viewer.
+    barPointer.overPage = y >= layout.barHeightPx && barPointer.panel == nil && diagramViewer == nil
     setPointer(text: barPointer.overPage)
   }
 

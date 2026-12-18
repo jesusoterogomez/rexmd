@@ -75,6 +75,10 @@ import RexmdTerminal
   var find = FindState()
   /// The copy button on a hovered code block (Viewer+CodeCopy.swift).
   var codeCopy = CodeCopyHover()
+  /// The full-pane diagram viewer while it is open, and a press on a diagram waiting to become a click that opens it
+  /// (Viewer+DiagramViewer.swift).
+  var diagramViewer: DiagramViewerState?
+  var diagramPress: DiagramPress?
   /// Input logged for diagnosis when `REXMD_INPUT_TRACE=1` (InputTrace.swift).
   let inputTrace = InputTrace.fromEnvironment()
 
@@ -99,6 +103,9 @@ import RexmdTerminal
   /// The copy button in the corner of the hovered code block, and the size of the image it holds.
   private var codeCopyButton = ChromeSlot<CodeCopySpec>()
   private var codeCopySize: (widthPx: Int, heightPx: Int)?
+  /// The diagram viewer's zoom pill and close button while it is open.
+  private var diagramControls = ChromeSlot<DiagramControlsSpec>()
+  private var diagramClose = ChromeSlot<DiagramCloseSpec>()
   private var nextImageID: UInt32 = 1
   /// Commands for the terminal not written yet: transmissions and deletes.
   private var pending = ""
@@ -330,8 +337,10 @@ import RexmdTerminal
       // Frames that lay out pages are left out of the frame-work figures, as urgent layout has its own allowance.
       frameIsMeasured = !ranLayout && incoming == nil
       stepSelectionAutoscroll()
-      stepFind(at: t)
+      // The page stays where it is behind the diagram viewer: no search moves it meanwhile.
+      if diagramViewer == nil { stepFind(at: t) }
       stepCodeIndicator(at: t)
+      stepDiagramViewer(at: t)
       if terminal.isWriting {
         // The terminal has not taken the last frame yet (Rex stops reading while it takes in tiles): this frame is
         // skipped, so frames and their tiles do not pile up behind it. Its commands go with the next frame.
@@ -634,6 +643,7 @@ import RexmdTerminal
     var findPanelX, findPanelY: Int
     var codeCopy: UInt32?
     var codeCopyX, codeCopyY: Int
+    var diagram, diagramControls, diagramClose: FrameImage?
   }
 
   private func draw(at t: Double) {
@@ -649,8 +659,10 @@ import RexmdTerminal
     let pageIndex = mode.pageIndex
     // A missing file shows no page: `File not found` instead, under the bar.
     let notice = fileMissing ? fileNotFoundNotice(geometry: geometry, color: theme.muted) : nil
+    // The diagram viewer covers the page area: no tile is placed, so none is made, while it is open.
+    let isViewingDiagram = diagramViewer != nil && notice == nil
     // While the reader's place is pending, the view is only at an estimate: no page is drawn there (see below).
-    let planned = fileMissing || readerPlace.isPending ? [] : planFrame(
+    let planned = fileMissing || readerPlace.isPending || isViewingDiagram ? [] : planFrame(
       offsetPx: offset, viewHeightPx: geometry.viewHeightPx, pageHeightPx: page.heightPx,
       tileHeightPx: TileRasterizer.tileHeightPx, cellHeightPx: geometry.cellHeightPx, firstRow: geometry.pageTop.row,
       firstRowOffsetPx: geometry.pageTop.offsetPx)
@@ -659,7 +671,7 @@ import RexmdTerminal
     // A slice shows when its tile can be had: made now, or kept from before (stale pixels beat none).
     var slices: [Slice] = [], tileIDs: [UInt32] = []
     needsCatchUp = false
-    if readerPlace.isPending, !fileMissing, let last = lastFrame, last.pageIndex == pageIndex {
+    if readerPlace.isPending, !fileMissing, !isViewingDiagram, let last = lastFrame, last.pageIndex == pageIndex {
       // The last frame's tiles of this page stay where they were until the place is reached; after a mode switch
       // (other page) or a new width (tiles deleted) the page area stays background instead.
       slices = last.slices
@@ -718,7 +730,7 @@ import RexmdTerminal
     }
     let thumbLength = thumbLengthPx(of: page)
     let thumbTop = scrollbar.thumbTopPx(offset: scroll.clampedOffset, maxOffset: scroll.maxOffset, thumbLength: thumbLength)
-    let thumbSpec = fileMissing
+    let thumbSpec = fileMissing || isViewingDiagram
       ? nil : ThumbSpec(lengthPx: thumbLength, opacityStep: scrollbar.opacityStep(at: t), theme: theme, scale: scale)
     show(&thumb, .thumb, thumbSpec, at: t) {
       ChromeRenderer.thumb(lengthPx: $0.lengthPx, scale: $0.scale, theme: $0.theme, opacityStep: $0.opacityStep)
@@ -727,10 +739,14 @@ import RexmdTerminal
     // own background, not the terminal's. The image is as tall as the page area, which the biggest gap never exceeds.
     let backdropMaxPx = max(
       Int((Double(geometry.viewHeightPx) * ScrollModel.maxStretchFraction).rounded(.up)), geometry.viewHeightPx) + 1
-    let gaps = notice == nil
-      ? backdropGaps(
-        offsetPx: offset, viewHeightPx: geometry.viewHeightPx, pageHeightPx: page.heightPx, maxTopPx: backdropMaxPx)
-      : BackdropGaps(topPx: 0, bottomStartPx: geometry.viewHeightPx, bottomPx: 0)
+    // Behind the diagram viewer, the page's background fills the whole page area.
+    let gaps =
+      isViewingDiagram
+      ? BackdropGaps(topPx: geometry.viewHeightPx, bottomStartPx: geometry.viewHeightPx, bottomPx: 0)
+      : notice == nil
+        ? backdropGaps(
+          offsetPx: offset, viewHeightPx: geometry.viewHeightPx, pageHeightPx: page.heightPx, maxTopPx: backdropMaxPx)
+        : BackdropGaps(topPx: 0, bottomStartPx: geometry.viewHeightPx, bottomPx: 0)
     let gapPx = gaps.topPx
     let (bottomRow, bottomOffsetY) = cellPosition(
       ofPx: geometry.viewTopPx + gaps.bottomStartPx, cellPx: geometry.cellHeightPx)
@@ -743,7 +759,7 @@ import RexmdTerminal
     }
     // While a link is hovered, a small box at the page area's bottom says where it leads (and that it opens with Cmd).
     // Rendered again only when the link, the pane's width, the scale or the theme changes.
-    let footerSpec = footerSpecShown(notice: notice, paneWidthPx: paneWidth)
+    let footerSpec = isViewingDiagram ? nil : footerSpecShown(notice: notice, paneWidthPx: paneWidth)
     if footerSpec == nil { footerSize = nil }
     show(&footer, .footer, footerSpec, at: t) {
       let image = ChromeRenderer.linkFooter(
@@ -774,10 +790,10 @@ import RexmdTerminal
     let panelID = panelSpec == nil ? nil : findPanel.imageID
     // While the pointer is over a code block, a small copy button sits in its top right corner, as its own image: it is
     // rendered again only when its look (normal, hovered, copied), the scale or the theme changes, never for a move.
-    let copySpec = codeCopySpecShown(notice: notice, at: t)
+    let copySpec = isViewingDiagram ? nil : codeCopySpecShown(notice: notice, at: t)
     if copySpec == nil { codeCopySize = nil }
     show(&codeCopyButton, .codeCopy, copySpec, at: t) {
-      let image = ChromeRenderer.codeCopyButton(state: $0.state, theme: $0.theme, scale: $0.scale)
+      let image = ChromeRenderer.codeCopyButton(state: $0.state, icon: $0.icon, theme: $0.theme, scale: $0.scale)
       codeCopySize = (image.width, image.height)
       return image
     }
@@ -785,6 +801,25 @@ import RexmdTerminal
     if let size = codeCopySize, copySpec != nil, let id = codeCopyButton.imageID, let rect = codeCopyButtonRect() {
       copyID = id
       copyPlace = (Int(rect.maxX) - size.widthPx, Int(rect.minY))
+    }
+    // The diagram viewer's picture, moved by placing it again, and its controls, rendered again only when what they show
+    // changes.
+    let viewerLayout = isViewingDiagram ? diagramViewerLayout : nil
+    let controlsSpec = diagramControlsSpec(layout: viewerLayout)
+    show(&diagramControls, .diagramControls, controlsSpec, at: t) {
+      ChromeRenderer.diagramControls(
+        layout: $0.layout, zoomLabel: $0.zoomLabel, hover: $0.hover, theme: $0.theme, scale: $0.scale)
+    }
+    let closeSpec = diagramCloseSpec(layout: viewerLayout)
+    show(&diagramClose, .diagramClose, closeSpec, at: t) {
+      ChromeRenderer.diagramCloseButton(layout: $0.layout, isHovered: $0.isHovered, theme: $0.theme, scale: $0.scale)
+    }
+    let diagramImage = isViewingDiagram ? diagramViewerFrameImage() : nil
+    let controlsImage = viewerLayout.flatMap { layout in
+      diagramControls.imageID.map { wholeImage(id: $0, box: layout.pill) }
+    }
+    let closeImage = viewerLayout.flatMap { layout in
+      diagramClose.imageID.map { wholeImage(id: $0, box: layout.closeButton) }
     }
     guard let barID = bar.imageID else {
       if firstPaintMs == nil { waitingFor = "the bar image" }
@@ -799,7 +834,8 @@ import RexmdTerminal
       backdrop: backdrop.imageID, backdropHeightPx: gapPx, backdropBottomStartPx: gaps.bottomStartPx,
       backdropBottomHeightPx: gaps.bottomPx, footer: footerID, footerX: footerPlace.x, footerY: footerPlace.y,
       findPanel: panelID, findPanelX: Int(panelLayout?.box.minX ?? 0), findPanelY: Int(panelLayout?.box.minY ?? 0),
-      codeCopy: copyID, codeCopyX: copyPlace.x, codeCopyY: copyPlace.y)
+      codeCopy: copyID, codeCopyX: copyPlace.x, codeCopyY: copyPlace.y, diagram: diagramImage,
+      diagramControls: controlsImage, diagramClose: closeImage)
     let work = tickWork(frameChanged: key != lastFrame, hasPending: !pending.isEmpty, isAnimating: scroll.isAnimating)
     lastTickWasIdle = work == .spareTime
     switch work {
@@ -825,7 +861,8 @@ import RexmdTerminal
         findPanelWidthPx: Int(panelLayout?.box.width ?? 0), findPanelHeightPx: Int(panelLayout?.box.height ?? 0),
         findPanelX: Int(panelLayout?.box.minX ?? 0), findPanelY: Int(panelLayout?.box.minY ?? 0), codeCopy: copyID,
         codeCopyWidthPx: codeCopySize?.widthPx ?? 0, codeCopyHeightPx: codeCopySize?.heightPx ?? 0,
-        codeCopyX: copyPlace.x, codeCopyY: copyPlace.y)
+        codeCopyX: copyPlace.x, codeCopyY: copyPlace.y, diagram: diagramImage, diagramControls: controlsImage,
+        diagramClose: closeImage)
       let (output, placed) = encodeFrame(input)
       pending = output
       placedTiles = placed
@@ -934,15 +971,26 @@ import RexmdTerminal
   }
 
   /// Chrome image `part` was lost or could not be made: re-uploads pause after repeated losses, logged once.
-  private func chromeLost(_ part: ChromePart, at t: Double, reason: String) {
+  func chromeLost(_ part: ChromePart, at t: Double, reason: String) {
     if chromeRetry.failed(part, at: t) {
       ViewerLog.write("the \(part) image \(reason); retrying it every 2 s")
     }
   }
 
-  private func newImageID() -> UInt32 {
+  /// Whether chrome image `part` may be made at `t`: it is not paused after repeated losses.
+  func mayMakeChrome(_ part: ChromePart, at t: Double) -> Bool { chromeRetry.mayMake(part, at: t) }
+
+  func newImageID() -> UInt32 {
     defer { nextImageID &+= 1 }
     return nextImageID
+  }
+
+  /// Queues `commands` for the terminal, written with the next frame.
+  func appendPending(_ commands: String) { pending += commands }
+
+  /// A whole chrome image `id` placed at `box`'s top-left corner.
+  private func wholeImage(id: UInt32, box: CGRect) -> FrameImage {
+    FrameImage(id: id, widthPx: Int(box.width), heightPx: Int(box.height), x: Int(box.minX), y: Int(box.minY))
   }
 
   // MARK: Input
@@ -962,6 +1010,8 @@ import RexmdTerminal
   }
 
   private func handle(_ key: Key) {
+    // The diagram viewer takes every key while it is open; most mean nothing there.
+    if diagramViewer != nil { return handleDiagramViewerKey(key) }
     var key = key
     if isShowingPage {
       // Find comes first: with its field open, keys are typing, and Escape closes it before it clears a selection.
@@ -999,6 +1049,7 @@ import RexmdTerminal
   private func handle(_ mouse: MouseEvent) {
     guard isShowingPage, let page = activePage else { return }
     let t = monotonicSeconds()
+    if diagramViewer != nil { return handleDiagramViewerMouse(mouse, at: t) }
     switch mouse.kind {
     case .wheelUp, .wheelDown, .wheelLeft, .wheelRight:
       if codeWheelTick(mouse.kind, x: mouse.xPx, y: mouse.yPx, shift: mouse.shift, at: t) { return }
@@ -1028,7 +1079,10 @@ import RexmdTerminal
       case .grabbedThumb:
         cancelMotion()
         scrollbar.noteScroll(at: t)
-      case .missed: selectionPress(x: mouse.xPx, y: mouse.yPx, shift: mouse.shift, at: t)
+      case .missed:
+        // A click on a drawn diagram, released without a drag, opens it in the diagram viewer.
+        beginDiagramPress(x: mouse.xPx, y: mouse.yPx, shift: mouse.shift)
+        selectionPress(x: mouse.xPx, y: mouse.yPx, shift: mouse.shift, at: t)
       }
     case .move:
       noteCodePointer(x: mouse.xPx, y: mouse.yPx)
@@ -1050,13 +1104,17 @@ import RexmdTerminal
       drag.release()
       finishLinkPress(x: mouse.xPx, y: mouse.yPx)
       endSelectionDrag()
+      finishDiagramPress(x: mouse.xPx, y: mouse.yPx)
     }
   }
 
   private func handleReply(id: UInt32, ok: Bool, message: String) {
     let chromeIDs = Set(
-      [bar.imageID, progress.imageID, thumb.imageID, backdrop.imageID, footer.imageID, findPanel.imageID, codeCopyButton.imageID]
-        .compactMap { $0 })
+      [
+        bar.imageID, progress.imageID, thumb.imageID, backdrop.imageID, footer.imageID, findPanel.imageID,
+        codeCopyButton.imageID, diagramControls.imageID, diagramClose.imageID, diagramViewer?.shown?.id,
+      ]
+      .compactMap { $0 })
     switch routeReply(id: id, ok: ok, message: message, cache: &cache, chromeImageIDs: chromeIDs) {
     case .none: return
     case .error(let line): ViewerLog.write(line)
@@ -1072,7 +1130,8 @@ import RexmdTerminal
         : progress.forget(imageID: id) ? .progress
         : thumb.forget(imageID: id) ? .thumb : backdrop.forget(imageID: id) ? .backdrop
         : footer.forget(imageID: id) ? .footer : findPanel.forget(imageID: id) ? .findPanel
-        : codeCopyButton.forget(imageID: id) ? .codeCopy : nil
+        : codeCopyButton.forget(imageID: id) ? .codeCopy : diagramControls.forget(imageID: id) ? .diagramControls
+        : diagramClose.forget(imageID: id) ? .diagramClose : diagramPictureLost(id) ? .diagramPicture : nil
       if let part { chromeLost(part, at: monotonicSeconds(), reason: "keeps being lost (\(message))") }
       lastFrame = nil
     case .unknownGone: lastFrame = nil
@@ -1081,6 +1140,8 @@ import RexmdTerminal
 
   private func receive(_ event: NativeScrollEvent) {
     let t = monotonicSeconds()
+    // The diagram viewer pans with the trackpad; the page behind it stays put.
+    if diagramViewer != nil { return receiveDiagramViewerNative(event, at: t) }
     // A sideways gesture over a wide code block scrolls it; the rest, even 0, goes to the scroll model with the phases.
     let vertical = receiveNative(event, at: t)
     let before = scroll.offset
