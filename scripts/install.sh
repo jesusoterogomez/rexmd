@@ -12,6 +12,10 @@ target="$HOME/.local/bin"
 
 mkdir -p "$target"
 cp "$bin/rexmd" "$target/rexmd.new"
+# Local symbols go (global ones stay, so a crash report still names most functions); the copy is signed again after.
+strip -x "$target/rexmd.new"
+codesign --force --sign - --identifier rexmd --timestamp=none "$target/rexmd.new"
+codesign --verify --strict "$target/rexmd.new"
 mv -f "$target/rexmd.new" "$target/rexmd"
 rm -rf "$target/rexmd-handler.app"
 cp -R "$bin/rexmd-handler.app" "$target/rexmd-handler.app"
