@@ -102,7 +102,7 @@ extension Viewer {
       if links.hovered != nil { setHoveredLink(nil) }
       return
     }
-    if let seen = links.screenLocation, !pointerStayed(at: NSEvent.mouseLocation, since: seen) {
+    if links.screenLocation != nil, !pointerStillOverPane() {
       links.pointer = nil
       links.screenLocation = nil
       setHoveredLink(nil)

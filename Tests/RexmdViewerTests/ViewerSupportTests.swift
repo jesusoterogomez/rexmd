@@ -93,6 +93,28 @@ import Testing
     #expect(sidewaysTickPx(cellWidthPx: 0) == 3)
   }
 
+  /// The hover flicker fix: a pointer that moved ahead of the terminal's reports but is still over the pane counts as
+  /// inside; only leaving the pane's rectangle counts as gone.
+  @Test func thePointerIsOverThePaneUntilItLeavesItsRectangle() {
+    // Reported at pane pixel (200, 100) with the system pointer at (500, 400); scale 2, so the pane's top-left
+    // corner is at (400, 450) on screen and the 800 x 600 px pane spans x 400..<800, y 150..<450 (y up).
+    func inside(_ x: Double, _ y: Double) -> Bool {
+      pointerInsidePane(
+        at: CGPoint(x: x, y: y), reportedScreen: CGPoint(x: 500, y: 400), reportedPane: (200, 100), paneWidthPx: 800,
+        paneHeightPx: 600, scale: 2)
+    }
+    #expect(inside(500, 400))
+    #expect(inside(540, 380))  // 40 pt ahead of the report: still over the pane.
+    #expect(inside(401, 449))
+    #expect(!inside(399, 400))  // past the left edge
+    #expect(!inside(500, 451))  // above the top
+    #expect(!inside(801, 300))  // past the right edge
+    #expect(!inside(500, 149))  // below the bottom
+    #expect(
+      !pointerInsidePane(
+        at: .zero, reportedScreen: nil, reportedPane: nil, paneWidthPx: 800, paneHeightPx: 600, scale: 2))
+  }
+
   @Test func nativeEventsBecomeDevicePixelsAndGesturePhases() {
     let event = NativeScrollEvent(scrollingDeltaY: 3, hasPreciseDeltas: true, phase: .changed, momentumPhase: [], scale: 2)
     #expect(event == NativeScrollEvent(deltaPx: -6, phase: .changed, momentum: .none))

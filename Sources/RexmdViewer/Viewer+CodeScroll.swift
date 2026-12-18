@@ -29,6 +29,22 @@ public func pointerStayed(at screen: CGPoint, since reported: CGPoint?) -> Bool 
   return abs(screen.x - reported.x) <= 2 && abs(screen.y - reported.y) <= 2
 }
 
+/// Whether the system pointer, now at `screen` (points, origin at the bottom left), is still over the pane. The
+/// terminal's latest report placed it: the pointer was at pane pixel `reportedPane` when the system had it at
+/// `reportedScreen`, which puts the pane's top-left corner on screen; the pane is `paneWidthPx` by `paneHeightPx` at
+/// `scale` pixels per point. A pointer moving faster than the terminal reports it stays inside, so hover effects do
+/// not drop out between reports; it is outside only once it has left the pane's rectangle.
+public func pointerInsidePane(
+  at screen: CGPoint, reportedScreen: CGPoint?, reportedPane: (x: Int, y: Int)?, paneWidthPx: Int, paneHeightPx: Int,
+  scale: Double
+) -> Bool {
+  guard let reportedScreen, let reportedPane, scale > 0 else { return false }
+  let left = reportedScreen.x - Double(reportedPane.x) / scale
+  let top = reportedScreen.y + Double(reportedPane.y) / scale
+  let x = (screen.x - left) * scale, y = (top - screen.y) * scale
+  return x >= 0 && y >= 0 && x < Double(paneWidthPx) && y < Double(paneHeightPx)
+}
+
 /// How far a plain sideways wheel tick (or Shift with the wheel) scrolls a code block: three terminal columns.
 public func sidewaysTickPx(cellWidthPx: Int) -> Double { Double(3 * max(1, cellWidthPx)) }
 
@@ -37,6 +53,14 @@ extension Viewer {
   func noteCodePointer(x: Int, y: Int) {
     codeScroll.pointer = (x, y)
     codeScroll.pointerScreen = NSEvent.mouseLocation
+  }
+
+  /// Whether the system pointer is still over the pane, placed on screen by the terminal's latest report of it.
+  func pointerStillOverPane() -> Bool {
+    guard let pane = geometry?.pane else { return false }
+    return pointerInsidePane(
+      at: NSEvent.mouseLocation, reportedScreen: codeScroll.pointerScreen, reportedPane: codeScroll.pointer,
+      paneWidthPx: pane.widthPx, paneHeightPx: pane.heightPx, scale: scale)
   }
 
   /// A precise trackpad event: its vertical part scrolls the page through the scroll model, as before; a gesture over a

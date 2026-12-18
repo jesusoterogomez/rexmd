@@ -62,8 +62,8 @@ extension Viewer {
   /// Drops the hover once the system pointer has moved with no report from the terminal: it left the pane. Called once
   /// a frame.
   func checkBarPointerLeft() {
-    guard barPointer.hover != nil || barPointer.panel != nil, let seen = barPointer.screenLocation else { return }
-    if !pointerStayed(at: NSEvent.mouseLocation, since: seen) {
+    guard barPointer.hover != nil || barPointer.panel != nil else { return }
+    if !pointerStillOverPane() {
       barPointer.hover = nil
       barPointer.panel = nil
     }
