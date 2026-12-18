@@ -18,21 +18,25 @@ extension Page: ProgressiveLayout {}
 
 /// Keeps layout work from taking over the main thread when layout steps are slow.
 ///
-/// A step runs at most once per frame. After a step that took `d` seconds, the next waits `costMultiple × d` after it
-/// ended, so steps take at most `1 / (1 + costMultiple)` of the time: a quarter for idle layout (multiple 3), two
+/// Layout runs at most once per frame. After layout that took `d` seconds, the next waits `costMultiple × d` after it
+/// ended, so it takes at most `1 / (1 + costMultiple)` of the time: a quarter for idle layout (multiple 3), two
 /// thirds while the reader waits for it (multiple 0.5).
 public struct LayoutPacer: Sendable {
-  /// One frame: the timer's 8 ms period less 1 ms for its jitter.
-  public static let frameSpacing = 0.007
+  /// How much earlier than a frame period after the last the next frame may come.
+  public static let frameJitter = 0.001
   private var nextAllowed = -Double.infinity
 
   public init() {}
 
   public func mayRun(at t: Double) -> Bool { t >= nextAllowed }
 
-  /// A step ran in the frame at `frameTime`, ended at `endedAt` and took `duration` seconds.
-  public mutating func ran(frameTime: Double, endedAt: Double, took duration: Double, costMultiple: Double) {
-    nextAllowed = max(frameTime + Self.frameSpacing, endedAt + costMultiple * max(0, duration))
+  /// Layout ran in the frame at `frameTime`, ended at `endedAt` and took `duration` seconds; frames come every
+  /// `frameSeconds` (`FramePacing.frameSeconds`).
+  public mutating func ran(
+    frameTime: Double, endedAt: Double, took duration: Double, costMultiple: Double,
+    frameSeconds: Double = LoopRate.frames.interval
+  ) {
+    nextAllowed = max(frameTime + frameSeconds - Self.frameJitter, endedAt + costMultiple * max(0, duration))
   }
 }
 
@@ -81,13 +85,19 @@ public struct EndFollower: Sendable {
 /// layout (following the end, or a visible tile is below the laid-out part), steps on the shown page for about 6 ms
 /// (two thirds of the time at most: the screen is waiting on layout then, and steps are short, so input still answers
 /// within a frame). Every step has the 1.5 ms budget `Page.continueLayout` is tuned for. Input and animation frames get
-/// no idle step.
+/// no idle step. Those times are for frames 8 ms apart; frames further apart (paced to a 60 Hz display) get layout in
+/// proportion (`frameShare`), so a page is laid out as fast at any refresh rate.
 @MainActor public struct LayoutScheduler {
   public static let stepBudget = Duration.microseconds(1_500)
   /// While the reader waits, steps start until this much of the frame has gone to layout, less one step's budget.
   public static let urgentSeconds = 0.006
 
-  private static let stepSeconds = 0.0015
+  static let stepSeconds = 0.0015
+
+  /// The layout a frame `frameSeconds` after the last gets, as a multiple of what a frame of the timer's 8 ms gets.
+  public static func frameShare(frameSeconds: Double) -> Double {
+    min(max(frameSeconds / LoopRate.frames.interval, 0.5), 3)
+  }
 
   public var follower = EndFollower()
   private var pacer = LayoutPacer()
@@ -98,12 +108,12 @@ public struct EndFollower: Sendable {
     self.clock = clock
   }
 
-  /// One frame at `t`: lays out `page` (or, when it is done and the frame is idle, `other`) if a step is due, sets the
-  /// scroll model's `maxOffset` from the page's height, and moves the animation's target when following the end.
-  /// Returns whether a step ran.
+  /// One frame at `t`, `frameSeconds` after the last at full rate: lays out `page` (or, when it is done and the frame is
+  /// idle, `other`) if a step is due, sets the scroll model's `maxOffset` from the page's height, and moves the
+  /// animation's target when following the end. Returns whether a step ran.
   @discardableResult public mutating func frame(
     page: any ProgressiveLayout, other: (any ProgressiveLayout)?, scroll: inout ScrollModel, viewHeightPx: Int,
-    needsCatchUp: Bool, isIdle: Bool, at t: Double
+    needsCatchUp: Bool, isIdle: Bool, frameSeconds: Double = LoopRate.frames.interval, at t: Double
   ) -> Bool {
     let urgent = follower.isFollowing || needsCatchUp
     var target: (any ProgressiveLayout)?
@@ -114,13 +124,20 @@ public struct EndFollower: Sendable {
     }
     var ran = false
     if let target, pacer.mayRun(at: t) {
+      // Idle, one step per 8 ms of frame; while the reader waits, steps start until 4.5 ms per 8 ms of frame have gone.
+      let share = Self.frameShare(frameSeconds: frameSeconds)
+      let idleSteps = max(1, Int(share.rounded()))
+      let urgentStartsUntil = (Self.urgentSeconds - Self.stepSeconds) * share
       let before = clock()
       var after = before
+      var steps = 0
       repeat {
         target.continueLayout(budget: Self.stepBudget)
         after = clock()
-      } while urgent && !target.isLayoutComplete && after - before < Self.urgentSeconds - Self.stepSeconds
-      pacer.ran(frameTime: t, endedAt: after, took: after - before, costMultiple: urgent ? 0.5 : 3)
+        steps += 1
+      } while !target.isLayoutComplete && (urgent ? after - before < urgentStartsUntil : steps < idleSteps)
+      pacer.ran(
+        frameTime: t, endedAt: after, took: after - before, costMultiple: urgent ? 0.5 : 3, frameSeconds: frameSeconds)
       ran = true
     }
     scroll.maxOffset = Double(max(0, page.heightPx - viewHeightPx))

@@ -82,4 +82,55 @@ import Testing
     demand.lastInputAt = 12.4
     #expect(loopRate(for: demand, at: 12.5) == .frames)
   }
+
+  /// With a display link running frames at full rate, the timer only stands in for it once it has gone quiet; without
+  /// one, or at the slower rates, the timer runs every frame.
+  @Test func theTimerStandsInForAQuietDisplayLinkOnly() {
+    #expect(FramePacing.timerRunsFrame(rate: .frames, lastDisplayFrameAt: nil, at: 100))
+    #expect(!FramePacing.timerRunsFrame(rate: .frames, lastDisplayFrameAt: 99.99, at: 100))
+    #expect(!FramePacing.timerRunsFrame(rate: .frames, lastDisplayFrameAt: 100 - FramePacing.fallbackSeconds + 0.001, at: 100))
+    #expect(FramePacing.timerRunsFrame(rate: .frames, lastDisplayFrameAt: 100 - FramePacing.fallbackSeconds - 0.001, at: 100))
+    // A link not yet fired since it was made.
+    #expect(FramePacing.timerRunsFrame(rate: .frames, lastDisplayFrameAt: -.infinity, at: 100))
+    #expect(FramePacing.timerRunsFrame(rate: .watch, lastDisplayFrameAt: 99.99, at: 100))
+    #expect(FramePacing.timerRunsFrame(rate: .rest, lastDisplayFrameAt: 99.99, at: 100))
+  }
+
+  /// Frames at full rate come every refresh of the display (8.33 ms at 120 Hz, 16.7 ms at 60 Hz), or every 8 ms by the
+  /// timer while no display link runs them or its period is not believable.
+  @Test func framesComeEveryRefreshOrEvery8Ms() {
+    #expect(FramePacing.frameSeconds(displayPeriod: nil) == 0.008)
+    #expect(FramePacing.frameSeconds(displayPeriod: 1.0 / 120) == 1.0 / 120)
+    #expect(FramePacing.frameSeconds(displayPeriod: 1.0 / 60) == 1.0 / 60)
+    #expect(FramePacing.frameSeconds(displayPeriod: 0) == 0.008)
+    #expect(FramePacing.frameSeconds(displayPeriod: 1) == 0.008)
+  }
+
+  /// Input at full rate waits for the next refresh's frame, unless the link is half a period late; with the timer, it
+  /// runs a frame once a timer period has passed, as before.
+  @Test func inputWaitsForTheNextRefreshUnlessTheLinkIsLate() {
+    #expect(FramePacing.inputPeriod(displayPeriod: nil) == 0.008)
+    let period = FramePacing.inputPeriod(displayPeriod: 1.0 / 120)
+    #expect(abs(period - 0.0125) < 1e-9)
+    #expect(!framesAfterInput(now: 1.0087, lastFrameAt: 1.0, period: period))
+    #expect(framesAfterInput(now: 1.0126, lastFrameAt: 1.0, period: period))
+  }
+
+  /// A frame the display link ran is drawn for the time of its refresh, even when the link ran it late; others for
+  /// now. Time never goes back past the last frame's, nor ahead of now.
+  @Test func aFrameIsDrawnForItsRefresh() {
+    #expect(FramePacing.frameTime(refreshedAt: 10.000, now: 10.005, lastFrameAt: 9.99) == 10.000)
+    #expect(FramePacing.frameTime(refreshedAt: nil, now: 10.005, lastFrameAt: 9.99) == 10.005)
+    // A frame input ran after the refresh: the next refresh's frame does not go back to before it.
+    #expect(FramePacing.frameTime(refreshedAt: 10.000, now: 10.005, lastFrameAt: 10.002) == 10.002)
+    #expect(FramePacing.frameTime(refreshedAt: 10.010, now: 10.005, lastFrameAt: 9.99) == 10.005)
+  }
+
+  /// A check that finds no Rex window keeps the display followed so far; one that finds it on another display moves to
+  /// that display.
+  @Test func aDisplayCheckWithoutARexWindowKeepsTheDisplay() {
+    #expect(FramePacing.display(current: 1, measured: nil) == 1)
+    #expect(FramePacing.display(current: 1, measured: 2) == 2)
+    #expect(FramePacing.display(current: nil, measured: nil) == nil)
+  }
 }

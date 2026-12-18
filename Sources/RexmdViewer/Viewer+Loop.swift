@@ -1,11 +1,19 @@
 import AppKit
 import Foundation
+import QuartzCore
 import RexmdScroll
 import RexmdTerminal
 
-/// The frame loop's state: its timer and rate, and what keeps it at full rate.
+/// The frame loop's state: its timer, display link and rate, and what keeps it at full rate.
 struct FrameLoop {
   var timer: (any DispatchSourceTimer)?
+  /// Runs frames at full rate on each refresh of `display`, the display showing Rex's window (`FramePacing`); paused
+  /// at the slower rates. Nil until a display is known: the timer runs frames meanwhile.
+  var displayLink: CADisplayLink?
+  var display: CGDirectDisplayID?
+  /// When the display link last fired, and the refresh period it reported then.
+  var lastDisplayFrameAt: Double?
+  var displayPeriod: Double?
   /// The rate the timer runs at, decided at the end of the latest frame.
   var rate = LoopRate.frames
   /// When the latest input came in, and until when frames were asked for (`needFrames(until:)`).
@@ -24,9 +32,10 @@ struct FrameLoop {
   var resizeSource: (any DispatchSourceSignal)?
 }
 
-/// The frame loop: a timer on the main queue whose rate follows what the viewer is doing (`loopRate`). Frames run every
-/// 8 ms while anything moves, works, or was touched in the last half second; a few times a second while the pointer
-/// rests over the pane; once a second otherwise, for the theme's and the display scale's checks.
+/// The frame loop: a timer on the main queue whose rate follows what the viewer is doing (`loopRate`). Frames run on
+/// every refresh of the display showing Rex's window (a display link, `FramePacing`; every 8 ms by the timer until
+/// that display is known) while anything moves, works, or was touched in the last half second; a few times a second
+/// while the pointer rests over the pane; once a second otherwise, for the theme's and the display scale's checks.
 ///
 /// Whatever changes the viewer's state outside a frame (input, a gesture, a file change, a highlight, image or diagram
 /// that finished, a picture made off the main thread, a new pane size) calls `wake`, which runs a frame at once when the
@@ -36,7 +45,7 @@ extension Viewer {
   /// Starts the frame timer, a frame at once, and the sources that wake it.
   func startFrameLoop() {
     let timer = DispatchSource.makeTimerSource(queue: .main)
-    timer.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.tick() } }
+    timer.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.timerFired() } }
     loop.timer = timer
     schedule(.frames)
     timer.resume()
@@ -85,14 +94,63 @@ extension Viewer {
   }
 
   /// Runs a frame now, from a handler of its own (not within a frame or a caller's half-made change); at full rate,
-  /// only when the timer's next frame is not due within its period anyway.
+  /// only when the next refresh's (or the timer's) frame is not due within its period anyway.
   func frameNow() {
     guard !loop.isTicking else { return }
-    guard loop.rate != .frames || framesAfterInput(now: monotonicSeconds(), lastFrameAt: lastTickAt) else {
+    let period = FramePacing.inputPeriod(displayPeriod: loop.displayLink == nil ? nil : loop.displayPeriod)
+    guard loop.rate != .frames || framesAfterInput(now: monotonicSeconds(), lastFrameAt: lastTickAt, period: period)
+    else {
       loop.frameRequested = true
       return
     }
     tick()
+  }
+
+  /// The time between frames at full rate: the display's refresh period, or the timer's 8 ms.
+  var frameSeconds: Double {
+    FramePacing.frameSeconds(displayPeriod: loop.displayLink == nil ? nil : loop.displayPeriod)
+  }
+
+  /// The timer fired: a frame, unless a display link runs frames at full rate and is not late (`FramePacing`).
+  private func timerFired() {
+    let lastDisplayFrame = loop.displayLink == nil ? nil : loop.lastDisplayFrameAt ?? -Double.infinity
+    guard FramePacing.timerRunsFrame(rate: loop.rate, lastDisplayFrameAt: lastDisplayFrame, at: monotonicSeconds())
+    else { return }
+    tick()
+  }
+
+  /// The display link fired, right after a refresh: a frame at full rate, drawn for the time of that refresh. The
+  /// system runs the link a few milliseconds late now and then (about 1 refresh in 20, with nothing else on the main
+  /// thread); drawn for the time it ran, such a frame would show the page further along than the refreshes around it.
+  private func displayRefreshed(_ link: CADisplayLink) {
+    loop.lastDisplayFrameAt = monotonicSeconds()
+    loop.displayPeriod = link.targetTimestamp - link.timestamp
+    guard loop.rate == .frames, !loop.isTicking else { return }
+    // The link's times are on the clock `monotonicSeconds` reads (the host's, in seconds).
+    tick(refreshedAt: link.timestamp)
+  }
+
+  /// Runs frames at full rate on the refreshes of display `measured`, the one a display check found showing Rex's
+  /// window; nil (no Rex window found) keeps the display followed so far. A display no screen matches changes nothing.
+  func followDisplay(_ measured: CGDirectDisplayID?) {
+    guard let id = FramePacing.display(current: loop.display, measured: measured), id != loop.display,
+      let screen = NSScreen.screens.first(where: {
+        ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == id
+      })
+    else { return }
+    loop.displayLink?.invalidate()
+    let target = DisplayLinkTarget { [weak self] link in self?.displayRefreshed(link) }
+    let link = screen.displayLink(target: target, selector: #selector(DisplayLinkTarget.refreshed(_:)))
+    // Every refresh the display can make: a ProMotion display runs at its top rate while frames move the page.
+    let fastest = Float(max(1, screen.maximumFramesPerSecond))
+    link.preferredFrameRateRange = CAFrameRateRange(minimum: fastest, maximum: fastest, preferred: fastest)
+    link.isPaused = true
+    link.add(to: .main, forMode: .common)
+    loop.displayLink = link
+    loop.display = id
+    loop.displayPeriod = screen.minimumRefreshInterval
+    loop.lastDisplayFrameAt = nil
+    schedule(loop.rate)
   }
 
   /// A frame starts: what was asked for before it, it does.
@@ -116,11 +174,17 @@ extension Viewer {
     loop.isTicking = false
   }
 
+  /// Sets the timer for `rate`, and runs the display link at full rate only. While the link runs frames, the timer only
+  /// stands in for it should it stop (`FramePacing.fallbackSeconds`).
   private func schedule(_ rate: LoopRate) {
     loop.rate = rate
-    let interval = DispatchTimeInterval.microseconds(Int(rate.interval * 1_000_000))
+    let followsDisplay = rate == .frames && loop.displayLink != nil
+    loop.displayLink?.isPaused = !followsDisplay
+    let seconds = followsDisplay ? FramePacing.fallbackSeconds : rate.interval
+    let leeway = followsDisplay ? LoopRate.watch.leeway : rate.leeway
+    let interval = DispatchTimeInterval.microseconds(Int(seconds * 1_000_000))
     loop.timer?.schedule(
-      deadline: .now() + interval, repeating: interval, leeway: .microseconds(Int(rate.leeway * 1_000_000)))
+      deadline: .now() + interval, repeating: interval, leeway: .microseconds(Int(leeway * 1_000_000)))
   }
 
   /// What the loop's rate depends on in the viewer's state, but for what only `Viewer.swift` sees (`endFrame`).
@@ -136,7 +200,7 @@ extension Viewer {
     return demand
   }
 
-  /// What moves on its own, frame by frame: while any of these holds, frames run every 8 ms. A feature that animates
+  /// What moves on its own, frame by frame: while any of these holds, frames run at full rate. A feature that animates
   /// adds its own line here (or calls `needFrames(until:)` for an animation of known length).
   private func movingParts(at t: Double) -> [Bool] {
     [
@@ -154,7 +218,7 @@ extension Viewer {
     ]
   }
 
-  /// Work left for the next frames: while any of these holds, frames run every 8 ms. A feature with work spread over
+  /// Work left for the next frames: while any of these holds, frames run at full rate. A feature with work spread over
   /// frames adds its own line here.
   private var pendingWork: [Bool] {
     [
@@ -211,6 +275,20 @@ extension Viewer {
       NSEvent.removeMonitor(monitor)
       loop.motionMonitor = nil
     }
+  }
+}
+
+/// The display link's target, which it keeps: it passes each refresh to the viewer on the main thread, where the link
+/// runs.
+@MainActor private final class DisplayLinkTarget: NSObject {
+  private let action: (CADisplayLink) -> Void
+
+  init(_ action: @escaping (CADisplayLink) -> Void) {
+    self.action = action
+  }
+
+  @objc func refreshed(_ link: CADisplayLink) {
+    action(link)
   }
 }
 
