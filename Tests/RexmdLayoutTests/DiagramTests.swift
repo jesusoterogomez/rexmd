@@ -1,0 +1,317 @@
+import AppKit
+import CoreGraphics
+import Foundation
+import ImageIO
+import RexmdDocument
+@testable import RexmdLayout
+import RexmdTerminal
+import Testing
+import UniformTypeIdentifiers
+
+/// Draws every diagram as a solid image of `size` points at the asked scale, or fails with `error` for sources that
+/// contain "fail", completing on the main queue as a real renderer does.
+@MainActor private final class FakeRenderer: DiagramRendering {
+  var isUsable = true
+  var renders: [(source: String, colors: DiagramColors, scale: CGFloat)] = []
+  var size = CGSize(width: 200, height: 100)
+  var error = "Error at line 2, column 6: Expected a node id\n2 |  A-->\n  |      ^"
+  static let fill = RGB(r: 250, g: 20, b: 140)
+
+  func render(
+    source: String, colors: DiagramColors, scale: CGFloat, completion: @escaping @MainActor (DiagramResult) -> Void
+  ) {
+    renders.append((source, colors, scale))
+    let result: DiagramResult =
+      source.contains("fail")
+      ? .failed(error)
+      : .image(solidImage(width: Int(size.width * scale), height: Int(size.height * scale), Self.fill), size: size)
+    DispatchQueue.main.async { MainActor.assumeIsolated { completion(result) } }
+  }
+}
+
+private func solidImage(width: Int, height: Int, _ color: RGB) -> CGImage {
+  let context = CGContext(
+    data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+  context.setFillColor(color.cgColor)
+  context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+  return context.makeImage()!
+}
+
+/// A preview page of `markdown` in `theme` at scale 2, drawing its diagrams from `diagrams`.
+@MainActor private func diagramPage(
+  _ markdown: String, diagrams: DiagramStore, theme: Theme = .fallbackDark, widthPx: Int = 1200, zoom: Double = 1
+) -> Page {
+  Page(
+    preview: parseMarkdown(Data(markdown.utf8)), theme: theme,
+    metrics: LayoutMetrics(widthPx: widthPx, scale: 2, zoom: zoom), images: NoImages(), highlights: HighlightStore(),
+    diagrams: diagrams)
+}
+
+/// Waits for `page`'s `onDiagramsReady`.
+@MainActor private func waitForDiagrams(_ page: Page) async {
+  await OnceWaiter.wait { resume in page.onDiagramsReady = { resume() } }
+}
+
+private let flowchart = """
+  # Title
+
+  ```mermaid
+  flowchart LR
+    A --> B
+  ```
+
+  After.
+  """
+
+@MainActor @Suite(.timeLimit(.minutes(1))) struct DiagramTests {
+  // MARK: Detection
+
+  @Test func mermaidBlocksAreFoundWhateverTheCaseOrExtraWords() {
+    for info in ["mermaid", "Mermaid", "MERMAID", "mermaid title=\"Flow\"", "Mermaid {.wide}"] {
+      let blocks = parseMarkdown(Data("```\(info)\ngraph TD\n```\n".utf8)).blocks
+      #expect(MermaidDiagram.containsDiagram(blocks), "\(info)")
+    }
+    for info in ["", "mermaidjs", "js", "text mermaid"] {
+      let blocks = parseMarkdown(Data("```\(info)\ngraph TD\n```\n".utf8)).blocks
+      #expect(!MermaidDiagram.containsDiagram(blocks), "\(info)")
+    }
+  }
+
+  @Test func mermaidBlocksInsideListsQuotesAndFootnotesAreFound() {
+    for markdown in [
+      "- item\n\n  ```mermaid\n  graph TD\n  ```\n",
+      "> ```mermaid\n> graph TD\n> ```\n",
+      "> [!NOTE]\n> ```mermaid\n> graph TD\n> ```\n",
+      "Text[^1]\n\n[^1]: Note\n\n    ```mermaid\n    graph TD\n    ```\n",
+    ] {
+      #expect(MermaidDiagram.containsDiagram(parseMarkdown(Data(markdown.utf8)).blocks), "\(markdown)")
+    }
+  }
+
+  // MARK: Nothing starts without a diagram
+
+  @Test func aDocumentWithoutDiagramsMakesNoRenderer() async {
+    var made = 0
+    let store = DiagramStore { made += 1; return FakeRenderer() }
+    let page = diagramPage("# Code\n\n```swift\nlet a = 1\n```\n\n```\nplain\n```\n", diagrams: store)
+    page.ensureLayout(throughY: .infinity)
+    // Any request would be answered on the main queue.
+    await OnceWaiter.wait { resume in DispatchQueue.main.async { resume() } }
+    #expect(made == 0 && store.renderersMade == 0 && !store.hasRenderer && page.pendingDiagramCount == 0)
+  }
+
+  @Test func aDiagramMakesOneRendererAndShowsAsCodeUntilDrawn() async {
+    let renderer = FakeRenderer()
+    var made = 0
+    let store = DiagramStore { made += 1; return renderer }
+    let page = diagramPage(flowchart, diagrams: store)
+    #expect(page.storage.string.contains("A --> B") && page.images.isEmpty && page.pendingDiagramCount == 1)
+    await waitForDiagrams(page)
+    #expect(made == 1 && store.renderersMade == 1 && renderer.renders.count == 1 && page.pendingDiagramCount == 0)
+    // The source is the block's text, without the fence.
+    #expect(renderer.renders.first?.source == "flowchart LR\n  A --> B")
+  }
+
+  // MARK: Drawn diagrams
+
+  @Test func aDrawnDiagramIsAnImageCentredInTheColumn() async throws {
+    let store = DiagramStore { FakeRenderer() }
+    await waitForDiagrams(diagramPage(flowchart, diagrams: store))
+    let page = diagramPage(flowchart, diagrams: store)
+    #expect(!page.storage.string.contains("A --> B") && page.images.count == 1 && page.pendingDiagramCount == 0)
+    let ctx = await drawWholeWithImages(page)
+    // 200 x 100 points at scale 2.
+    let rows = try #require(rows(of: FakeRenderer.fill, in: ctx))
+    #expect(rows.count == 200)
+    let columns = try #require(columns(of: FakeRenderer.fill, in: ctx, rows: rows.lowerBound..<rows.upperBound))
+    #expect(columns.count == 400)
+    let typography = Typography(metrics: LayoutMetrics(widthPx: 1200, scale: 2, zoom: 1))
+    let centre = typography.contentX + typography.contentWidth / 2
+    #expect(abs(CGFloat(columns.lowerBound + columns.upperBound + 1) / 2 - centre) <= 1)
+  }
+
+  @Test func aWideDiagramIsScaledDownToTheColumn() async throws {
+    let renderer = FakeRenderer()
+    renderer.size = CGSize(width: 2_000, height: 400)
+    let store = DiagramStore { renderer }
+    await waitForDiagrams(diagramPage(flowchart, diagrams: store))
+    let page = diagramPage(flowchart, diagrams: store)
+    let typography = Typography(metrics: LayoutMetrics(widthPx: 1200, scale: 2, zoom: 1))
+    let cell = try #require(page.images.first)
+    #expect(cell.cellSize().width == typography.contentWidth.rounded(.down))
+    #expect(abs(cell.cellSize().height - typography.contentWidth * 400 / 2_000) <= 1)
+  }
+
+  @Test func aDiagramIsAnImageForFindAndShowsAsSourceInTheRawPage() async {
+    let store = DiagramStore { FakeRenderer() }
+    await waitForDiagrams(diagramPage(flowchart, diagrams: store))
+    let page = diagramPage(flowchart, diagrams: store)
+    page.ensureLayout(throughY: .infinity)
+    #expect(page.storage.string.contains("\u{FFFC}"))
+    let raw = rawPage(flowchart)
+    raw.ensureLayout(throughY: .infinity)
+    #expect(raw.storage.string.contains("A --> B"))
+  }
+
+  // MARK: Cache
+
+  @Test func resultsAreKeptBySourceColoursAndScale() async {
+    let renderer = FakeRenderer()
+    let store = DiagramStore { renderer }
+    await waitForDiagrams(diagramPage(flowchart, diagrams: store))
+    // The same source, colours and scale: a reload or a new width draws nothing again.
+    for widthPx in [1200, 900] {
+      let page = diagramPage(flowchart, diagrams: store, widthPx: widthPx)
+      #expect(page.images.count == 1 && page.pendingDiagramCount == 0)
+    }
+    #expect(renderer.renders.count == 1)
+    // Another theme and another zoom are drawn again.
+    await waitForDiagrams(diagramPage(flowchart, diagrams: store, theme: .fallbackLight))
+    await waitForDiagrams(diagramPage(flowchart, diagrams: store, zoom: 1.25))
+    #expect(renderer.renders.count == 3)
+    #expect(renderer.renders[1].colors == DiagramColors(.fallbackLight) && renderer.renders[1].colors != renderer.renders[0].colors)
+    #expect(renderer.renders[0].scale == 2 && renderer.renders[2].scale == 2.5)
+    // Another source is drawn too.
+    await waitForDiagrams(diagramPage(flowchart.replacingOccurrences(of: "A --> B", with: "A --> C"), diagrams: store))
+    #expect(renderer.renders.count == 4)
+  }
+
+  @Test func twoPagesAskingForOneDiagramDrawItOnce() async {
+    let renderer = FakeRenderer()
+    let store = DiagramStore { renderer }
+    let first = diagramPage(flowchart, diagrams: store), second = diagramPage(flowchart, diagrams: store)
+    #expect(first.pendingDiagramCount == 1 && second.pendingDiagramCount == 1)
+    // Both are told in the same turn of the main queue.
+    await waitForDiagrams(first)
+    #expect(second.pendingDiagramCount == 0 && renderer.renders.count == 1)
+  }
+
+  @Test func aDiagramWhosePagesAreGoneIsNotDrawn() async {
+    let renderer = FakeRenderer()
+    let store = DiagramStore { renderer }
+    // The first is drawn at once; the second waits behind it, and its page is gone before its turn.
+    let page = diagramPage(flowchart, diagrams: store)
+    do { _ = diagramPage(flowchart.replacingOccurrences(of: "A --> B", with: "A --> C"), diagrams: store) }
+    await waitForDiagrams(page)
+    await OnceWaiter.wait { resume in DispatchQueue.main.async { resume() } }
+    #expect(renderer.renders.map(\.source) == ["flowchart LR\n  A --> B"])
+  }
+
+  // MARK: Not drawn
+
+  @Test func aMissingLibraryLeavesTheCodeWithANote() async {
+    var made = 0
+    let store = DiagramStore { made += 1; return nil }
+    await waitForDiagrams(diagramPage(flowchart, diagrams: store))
+    let page = diagramPage(flowchart, diagrams: store)
+    #expect(page.storage.string.contains("A --> B\nMermaid diagram: renderer not installed\n"))
+    #expect(page.images.isEmpty && page.pendingDiagramCount == 0)
+    // Looked for once.
+    _ = diagramPage(flowchart.replacingOccurrences(of: "A --> B", with: "A --> C"), diagrams: store)
+    #expect(made == 1 && store.renderersMade == 0)
+  }
+
+  @Test func theLibraryIsLookedForBesideTheExecutableThenInstalledThenInTheRepository() throws {
+    let places = MermaidLibrary.candidates(
+      executable: URL(fileURLWithPath: "/opt/bin/rexmd"), home: URL(fileURLWithPath: "/Users/someone"),
+      sourceFile: "/src/rexmd/Sources/RexmdLayout/MermaidRenderer.swift")
+    #expect(
+      places.map(\.path) == [
+        "/opt/bin/rexmd-handler.app/Contents/Resources/mermaid.min.js",
+        "/Users/someone/Library/Application Support/rexmd/rexmd-handler.app/Contents/Resources/mermaid.min.js",
+        "/src/rexmd/Sources/RexmdLayout/Resources/mermaid.min.js",
+      ])
+    #expect(MermaidLibrary.locate(in: places) == nil)
+    // A development build finds the repository's copy.
+    #expect(MermaidLibrary.locate(in: MermaidLibrary.candidates(executable: nil)) != nil)
+  }
+
+  @Test func aDiagramThatFailsLeavesTheCodeWithItsErrorOnOneLine() async {
+    let source = "```mermaid\nflowchart LR\n A--> fail\n```\n\nAfter.\n"
+    let store = DiagramStore { FakeRenderer() }
+    await waitForDiagrams(diagramPage(source, diagrams: store))
+    let page = diagramPage(source, diagrams: store)
+    #expect(
+      page.storage.string.contains("A--> fail\nMermaid diagram: Error at line 2, column 6: Expected a node id\nAfter."))
+  }
+
+  @Test func errorsAreTrimmedToOneLine() {
+    #expect(MermaidDiagram.oneLine("\n  Parse error on line 3:  \n...A-->\n---^") == "Parse error on line 3:")
+    #expect(MermaidDiagram.oneLine("   \n") == "could not be drawn")
+    let long = MermaidDiagram.oneLine(String(repeating: "word ", count: 100))
+    #expect(long.count == MermaidDiagram.maximumMessageLength && long.hasSuffix("…"))
+    #expect(MermaidDiagram.note(for: .unavailable) == "Mermaid diagram: renderer not installed")
+    #expect(MermaidDiagram.note(for: .failed("Lexical error\nmore")) == "Mermaid diagram: Lexical error")
+  }
+
+  // MARK: Releasing the renderer
+
+  @Test func theRendererIsLetGoWhenAskedAndMadeAgainForTheNextDiagram() async {
+    let store = DiagramStore { FakeRenderer() }
+    await waitForDiagrams(diagramPage(flowchart, diagrams: store))
+    #expect(store.hasRenderer)
+    store.releaseRenderer()
+    #expect(!store.hasRenderer)
+    await waitForDiagrams(diagramPage(flowchart.replacingOccurrences(of: "A --> B", with: "A --> C"), diagrams: store))
+    #expect(store.hasRenderer && store.renderersMade == 2)
+  }
+
+  @Test func theRendererIsLetGoWhenIdle() async {
+    let store = DiagramStore(idleRelease: 0.05) { FakeRenderer() }
+    await waitForDiagrams(diagramPage(flowchart, diagrams: store))
+    await OnceWaiter.wait { resume in DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { resume() } }
+    #expect(!store.hasRenderer && store.renderersMade == 1)
+  }
+
+  // MARK: A real render
+
+  /// One diagram and one error drawn by the vendored Mermaid in a web view. Set `REXMD_DIAGRAM_PNG` to a path to keep
+  /// the image for a look.
+  @Test(.enabled(if: CGSessionCopyCurrentDictionary() != nil, "needs a window server"), .timeLimit(.minutes(1)))
+  func theVendoredLibraryDrawsADiagramAndReportsAnError() async throws {
+    let library = try #require(MermaidLibrary.locate(in: MermaidLibrary.candidates(executable: nil)))
+    let renderer = WebDiagramRenderer(library: library)
+    let theme = Theme.fallbackDark
+    func render(_ source: String) async -> DiagramResult? {
+      var outcome: DiagramResult?
+      await OnceWaiter.wait { resume in
+        renderer.render(source: source, colors: DiagramColors(theme), scale: 2) { result in
+          outcome = result
+          resume()
+        }
+      }
+      return outcome
+    }
+    let drawn = await render("flowchart LR\n  A[Start] --> B{Choice}\n  B -- Yes --> C[Done]\n  B -- No --> A")
+    guard case .image(let image, let size)? = drawn else {
+      Issue.record("not drawn: \(String(describing: drawn))")
+      return
+    }
+    #expect(size.width > 100 && size.height > 20)
+    #expect(image.width == Int((size.width * 2).rounded()) && image.height == Int((size.height * 2).rounded()))
+    if let path = ProcessInfo.processInfo.environment["REXMD_DIAGRAM_PNG"] {
+      writePNG(image, on: theme.background, to: URL(fileURLWithPath: path))
+    }
+    let failed = await render("flowchart LR\n  A-->")
+    guard case .failed(let message)? = failed else {
+      Issue.record("not an error: \(String(describing: failed))")
+      return
+    }
+    #expect(!MermaidDiagram.oneLine(message).isEmpty && renderer.isUsable)
+  }
+}
+
+/// `image` over `background`, as the page draws it, written as a PNG.
+private func writePNG(_ image: CGImage, on background: RGB, to url: URL) {
+  let context = CGContext(
+    data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+  context.setFillColor(background.cgColor)
+  context.fill(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+  context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+  guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
+  else { return }
+  CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+  CGImageDestinationFinalize(destination)
+}

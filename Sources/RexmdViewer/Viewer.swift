@@ -33,6 +33,8 @@ import RexmdTerminal
   private var gate = StartupGate()
   var theme = Theme.fallbackDark
   private let highlights = HighlightStore()
+  /// Mermaid diagrams; its web view is made only when a page shows a diagram.
+  let diagrams = DiagramStore()
   let images: FileImageProvider
   var document = Document(blocks: [], source: "", lineCount: 0)
   private var startTime: Double?
@@ -522,7 +524,7 @@ import RexmdTerminal
     case .preview:
       page = Page(
         preview: document, theme: theme, metrics: metrics, images: images, highlights: highlights,
-        initialLines: initialLines)
+        diagrams: diagrams, initialLines: initialLines)
     case .raw:
       page = Page(raw: document, theme: theme, metrics: metrics, initialLines: initialLines)
     }
@@ -533,6 +535,10 @@ import RexmdTerminal
     page.onImagesReady = { [weak self, weak page] in
       guard let self, let page else { return }
       imagesReady(on: page)
+    }
+    page.onDiagramsReady = { [weak self, weak page] in
+      guard let self, let page else { return }
+      diagramsReady(on: page)
     }
     return page
   }
@@ -579,6 +585,18 @@ import RexmdTerminal
       return
     }
     invalidate(page.takeReadyImageRects(), pageIndex: index)
+  }
+
+  /// Diagrams drawn for a page that shows them as code change their blocks' heights: new pages replace the shown ones
+  /// at the reader's place, as for a file change. Before the gate opens the pages are simply made again. A page no
+  /// longer shown or on its way is left alone.
+  private func diagramsReady(on page: Page) {
+    guard pages.contains(where: { $0 === page }) || isIncoming(page) else { return }
+    guard geometry != nil else {
+      dropPreparedPages()
+      return
+    }
+    submit(latest)
   }
 
   private func isIncoming(_ page: Page) -> Bool {
@@ -1082,7 +1100,7 @@ import RexmdTerminal
       lastEndFollowMs: scheduler.follower.lastDuration.map { ($0 * 1000).rounded() }, replacing: incoming != nil,
       firstPaintAfterSizeMs: firstPaintAfterSizeMs, frameWork: frameWork.summary,
       pane: lastPaneRead.map { "\($0.columns)x\($0.rows) \($0.widthPx)x\($0.heightPx)px" } ?? "",
-      waitingFor: waitingFor)
+      waitingFor: waitingFor, diagramRenderers: diagrams.renderersMade)
     debugWriter?.update(state, at: t)
   }
 }

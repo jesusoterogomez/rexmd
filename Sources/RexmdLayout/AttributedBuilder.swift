@@ -57,6 +57,8 @@ struct BuiltBatch {
   var unhighlightedCode: [PageCodeBlock] = []
   /// Every code block's box, in page order.
   var codeBoxes: [PageCodeBox] = []
+  /// Mermaid diagrams shown as their code because their result was not known yet when they were built, in page order.
+  var pendingDiagrams: [DiagramKey] = []
 }
 
 /// Turns blocks into styled text for the preview page, one top-level block at a time.
@@ -69,6 +71,8 @@ struct AttributedBuilder: PageTextBuilder {
   private let typography: Typography
   private let images: any ImageProviding
   private let highlights: HighlightStore
+  /// Rendered Mermaid diagrams; without it a diagram shows as its code.
+  private let diagrams: DiagramStore?
   /// Top-level blocks not built yet.
   private var pending: ArraySlice<Block>
 
@@ -80,6 +84,7 @@ struct AttributedBuilder: PageTextBuilder {
   private var attachments: [PageAttachment] = []
   private var unhighlightedCode: [PageCodeBlock] = []
   private var codeBoxes: [PageCodeBox] = []
+  private var pendingDiagrams: [DiagramKey] = []
   /// The width of one printable ASCII character in code, measured once.
   private var codeAdvance: CGFloat?
   /// Paragraphs of the top-level block being built, with ranges in `output`.
@@ -102,12 +107,16 @@ struct AttributedBuilder: PageTextBuilder {
   private var attributesCache: [TextStyle: [NSAttributedString.Key: Any]] = [:]
   private var paragraphStyleCache: [ParagraphSpec: NSParagraphStyle] = [:]
 
-  init(blocks: [Block], theme: Theme, typography: Typography, images: any ImageProviding, highlights: HighlightStore) {
+  init(
+    blocks: [Block], theme: Theme, typography: Typography, images: any ImageProviding, highlights: HighlightStore,
+    diagrams: DiagramStore? = nil
+  ) {
     pending = blocks[...]
     self.theme = theme
     self.typography = typography
     self.images = images
     self.highlights = highlights
+    self.diagrams = diagrams
     footnoteNumbers = FootnoteNumbering.numbers(for: blocks)
   }
 
@@ -128,7 +137,7 @@ struct AttributedBuilder: PageTextBuilder {
   mutating func finishBatch() -> BuiltBatch {
     let batch = BuiltBatch(
       text: output, spans: spans, links: links, attachments: attachments, unhighlightedCode: unhighlightedCode,
-      codeBoxes: codeBoxes)
+      codeBoxes: codeBoxes, pendingDiagrams: pendingDiagrams)
     offset += output.length
     output = NSMutableAttributedString()
     spans = []
@@ -136,6 +145,7 @@ struct AttributedBuilder: PageTextBuilder {
     attachments = []
     unhighlightedCode = []
     codeBoxes = []
+    pendingDiagrams = []
     paragraphs = []
     return batch
   }
@@ -146,7 +156,12 @@ struct AttributedBuilder: PageTextBuilder {
     switch block.kind {
     case .heading(let level, let content, _): appendHeading(level: level, content: content, lines: block.lines, context)
     case .paragraph(let content): appendParagraph(content, lines: block.lines, context)
-    case .codeBlock(let language, let text): appendCodeBox(text, language: language, lines: block.lines, context)
+    case .codeBlock(let language, let text):
+      if let diagrams, MermaidDiagram.isDiagram(language: language) {
+        appendDiagram(text, lines: block.lines, context, diagrams: diagrams)
+      } else {
+        appendCodeBox(text, language: language, lines: block.lines, context)
+      }
     case .blockQuote(let blocks): appendQuote(blocks, context)
     case .alert(let kind, let blocks): appendAlert(kind, blocks: blocks, lines: block.lines, context)
     case .list(let ordered, let start, let items): appendList(ordered: ordered, start: start, items: items, context)
@@ -286,6 +301,42 @@ struct AttributedBuilder: PageTextBuilder {
       block, style: .codeBox(fill: theme.codeBackground.cgColor, border: theme.border.cgColor),
       padding: typography.codePaddingY, indent: context.indent)
     if let decoration { codeBoxes.append(PageCodeBox(decoration: decoration, textWidth: textWidth)) }
+  }
+
+  /// A Mermaid diagram: once drawn, its picture, centred in the column and scaled down to fit it; until then its code,
+  /// as a code block, and recorded in `pendingDiagrams`; when it cannot be drawn, its code with a one-line note under it
+  /// saying why.
+  private mutating func appendDiagram(_ text: String, lines: LineRange, _ context: Context, diagrams: DiagramStore) {
+    let key = DiagramKey(source: text, colors: DiagramColors(theme), scale: typography.px(1))
+    let result = diagrams.result(for: key)
+    if case .image(let image, let natural) = result {
+      flushMarker(context)
+      let style = TextStyle(size: context.textSize, color: context.color)
+      let start = output.length
+      var spec = beginParagraph(context)
+      spec.isCentred = true
+      let size = ImageAttachmentCell.displaySize(
+        natural: natural, pixelsPerPoint: typography.px(1), maximumWidth: typography.contentWidth - context.indent)
+      let picture = SendableImage(image)
+      let cell = ImageAttachmentCell(
+        size: size, placeholder: theme.codeBackground.cgColor, alt: NSAttributedString(), decode: { picture.image })
+      appendAttachment(cell, style)
+      endParagraph(start: start, spec: spec, newlineStyle: style, lines: lines)
+      return
+    }
+    // No language: highlight.js has no Mermaid grammar.
+    appendCodeBox(text, language: nil, lines: lines, context)
+    guard let result else {
+      pendingDiagrams.append(key)
+      return
+    }
+    guard let note = MermaidDiagram.note(for: result) else { return }
+    let style = TextStyle(size: typography.codeSize, color: theme.muted)
+    let start = output.length
+    var spec = beginParagraph(context)
+    spec.clips = true
+    append(note, style)
+    endParagraph(start: start, spec: spec, newlineStyle: style, lines: nil)
   }
 
   /// How wide a line of code is drawn: printable ASCII at the font's one advance per character, anything else (tabs,
@@ -777,6 +828,7 @@ struct AttributedBuilder: PageTextBuilder {
       (spec.rightTabStop.map { [NSTextTab(textAlignment: .right, location: $0)] } ?? [])
       + (spec.tabStop.map { [NSTextTab(textAlignment: .left, location: $0)] } ?? [])
     style.lineBreakMode = spec.clips ? .byClipping : .byWordWrapping
+    if spec.isCentred { style.alignment = .center }
     if let height = spec.fixedLineHeight {
       style.minimumLineHeight = height
       style.maximumLineHeight = height
@@ -861,6 +913,14 @@ private struct ParagraphSpec: Hashable {
   var rightTabStop: CGFloat?
   var fixedLineHeight: CGFloat?
   var clips = false
+  var isCentred = false
+}
+
+/// A rendered diagram's bitmap, which is immutable, handed to the image decode queue.
+private struct SendableImage: @unchecked Sendable {
+  let image: CGImage
+
+  init(_ image: CGImage) { self.image = image }
 }
 
 extension RGB {

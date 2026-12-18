@@ -181,6 +181,12 @@ extension Viewer {
   /// positions.
   func take(_ change: PageChange) {
     keepCodeOffsets()
+    // The web view that draws diagrams is let go when the text no longer has one.
+    if diagrams.hasRenderer, change.document.source != document.source,
+      !MermaidDiagram.containsDiagram(change.document.blocks)
+    {
+      diagrams.releaseRenderer()
+    }
     document = change.document
     theme = change.theme
     if change.endsMissing { fileMissing = false }

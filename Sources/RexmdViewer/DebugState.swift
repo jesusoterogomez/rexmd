@@ -33,13 +33,17 @@ public struct DebugState: Codable, Equatable {
   public var pane: String
   /// Until the first paint, what it waits for; nil once painted.
   public var waitingFor: String?
+  /// Mermaid renderers made so far, each a web view with the library loaded: 0 while no shown page has had a diagram.
+  public var diagramRenderers: Int
 
   public init(
     mode: String, offset: Double, pageHeightPx: Int, widthPx: Int, tiles: Int, tooSmall: Bool,
     firstPaintMs: Double?, layoutComplete: Bool = false, followingEnd: Bool = false, longestFrameGapMs: Double = 0,
     lastEndFollowMs: Double? = nil, replacing: Bool = false, firstPaintAfterSizeMs: Double? = nil,
-    frameWork: FrameWorkSummary = FrameWorkSummary(), pane: String = "", waitingFor: String? = nil
+    frameWork: FrameWorkSummary = FrameWorkSummary(), pane: String = "", waitingFor: String? = nil,
+    diagramRenderers: Int = 0
   ) {
+    self.diagramRenderers = diagramRenderers
     self.frameWork = frameWork
     self.pane = pane
     self.waitingFor = waitingFor

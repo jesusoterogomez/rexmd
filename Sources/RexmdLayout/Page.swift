@@ -116,6 +116,18 @@ public final class Page {
   /// with a placeholder; call `takeReadyImageRects()` then and redraw the rects it returns.
   public var onImagesReady: (@MainActor () -> Void)?
 
+  /// Rendered Mermaid diagrams; `nil` for the raw page and for a preview without diagrams.
+  private let diagrams: DiagramStore?
+  /// Whether `onDiagramsReady` is due on the main queue.
+  private var isDiagramCallScheduled = false
+  /// Mermaid diagrams shown as code while they are drawn, still waiting.
+  private(set) var pendingDiagramCount = 0
+
+  /// Called on the main queue, once for any number arriving together, when diagrams this page shows as code while they
+  /// are drawn have their results. The page does not change: make it again to show them. Mermaid diagrams change the
+  /// height of their blocks, so the place shown is kept as when the file changes.
+  public var onDiagramsReady: (@MainActor () -> Void)?
+
   /// Source lines built when the page is made.
   private static let initialLines = 2_000
   /// Source lines built at a time once layout reaches the end of the built text.
@@ -139,16 +151,20 @@ public final class Page {
   ///
   /// `initialLines` source lines are built at once (2,000 by default); fewer make the page sooner, as when the pane's
   /// width keeps changing and a page is made for each width. The rest is built as layout reaches it either way.
+  ///
+  /// Mermaid diagrams are drawn from `diagrams`; without it they show as code. A diagram not drawn yet shows as its code
+  /// and is asked for; `onDiagramsReady` is called once results arrive, and a page made again then shows them.
   public convenience init(
     preview document: Document, theme: Theme, metrics: LayoutMetrics, images: any ImageProviding,
-    highlights: HighlightStore, initialLines: Int? = nil
+    highlights: HighlightStore, diagrams: DiagramStore? = nil, initialLines: Int? = nil
   ) {
     let typography = Typography(metrics: metrics)
     self.init(
       kind: .preview, theme: theme, typography: typography, lineCount: document.lineCount,
       builder: AttributedBuilder(
-        blocks: document.blocks, theme: theme, typography: typography, images: images, highlights: highlights),
-      highlights: highlights, initialLines: initialLines)
+        blocks: document.blocks, theme: theme, typography: typography, images: images, highlights: highlights,
+        diagrams: diagrams),
+      highlights: highlights, diagrams: diagrams, initialLines: initialLines)
   }
 
   /// The document's source as written: one monospaced paragraph per source line, numbered in a gutter on the left
@@ -162,7 +178,7 @@ public final class Page {
 
   private init(
     kind: PageKind, theme: Theme, typography: Typography, lineCount: Int, builder: any PageTextBuilder,
-    highlights: HighlightStore? = nil, initialLines: Int? = nil
+    highlights: HighlightStore? = nil, diagrams: DiagramStore? = nil, initialLines: Int? = nil
   ) {
     self.kind = kind
     self.theme = theme
@@ -170,6 +186,7 @@ public final class Page {
     self.lineCount = lineCount
     self.builder = builder
     self.highlights = highlights
+    self.diagrams = diagrams
     container = NSTextContainer(size: CGSize(width: typography.contentWidth, height: .greatestFiniteMagnitude))
     container.lineFragmentPadding = 0
     layoutManager.allowsNonContiguousLayout = true
@@ -585,6 +602,21 @@ public final class Page {
       nextCodeNumber += 1
       unhighlightedCode[number] = code
       requestHighlight(number: number, code: code)
+    }
+    for key in batch.pendingDiagrams {
+      pendingDiagramCount += 1
+      diagrams?.request(key, owner: highlightOwner) { [weak self] in self?.diagramArrived() }
+    }
+  }
+
+  private func diagramArrived() {
+    pendingDiagramCount -= 1
+    guard !isDiagramCallScheduled else { return }
+    isDiagramCallScheduled = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      isDiagramCallScheduled = false
+      onDiagramsReady?()
     }
   }
 
