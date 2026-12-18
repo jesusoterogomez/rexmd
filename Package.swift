@@ -26,7 +26,8 @@ let package = Package(
       name: "RexmdLayout",
       dependencies: ["RexmdDocument", "RexmdTerminal"],
       // The vendored highlight.js and its licence. The script is compiled in through EmbeddedHighlightJS.swift,
-      // written by scripts/embed-highlightjs.sh, so the binary needs no resource bundle.
+      // written by scripts/embed-highlightjs.sh, so the binary needs no resource bundle. The vendored Mermaid library is
+      // not compiled in: scripts/build-app.sh puts it in the handler app, where the viewer reads it when needed.
       exclude: ["Resources"]
     ),
     .target(name: "RexmdScroll"),

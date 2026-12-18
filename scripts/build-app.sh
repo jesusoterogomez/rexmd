@@ -15,6 +15,8 @@ mkdir -p "$staging/Contents/MacOS" "$staging/Contents/Resources"
 cp Support/Info.plist "$staging/Contents/Info.plist"
 cp "$bin/RexmdHandler" "$staging/Contents/MacOS/RexmdHandler"
 cp THIRD_PARTY_NOTICES.md "$staging/Contents/Resources/THIRD_PARTY_NOTICES.md"
+# Mermaid is not compiled into rexmd: the viewer reads it from here, only when a document has a diagram.
+cp Sources/RexmdLayout/Resources/mermaid.min.js "$staging/Contents/Resources/mermaid.min.js"
 plutil -lint -s "$staging/Contents/Info.plist"
 codesign --force --sign - --timestamp=none "$staging"
 
