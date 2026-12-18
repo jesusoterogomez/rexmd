@@ -530,6 +530,23 @@ public final class Page {
     guard let cell = layoutManager.textStorage?.attribute(.attachment, at: character, effectiveRange: nil)
       .flatMap({ ($0 as? NSTextAttachment)?.attachmentCell as? ImageAttachmentCell })
     else { return nil }
+    return attachmentRect(at: character, cell: cell)
+  }
+
+  /// The page rects of the boxes diagrams wait in while they are drawn (`DiagramPlaceholderCell`), for those laid out,
+  /// in page order.
+  public func pendingDiagramRects() -> [CGRect] {
+    pendingDiagrams.compactMap { pending in
+      guard pending.character < laidCharacters,
+        let cell = storage.attribute(.attachment, at: pending.character, effectiveRange: nil)
+          .flatMap({ ($0 as? NSTextAttachment)?.attachmentCell as? DiagramPlaceholderCell })
+      else { return nil }
+      return attachmentRect(at: pending.character, cell: cell)
+    }
+  }
+
+  /// The page rect of attachment `cell` at `character`, which is laid out.
+  private func attachmentRect(at character: Int, cell: NSTextAttachmentCell) -> CGRect {
     let glyph = layoutManager.glyphIndexForCharacter(at: character)
     let fragment = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil, withoutAdditionalLayout: true)
     let baseline = layoutManager.location(forGlyphAt: glyph)

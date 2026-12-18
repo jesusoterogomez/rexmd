@@ -34,8 +34,10 @@ A fenced block whose language is `mermaid` is drawn as its diagram, at its natur
 diagram that fits the column is centred in it; a wider one starts at the column's left edge and scrolls sideways like a
 wide code block (see [Mouse and trackpad](#mouse-and-trackpad)), so its text stays readable, and can also be dragged
 sideways with the mouse: the pointer shows an open hand over it and a closed hand while you drag, and a quick drag
-coasts a little after you let go. A click on a diagram opens it in the [diagram viewer](#diagram-viewer). While the diagram is being drawn, and in raw mode, the block shows its
-source. A diagram Mermaid cannot read stays as code with its error on one line under it. If the Mermaid library is
+coasts a little after you let go. A click on a diagram opens it in the [diagram viewer](#diagram-viewer). While a
+diagram is being drawn the block is an empty box about its size; drawn diagrams are kept in `~/Library/Caches/rexmd`, so
+a document opened again shows them at once. In raw mode the block shows its source. A diagram Mermaid cannot read shows
+its source as code with its error on one line under it. If the Mermaid library is
 missing from the install, the block stays as code with the note "Mermaid diagram: renderer not installed"; run
 `scripts/install.sh` again (and `rexmd setup` for the copy in Application Support) to put it back.
 
@@ -299,15 +301,15 @@ line fails.
 
 ```sh
 rexmd uninstall
-rm -rf ~/.local/bin/rexmd ~/.local/bin/rexmd-handler.app
+rm -rf ~/.local/bin/rexmd ~/.local/bin/rexmd-handler.app ~/Library/Caches/rexmd
 ```
 
 `rexmd uninstall` gives the Markdown default back to the app setup recorded (TextEdit when none was recorded or that app
 is gone), but only while the rexmd handler app is still the default; when another app has become the default, it leaves
 that app in place. It turns Rex's sidebar swipe back on if a viewer has it paused. It removes
 `~/Library/Application Support/rexmd/`, which holds the handler app, `config.json` and
-the logs, and takes the Rex key block out of `init.lua`. It leaves the two files in `~/.local/bin`, which the `rm`
-line removes.
+the logs, and takes the Rex key block out of `init.lua`. It leaves the two files in `~/.local/bin` and the drawn
+Mermaid diagrams in `~/Library/Caches/rexmd`, which the `rm` line removes.
 
 ## Troubleshooting
 

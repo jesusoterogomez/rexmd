@@ -150,6 +150,11 @@ private let flowchart = """
     let band = box.lowerBound..<(box.upperBound + 1)
     #expect(columns(of: Theme.fallbackDark.foreground, in: ctx, rows: band) == nil)
     #expect(columns(of: Theme.fallbackDark.muted, in: ctx, rows: band) == nil)
+    // The page knows where the box is.
+    let rect = try #require(page.pendingDiagramRects().first)
+    #expect(rect.size == cell.cellSize() && Int(rect.minY) == box.lowerBound)
+    let left = try #require(columns(of: Theme.fallbackDark.codeBackground, in: ctx, rows: band))
+    #expect(abs(Int(rect.minX) - left.lowerBound) <= 1)
     // It is no code block: nothing to copy or scroll, no diagram to open.
     #expect(page.codeBlockText(0) == nil && !page.isDiagram(0))
   }

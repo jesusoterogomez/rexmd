@@ -18,14 +18,26 @@ draws the page itself, as pixels, and shows them with the kitty graphics protoco
 ## Mermaid diagrams
 
 Mermaid is not compiled into rexmd. The library, `mermaid.min.js`, is installed inside `rexmd-handler.app`, and nothing
-of it is touched until a page builds a `mermaid` block: only then is the file read, WebKit loaded (it is not linked; the
-viewer opens it with `dlopen`) and one offscreen `WKWebView` made, which evaluates the library once. A document without
-a diagram never starts any of this. The web view draws one diagram at a time: Mermaid renders the SVG, WebKit draws it
-on a canvas at the page's pixel scale, and the PNG comes back to be decoded on a background queue, so the frame loop
-never waits on it. Until then the block shows its source as code; when the image arrives, new pages are laid out and
-swapped in at the reader's place, as for a file change. Results are kept by source text, theme colours and scale, so a
-reload or a new width draws nothing again, while a zoom or theme change does. The web view is let go three minutes
-after its last diagram, or as soon as the file no longer has one.
+of it is touched until a document with a `mermaid` block is read and one of its diagrams has never been drawn: only then
+is the file read, WebKit loaded (it is not linked; the viewer opens it with `dlopen`) and one offscreen `WKWebView` made,
+which evaluates the library once. That starts as soon as the file is parsed, so the web view loads while the first page
+is laid out. A document without a diagram, or whose diagrams are all in the disk cache, never starts any of this. The
+web view draws one diagram at a time: Mermaid renders the SVG, WebKit draws it on a canvas at the page's pixel scale,
+and the PNG comes back to be decoded on a background queue, so the frame loop never waits on it. Until then the block
+is an empty box in the code background, as tall as the diagram was the last time it was drawn (at another zoom or in
+another theme), or else as an estimate from its kind and shape (the longest path and widest rank of a graph, the
+messages of a sequence diagram); its source shows only if Mermaid cannot draw it. When the image arrives, new pages are
+laid out and swapped in at the reader's place, as for a file change. Results are kept in memory by source text, theme
+colours and scale, so a reload or a new width draws nothing again, while a zoom or theme change does. The web view is
+let go three minutes after its last diagram, or as soon as the file no longer has one.
+
+Drawn diagrams are also kept on disk, in `~/Library/Caches/rexmd/diagrams`: one file per diagram with its PNG and its
+natural size (or Mermaid's error), named by a hash of the source, the theme colours and the Mermaid configuration made
+of them, the scale, the drawing script and the library file itself (its size and modification time). Files are read and
+written on a queue of their own, never the frame loop; once they pass 32 MB, the least recently read go until they take
+24 MB. A diagram not in memory is looked for there first, so a document opened again shows its diagrams with no web
+view at all: the first paint waits up to 150 ms for a diagram in the first screen that is being read, so it is painted
+with its picture instead of an empty box. The diagram viewer's zoomed drawings are not kept on disk.
 
 A diagram is drawn at its natural size; one wider than the column gets a box in the same sideways-scrolling machinery
 as a wide code block. Drawing a block's tiles again for each sideways step would hand the terminal one tile per step
