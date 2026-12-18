@@ -24,8 +24,8 @@ struct SelectionTracker {
   /// Whether the left button was down, by the system's account, when the drag started. Only then does the system's
   /// button state end the drag, for a release outside the pane that the terminal never reports.
   var buttonSeenDown = false
-  /// Whether the viewer has set the pointer to the text I-beam.
-  var pointerIsText = false
+  /// The pointer shape the viewer last asked for.
+  var pointerShape: TerminalModes.PointerShape = .default
   /// A copy waiting for the rest of the document to be built, and the page it is on.
   var pendingCopy: NSRange?
   /// Copies whose plain text is being made off the main thread.
@@ -171,12 +171,15 @@ extension Viewer {
     setSelection(drag, on: page)
   }
 
-  /// The text I-beam over the page and while a selection drag is in progress, the default pointer elsewhere (OSC 22).
-  /// `force` sends it again even when unchanged, as on every motion report of a drag, in case the terminal reset it.
+  /// The pointer's shape (OSC 22): over the page (`text`), the pointing hand on a link and the text I-beam elsewhere,
+  /// the I-beam throughout a selection drag; the default pointer off the page. `force` sends it again even when
+  /// unchanged, as on every motion report of a drag, in case the terminal reset it.
   func setPointer(text: Bool, force: Bool = false) {
-    guard force || selecting.pointerIsText != text else { return }
-    selecting.pointerIsText = text
-    terminal.write(TerminalModes.pointerShape(text ? .text : .default))
+    let shape: TerminalModes.PointerShape =
+      !text ? .default : (selecting.drag == nil && links.hovered != nil ? .pointer : .text)
+    guard force || selecting.pointerShape != shape else { return }
+    selecting.pointerShape = shape
+    terminal.write(TerminalModes.pointerShape(shape))
   }
 
   // MARK: Keys

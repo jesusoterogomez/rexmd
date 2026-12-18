@@ -127,6 +127,8 @@ extension Viewer {
   func setHoveredLink(_ link: PageLink?) {
     guard link != links.hovered else { return }
     links.hovered = link
+    // A link under the pointer shows the pointing hand.
+    setPointer(text: barPointer.overPage)
     links.needsCommand = link.map { assumedAction(for: $0).needsCommand } ?? false
     links.status = link.map {
       linkStatusText(

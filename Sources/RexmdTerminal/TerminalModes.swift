@@ -39,6 +39,8 @@ public enum TerminalModes {
     case `default`
     /// The text I-beam.
     case text
+    /// The pointing hand, over a link.
+    case pointer
   }
 
   /// Sets the mouse pointer's shape over the pane (OSC 22). A terminal that does not know it ignores it.
