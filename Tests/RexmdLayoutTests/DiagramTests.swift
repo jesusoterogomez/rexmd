@@ -499,9 +499,16 @@ private let flowchart = """
 
   /// A data store kept in memory only, so WebKit's networking process ends with the web view.
   @Test(.enabled(if: CGSessionCopyCurrentDictionary() != nil, "needs a window server"))
-  func theWebViewKeepsNoDataOnDisk() throws {
+  func theWebViewKeepsNoDataOnDisk() async throws {
     #expect(WebKitRuntime.load())
-    let webView = try #require(WebKitRuntime.makeWebView())
+    var made: NSObject?
+    await OnceWaiter.wait { resume in
+      WebKitRuntime.makeWebView { webView, _ in
+        made = webView
+        resume()
+      }
+    }
+    let webView = try #require(made)
     #expect(webView.value(forKeyPath: "configuration.websiteDataStore.persistent") as? Bool == false)
     #expect((webView as? NSView)?.frame.size == CGSize(width: 800, height: 600))
   }

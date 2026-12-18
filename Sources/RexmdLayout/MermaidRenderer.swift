@@ -11,6 +11,10 @@ import ImageIO
 /// Each diagram is rendered to SVG by Mermaid, whose labels are SVG text, then drawn by WebKit itself onto a canvas at
 /// the page's scale and handed back as a PNG, so what is drawn is what a browser shows. The PNG is decoded on a
 /// background queue. A diagram that takes longer than `timeLimit` fails, and the renderer is spent.
+///
+/// The document is untrusted. The web view loads nothing from anywhere and runs no script but rexmd's
+/// (`WebKitRuntime.makeWebView(completion:)`); Mermaid runs at its strictest level (`config(_:)`); and a diagram's
+/// source and configuration reach the drawing script as arguments, never as script text.
 @MainActor final class WebDiagramRenderer: DiagramRendering {
   /// The longest a render may take.
   static let timeLimit: TimeInterval = 15
@@ -91,7 +95,15 @@ import ImageIO
 
   private func start(script: String?, hasWebKit: Bool) {
     guard let script else { return fail("the Mermaid library could not be read") }
-    guard hasWebKit, let webView = WebKitRuntime.makeWebView() else { return fail("WebKit could not be loaded") }
+    guard hasWebKit else { return fail("WebKit could not be loaded") }
+    WebKitRuntime.makeWebView { [weak self] webView, error in
+      guard let self else { return }
+      guard let webView else { return fail(error ?? "WebKit could not be loaded") }
+      evaluate(script, in: webView)
+    }
+  }
+
+  private func evaluate(_ script: String, in webView: NSObject) {
     self.webView = webView
     mark("webView")
     // `;0`: the script's own value would be its last statement's, which need not be one WebKit can hand back.
@@ -184,12 +196,19 @@ import ImageIO
   /// Mermaid's configuration for `colors`: the `base` theme, whose variables are all derived from a few, set from the
   /// page's theme. Nodes are filled with the code-box surface and outlined in the accent; lines are `muted`; text is
   /// the foreground. The background stays transparent, so the page shows through.
+  ///
+  /// The document is untrusted, so Mermaid runs at its strictest level, `stricter`: links and images keep only
+  /// relative and `data:` URLs, and HTML in labels stays text (`imageLabels` off). Mermaid 13 keeps `securityLevel`,
+  /// `imageLabels`, `linkSchemes` and its other `secure` keys out of reach of a diagram's `%%{init}%%` directive and
+  /// front matter, which can still change its theme.
   nonisolated static func config(_ colors: DiagramColors) -> [String: Any] {
     let background = DiagramColors.css(colors.background), foreground = DiagramColors.css(colors.foreground)
     let muted = DiagramColors.css(colors.muted), accent = DiagramColors.css(colors.accent)
     let surface = DiagramColors.css(colors.surface), border = DiagramColors.css(colors.border)
     let font = "-apple-system, BlinkMacSystemFont, \"Helvetica Neue\", sans-serif"
     return [
+      "securityLevel": "stricter",
+      "imageLabels": false,
       "startOnLoad": false,
       "theme": "base",
       "fontFamily": font,
@@ -276,6 +295,55 @@ import ImageIO
   init(frame: CGRect, configuration: NSObject)
 }
 
+/// A web view's navigation delegate: it lets through one load of a blank page, the one `WebKitRuntime` starts, and
+/// cancels every other navigation and response, so that blank page is the only one the web view ever shows. WebKit
+/// asks a delegate only for the methods it responds to, and calls them on the main thread.
+final class NavigationGuard: NSObject {
+  /// `WKNavigationActionPolicyCancel` / `WKNavigationResponsePolicyCancel`, and `...Allow`.
+  private static let cancel = 0, allow = 1
+  /// Called once the blank page has loaded (nil) or could not (the error's description); nil once it has been.
+  private var blankLoaded: ((String?) -> Void)?
+
+  /// Lets one load of `about:blank` through, then calls `completion` with how it ended.
+  func expectBlankLoad(_ completion: @escaping (String?) -> Void) {
+    blankLoaded = completion
+  }
+
+  @objc(webView:decidePolicyForNavigationAction:decisionHandler:)
+  func decide(_ webView: NSObject, action: NSObject, handler: @escaping @convention(block) (Int) -> Void) {
+    let url = action.value(forKeyPath: "request.URL.absoluteString") as? String
+    let isFrame = (action.value(forKeyPath: "targetFrame.mainFrame") as? Bool) == true
+    handler(blankLoaded != nil && isFrame && url == "about:blank" ? Self.allow : Self.cancel)
+  }
+
+  @objc(webView:decidePolicyForNavigationResponse:decisionHandler:)
+  func decide(_ webView: NSObject, response: NSObject, handler: @escaping @convention(block) (Int) -> Void) {
+    let url = response.value(forKeyPath: "response.URL.absoluteString") as? String
+    handler(blankLoaded != nil && url == "about:blank" ? Self.allow : Self.cancel)
+  }
+
+  @objc(webView:didFinishNavigation:)
+  func finished(_ webView: NSObject, navigation: NSObject?) {
+    end(nil)
+  }
+
+  @objc(webView:didFailNavigation:withError:)
+  func failed(_ webView: NSObject, navigation: NSObject?, error: NSError) {
+    end(error.localizedDescription)
+  }
+
+  @objc(webView:didFailProvisionalNavigation:withError:)
+  func failedEarly(_ webView: NSObject, navigation: NSObject?, error: NSError) {
+    end(error.localizedDescription)
+  }
+
+  private func end(_ error: String?) {
+    let completion = blankLoaded
+    blankLoaded = nil
+    completion?(error)
+  }
+}
+
 /// WebKit, loaded when first needed and driven through the Objective-C runtime, so the binary does not link it.
 @MainActor enum WebKitRuntime {
   private nonisolated static let path = "/System/Library/Frameworks/WebKit.framework/WebKit"
@@ -285,10 +353,67 @@ import ImageIO
     dlopen(path, RTLD_NOW) != nil
   }
 
-  /// A new `WKWebView`, never shown, with a data store of its own kept in memory only; `nil` when WebKit is not
-  /// loaded. With no persistent data store, WebKit's networking process ends soon after the web view is let go, as its
-  /// web content process does, instead of living as long as the viewer.
-  static func makeWebView() -> NSObject? {
+  /// The content rules every web view gets: every load is blocked, whatever its scheme (`http`, `https`, `file`,
+  /// `ws`, ...), except `data:` and `blob:` URLs, which stay in the page. The drawing script loads the SVG from a
+  /// `blob:` URL; nothing a diagram says can reach the network.
+  nonisolated static let contentRules = """
+    [
+      {"trigger": {"url-filter": ".*"}, "action": {"type": "block"}},
+      {"trigger": {"url-filter": "^data:"}, "action": {"type": "ignore-previous-rules"}},
+      {"trigger": {"url-filter": "^blob:"}, "action": {"type": "ignore-previous-rules"}}
+    ]
+    """
+  private static let rulesIdentifier = "rexmd-no-network"
+  /// `contentRules` compiled, once per process.
+  private static var compiledRules: NSObject?
+  /// The key a web view keeps its `NavigationGuard` under: the web view holds its delegate weakly.
+  nonisolated(unsafe) private static var guardKey: UInt8 = 0
+
+  /// A new web view, locked down: no loads but `data:` and `blob:` URLs (`contentRules`), no navigation away from the
+  /// blank page it loads first, and no script from web content (inline handlers, `<script>` elements, `javascript:`
+  /// URLs), only what rexmd evaluates. That blank page is loaded so the page's preferences, which turn web content's
+  /// script off, apply. `completion` gets the web view once the page has loaded, on the main thread, or why it could
+  /// not be made. It is never made without its rules.
+  static func makeWebView(completion: @escaping @MainActor (NSObject?, String?) -> Void) {
+    withRules { rules, error in
+      guard let rules else { return completion(nil, error ?? "the content rules could not be compiled") }
+      guard let webView = makeWebView(rules: rules) else { return completion(nil, "WebKit could not be loaded") }
+      let navigation = NavigationGuard()
+      objc_setAssociatedObject(webView, &guardKey, navigation, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+      webView.setValue(navigation, forKey: "navigationDelegate")
+      navigation.expectBlankLoad { error in
+        MainActor.assumeIsolated {
+          completion(error == nil ? webView : nil, error.map { "the blank page could not be loaded: " + $0 })
+        }
+      }
+      let load = NSSelectorFromString("loadHTMLString:baseURL:")
+      guard webView.responds(to: load) else { return completion(nil, "WebKit has no loadHTMLString") }
+      _ = webView.perform(load, with: "<!doctype html><html><head></head><body></body></html>", with: nil)
+    }
+  }
+
+  /// Calls `completion` with `contentRules` compiled, compiling them the first time.
+  private static func withRules(_ completion: @escaping @MainActor (NSObject?, String?) -> Void) {
+    if let compiledRules { return completion(compiledRules, nil) }
+    let selector = NSSelectorFromString("compileContentRuleListForIdentifier:encodedContentRuleList:completionHandler:")
+    guard let storeType = NSClassFromString("WKContentRuleListStore") as AnyObject?,
+      let store = storeType.perform(NSSelectorFromString("defaultStore"))?.takeUnretainedValue() as? NSObject,
+      store.responds(to: selector)
+    else { return completion(nil, "WebKit has no content rules") }
+    let function = unsafeBitCast(store.method(for: selector), to: Compile.self)
+    let handler: Completion = { list, error in
+      MainActor.assumeIsolated {
+        if let list = list as? NSObject, compiledRules == nil { compiledRules = list }
+        completion(compiledRules, error.map(message))
+      }
+    }
+    function(store, selector, rulesIdentifier as NSString, contentRules as NSString, handler)
+  }
+
+  /// A new `WKWebView` with `rules`, never shown, with a data store of its own kept in memory only. With no persistent
+  /// data store, WebKit's networking process ends soon after the web view is let go, as its web content process does,
+  /// instead of living as long as the viewer.
+  private static func makeWebView(rules: NSObject) -> NSObject? {
     guard let type = NSClassFromString("WKWebView") as? NSView.Type,
       let configurationType = NSClassFromString("WKWebViewConfiguration") as? NSObject.Type,
       let storeType = NSClassFromString("WKWebsiteDataStore") as AnyObject?,
@@ -296,12 +421,20 @@ import ImageIO
     else { return nil }
     let configuration = configurationType.init()
     configuration.setValue(store, forKey: "websiteDataStore")
+    guard let content = configuration.value(forKey: "userContentController") as? NSObject,
+      let pages = configuration.value(forKey: "defaultWebpagePreferences") as? NSObject,
+      let preferences = configuration.value(forKey: "preferences") as? NSObject
+    else { return nil }
+    _ = content.perform(NSSelectorFromString("addContentRuleList:"), with: rules)
+    pages.setValue(false, forKey: "allowsContentJavaScript")
+    preferences.setValue(false, forKey: "javaScriptCanOpenWindowsAutomatically")
     // `-[WKWebView initWithFrame:configuration:]`, called through a protocol that declares it, so the usual
     // alloc/init memory rules apply.
     let maker = unsafeBitCast(type as AnyClass, to: WebViewMaking.Type.self)
     return maker.init(frame: CGRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration) as? NSObject
   }
 
+  private typealias Compile = @convention(c) (AnyObject, Selector, NSString, NSString, Completion?) -> Void
   private typealias Completion = @convention(block) (AnyObject?, NSError?) -> Void
   private typealias Evaluate = @convention(c) (AnyObject, Selector, NSString, Completion?) -> Void
   private typealias CallAsync =
