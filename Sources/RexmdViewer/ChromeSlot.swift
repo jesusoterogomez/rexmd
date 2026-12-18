@@ -78,6 +78,28 @@ public struct BackdropSpec: Equatable, Sendable, ImageSized {
   }
 }
 
+/// What the link footer image shows: where the hovered link leads (`destination`, as `linkStatusText` gives it) and the
+/// hint for a link that opens only with Cmd held, in a box at most `maxWidthPx` wide. It is uploaded again only when one
+/// of these changes.
+public struct FooterSpec: Equatable, Sendable {
+  public var destination: String
+  public var hint: String?
+  public var maxWidthPx: Int
+  public var theme: Theme
+  public var scale: Double
+
+  public init(destination: String, hint: String?, maxWidthPx: Int, theme: Theme, scale: Double) {
+    self.destination = destination
+    self.hint = hint
+    self.maxWidthPx = maxWidthPx
+    self.theme = theme
+    self.scale = scale
+  }
+}
+
+/// The hint the link footer gives for a link that opens only with Cmd held.
+public let linkCommandHint = "⌘-click to open"
+
 /// What the progress strip image shows.
 public struct ProgressSpec: Equatable, Sendable {
   public var widthPx, heightPx: Int

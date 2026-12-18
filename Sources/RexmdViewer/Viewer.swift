@@ -87,6 +87,9 @@ import RexmdTerminal
   private var thumb = ChromeSlot<ThumbSpec>()
   /// The page-background strip shown above the page while overscroll pulls it down; made when first needed.
   private var backdrop = ChromeSlot<BackdropSpec>()
+  /// The link footer at the page area's bottom while a link is hovered, and the size of the image it holds.
+  private var footer = ChromeSlot<FooterSpec>()
+  private var footerSize: (widthPx: Int, heightPx: Int)?
   private var nextImageID: UInt32 = 1
   /// Commands for the terminal not written yet: transmissions and deletes.
   private var pending = ""
@@ -600,6 +603,8 @@ import RexmdTerminal
     var backdropHeightPx: Int
     var backdropBottomStartPx: Int
     var backdropBottomHeightPx: Int
+    var footer: UInt32?
+    var footerX, footerY: Int
   }
 
   private func draw(at t: Double) {
@@ -669,10 +674,8 @@ import RexmdTerminal
 
     // Chrome.
     let paneWidth = geometry.pane.widthPx
-    // While a link is hovered the bar shows where it leads, in place of the path.
-    let barText = links.status ?? shownPath
     let barSpec = BarSpec(
-      widthPx: paneWidth, heightPx: layout.barHeightPx, path: barText, mode: mode, theme: theme, scale: scale,
+      widthPx: paneWidth, heightPx: layout.barHeightPx, path: shownPath, mode: mode, theme: theme, scale: scale,
       note: barNoteShown(at: t), hover: barPointer.hover, find: barFind())
     show(&bar, .bar, barSpec, at: t) {
       ChromeRenderer.bar(
@@ -709,6 +712,24 @@ import RexmdTerminal
     showFilled(&backdrop, .backdrop, backdropSpec, at: t) {
       TileRasterizer.fillBackground(of: $0.theme, widthPx: $0.widthPx, heightPx: $0.heightPx, into: $1)
     }
+    // While a link is hovered, a small box at the page area's bottom says where it leads (and that it opens with Cmd).
+    // Rendered again only when the link, the pane's width, the scale or the theme changes.
+    let footerSpec = footerSpecShown(notice: notice, paneWidthPx: paneWidth)
+    if footerSpec == nil { footerSize = nil }
+    show(&footer, .footer, footerSpec, at: t) {
+      let image = ChromeRenderer.linkFooter(
+        destination: $0.destination, hint: $0.hint, maxWidthPx: $0.maxWidthPx, theme: $0.theme, scale: $0.scale)
+      footerSize = (image.width, image.height)
+      return image
+    }
+    var footerID: UInt32?, footerPlace = (x: 0, y: 0)
+    if let size = footerSize, footerSpec != nil, let id = footer.imageID {
+      let place = linkFooterPlace(
+        widthPx: size.widthPx, heightPx: size.heightPx, paneHeightPx: geometry.pane.rows * geometry.cellHeightPx,
+        rightLimitPx: scrollbar.thumbLeftPx, insetPx: Int((8 * scale).rounded()), pointer: links.pointer)
+      footerID = id
+      footerPlace = (place.x, place.y)
+    }
     guard let barID = bar.imageID else {
       if firstPaintMs == nil { waitingFor = "the bar image" }
       return
@@ -720,7 +741,7 @@ import RexmdTerminal
       geometry: geometry, pageIndex: pageIndex, slices: slices, tiles: tileIDs, bar: barID, progress: progress.imageID ?? 0,
       progressWidthPx: progressWidth, thumb: thumb.imageID, thumbTopPx: thumbTop, notice: notice,
       backdrop: backdrop.imageID, backdropHeightPx: gapPx, backdropBottomStartPx: gaps.bottomStartPx,
-      backdropBottomHeightPx: gaps.bottomPx)
+      backdropBottomHeightPx: gaps.bottomPx, footer: footerID, footerX: footerPlace.x, footerY: footerPlace.y)
     let work = tickWork(frameChanged: key != lastFrame, hasPending: !pending.isEmpty, isAnimating: scroll.isAnimating)
     lastTickWasIdle = work == .spareTime
     switch work {
@@ -741,7 +762,8 @@ import RexmdTerminal
         thumbWidthPx: scrollbar.thumbWidthPx, thumbLengthPx: thumbLength, commands: pending,
         backdrop: backdrop.imageID, backdropRow: geometry.pageTop.row, backdropOffsetY: geometry.pageTop.offsetPx,
         backdropHeightPx: gapPx, backdropBottomRow: bottomRow, backdropBottomOffsetY: bottomOffsetY,
-        backdropBottomHeightPx: gaps.bottomPx)
+        backdropBottomHeightPx: gaps.bottomPx, footer: footerID, footerWidthPx: footerSize?.widthPx ?? 0,
+        footerHeightPx: footerSize?.heightPx ?? 0, footerX: footerPlace.x, footerY: footerPlace.y)
       let (output, placed) = encodeFrame(input)
       pending = output
       placedTiles = placed
@@ -962,7 +984,7 @@ import RexmdTerminal
   }
 
   private func handleReply(id: UInt32, ok: Bool, message: String) {
-    let chromeIDs = Set([bar.imageID, progress.imageID, thumb.imageID, backdrop.imageID].compactMap { $0 })
+    let chromeIDs = Set([bar.imageID, progress.imageID, thumb.imageID, backdrop.imageID, footer.imageID].compactMap { $0 })
     switch routeReply(id: id, ok: ok, message: message, cache: &cache, chromeImageIDs: chromeIDs) {
     case .none: return
     case .error(let line): ViewerLog.write(line)
@@ -976,7 +998,8 @@ import RexmdTerminal
       let part: ChromePart? =
         bar.forget(imageID: id) ? .bar
         : progress.forget(imageID: id) ? .progress
-        : thumb.forget(imageID: id) ? .thumb : backdrop.forget(imageID: id) ? .backdrop : nil
+        : thumb.forget(imageID: id) ? .thumb : backdrop.forget(imageID: id) ? .backdrop
+        : footer.forget(imageID: id) ? .footer : nil
       if let part { chromeLost(part, at: monotonicSeconds(), reason: "keeps being lost (\(message))") }
       lastFrame = nil
     case .unknownGone: lastFrame = nil

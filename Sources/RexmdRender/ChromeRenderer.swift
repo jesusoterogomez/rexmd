@@ -276,9 +276,46 @@ public enum ChromeRenderer {
     return image(of: context)
   }
 
+  /// The link footer: a small rounded box in the bar's `background` with a 1 px `border` outline and 5 pt corners,
+  /// holding one line in 12 pt medium `muted` (the bar's font, a point smaller): the link's `destination` and, when
+  /// there is one, the `hint` after a separator (`linkFooterLabel`). The box is as wide as its text needs plus 8 pt a
+  /// side, at most `maxWidthPx`: a destination too long for that is shortened in the middle and the hint is kept. The
+  /// corners are transparent. The image is premultiplied RGBA; `straightRGBA(_:)` gives the bytes to transmit.
+  /// `maxWidthPx` must be positive.
+  public static func linkFooter(
+    destination: String, hint: String?, maxWidthPx: Int, theme: Theme, scale: Double
+  ) -> CGImage {
+    precondition(maxWidthPx > 0, "a link footer has a positive width")
+    let font = systemFont(points: 12, scale: scale)
+    let color = srgb(theme.muted.r, theme.muted.g, theme.muted.b)
+    let padX = (8 * scale).rounded(), padY = (4 * scale).rounded()
+    let label = linkFooterLabel(
+      destination: destination, hint: hint, maxWidth: max(0, Double(CGFloat(maxWidthPx) - 2 * padX)),
+      width: { Double(width(of: line($0, font: font, color: color))) })
+    let text = line(label, font: font, color: color)
+    let widthPx = max(1, min(maxWidthPx, Int((width(of: text) + 2 * padX).rounded(.up))))
+    let heightPx = max(1, Int((CTFontGetAscent(font) + CTFontGetDescent(font) + 2 * padY).rounded(.up)))
+    let context = topDownContext(data: nil, widthPx: widthPx, heightPx: heightPx)
+    let box = CGRect(x: 0, y: 0, width: widthPx, height: heightPx)
+    context.clear(box)
+    let radius = min(5 * scale, box.height / 2)
+    context.addPath(CGPath(roundedRect: box, cornerWidth: radius, cornerHeight: radius, transform: nil))
+    context.setFillColor(srgb(theme.background.r, theme.background.g, theme.background.b))
+    context.fillPath()
+    let outline = box.insetBy(dx: 0.5, dy: 0.5)
+    let outlineRadius = max(0, radius - 0.5)
+    context.addPath(CGPath(roundedRect: outline, cornerWidth: outlineRadius, cornerHeight: outlineRadius, transform: nil))
+    context.setStrokeColor(srgb(theme.border.r, theme.border.g, theme.border.b))
+    context.setLineWidth(1)
+    context.strokePath()
+    let inside = box.insetBy(dx: padX, dy: 0)
+    draw(text, at: CGPoint(x: inside.minX, y: baseline(of: font, in: box)), clip: inside, context: context)
+    return image(of: context)
+  }
+
   /// The path `text` shortened by `displayPath` until its line fits `maxWidth`.
   private static func fitted(_ text: String, font: CTFont, color: CGColor, maxWidth: CGFloat) -> CTLine {
-    // The path of the file, or while a link is hovered where it leads (a URL, `#anchor`, a path).
+    // The path of the file.
     let shown = displayDestination(text, maxWidth: Double(maxWidth)) {
       Double(width(of: line($0, font: font, color: color)))
     }

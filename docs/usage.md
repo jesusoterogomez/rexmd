@@ -70,7 +70,7 @@ that `rexmd setup` adds. `/` needs no setup.
 - **View toggle:** a click on `raw` or `preview` in the bar switches the view. Hovering the toggle shows the `R` key
   cap, the key that switches too.
 - **Links:** a click on a heading link scrolls to it; other links open with Cmd-click. The pointer over a link
-  underlines it and shows where it leads in the bar.
+  underlines it and shows where it leads in a small footer at the bottom-left of the page.
 - **File path:** a click or a Cmd-click on the file path in the bar reveals the file in Finder.
 - **Pane divider:** dragging a Rex pane divider re-lays out the page while the divider moves.
 
@@ -125,8 +125,10 @@ searched, or `No matches`. Every match is highlighted in the page, the current o
 
 A click on a link, pressed and released on the same link without a drag, follows it. A drag that starts on a link
 selects text as anywhere else, and a double-click on a link selects a word. While the pointer is over a link, the link
-is underlined and the bar shows where it leads in place of the file path. Only a link within the page opens on a plain
-click; the others need Cmd held at the press, and the bar says `Cmd-click to open` while the pointer is over one.
+is underlined and a faint footer at the bottom-left of the page area shows where it leads (the bar keeps the file
+path); the footer moves to the bottom-right while the pointer is over its spot. Only a link within the page opens on a
+plain click; the others need Cmd held at the press, and the footer adds `⌘-click to open` while the pointer is over
+one.
 
 - **Heading links:** `#heading` (and `file.md#heading` for the file shown) scrolls to that heading on a click, animated
   with the spring `g` and `G` use. Headings are found by their GitHub-style slug, so `## Getting started` is

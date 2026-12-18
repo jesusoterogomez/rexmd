@@ -74,6 +74,12 @@ public struct FrameInput {
   public var backdropBottomRow: Int
   public var backdropBottomOffsetY: Int
   public var backdropBottomHeightPx: Int
+  /// The link footer: its image (nil for none), its size, and where its top-left corner goes in the pane.
+  public var footer: UInt32?
+  public var footerWidthPx: Int
+  public var footerHeightPx: Int
+  public var footerX: Int
+  public var footerY: Int
 
   public init(
     slices: [Slice], tileImage: @escaping (Int) -> UInt32, previouslyPlaced: Set<UInt32>, bar: UInt32, progress: UInt32,
@@ -81,8 +87,14 @@ public struct FrameInput {
     cellWidthPx: Int = 0, cellHeightPx: Int = 0, barHeightPx: Int, progressHeightPx: Int = 0, thumbWidthPx: Int = 0,
     thumbLengthPx: Int = 0, commands: String = "", backdrop: UInt32? = nil, backdropRow: Int = 1,
     backdropOffsetY: Int = 0, backdropHeightPx: Int = 0, backdropBottomRow: Int = 1, backdropBottomOffsetY: Int = 0,
-    backdropBottomHeightPx: Int = 0
+    backdropBottomHeightPx: Int = 0, footer: UInt32? = nil, footerWidthPx: Int = 0, footerHeightPx: Int = 0,
+    footerX: Int = 0, footerY: Int = 0
   ) {
+    self.footer = footer
+    self.footerWidthPx = footerWidthPx
+    self.footerHeightPx = footerHeightPx
+    self.footerX = footerX
+    self.footerY = footerY
     self.backdropBottomRow = backdropBottomRow
     self.backdropBottomOffsetY = backdropBottomOffsetY
     self.backdropBottomHeightPx = backdropBottomHeightPx
@@ -119,7 +131,8 @@ public struct FrameInput {
 /// deleted when the gap is 0); the bar at row 1, `barHeightPx` tall, `z=1`; the progress strip over the bar's bottom rows (from the row and
 /// offset holding them, as a placement offset must stay inside its cell), cropped to `progressWidthPx`, `z=2`
 /// (its placement is deleted when that is 0 or less, since a zero width means the whole image to the terminal); the
-/// thumb, when there is one, `z=2`. Tile images placed before and not now lose their placement. Returns the output
+/// thumb, when there is one, `z=2`; the link footer, when there is one, placement 3 at `z=1` (an image deleted takes its
+/// placements with it). Tile images placed before and not now lose their placement. Returns the output
 /// and the tile images placed.
 public func encodeFrame(_ input: FrameInput) -> (output: String, placed: Set<UInt32>) {
   var out = Kitty.beginSync + input.commands
@@ -163,6 +176,13 @@ public func encodeFrame(_ input: FrameInput) -> (output: String, placed: Set<UIn
     out += Kitty.place(
       id: thumb, placement: 1, row: input.thumbRow, column: column, srcX: 0, srcY: 0, srcW: input.thumbWidthPx,
       srcH: input.thumbLengthPx, offsetX: offsetX, offsetY: input.thumbOffsetY, z: 2)
+  }
+  if let footer = input.footer, input.footerWidthPx > 0, input.footerHeightPx > 0 {
+    let (row, offsetY) = cellPosition(ofPx: input.footerY, cellPx: input.cellHeightPx)
+    let (column, offsetX) = cellPosition(ofPx: input.footerX, cellPx: input.cellWidthPx)
+    out += Kitty.place(
+      id: footer, placement: 3, row: row, column: column, srcX: 0, srcY: 0, srcW: input.footerWidthPx,
+      srcH: input.footerHeightPx, offsetX: offsetX, offsetY: offsetY, z: 1)
   }
   for id in input.previouslyPlaced.subtracting(placed).sorted() {
     out += Kitty.deletePlacement(id: id, placement: 1)

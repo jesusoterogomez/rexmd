@@ -81,7 +81,7 @@ private func scheme(of text: String) -> String? {
 
 private func decoded(_ text: String) -> String { text.removingPercentEncoding ?? text }
 
-/// What the bar shows while the pointer is over a link to `target`: an anchor as `#slug`, a file as its home-relative
+/// What the link footer says while the pointer is over a link to `target`: an anchor as `#slug`, a file as its home-relative
 /// path (with `#anchor`), a URL as written. `destination` is the link as written, shown when there is no better text.
 public func linkStatusText(for target: LinkTarget, destination: String, home: String) -> String {
   switch target {

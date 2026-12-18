@@ -315,10 +315,42 @@ import Testing
     #expect(!action("").needsCommand)
   }
 
-  @Test func theBarHintShowsOnlyForAHoveredLinkThatNeedsCmd() {
-    #expect(barNote(text: nil, hover: nil, linkHint: linkCommandHint) == .text("Cmd-click to open"))
-    #expect(barNote(text: "Copied", hover: nil, linkHint: linkCommandHint) == .text("Copied"))
-    #expect(barNote(text: nil, hover: nil, linkHint: nil) == nil)
+  @Test func aHoveredLinkAddsNothingToTheBar() {
+    // The bar's note depends on a copy note, a zoom level and the toggle's hover only.
+    #expect(barNote(text: nil, hover: nil) == nil)
+    #expect(barNote(text: nil, hover: .path) == nil)
+    #expect(barNote(text: "Copied", hover: nil) == .text("Copied"))
+  }
+
+  /// The footer's whole text for `destination`, as the viewer builds it, measured one unit per character.
+  func footerText(_ destination: String, existing: [String] = [], maxWidth: Double = 1000) -> String {
+    let present = Set(existing)
+    let target = resolveLink(destination, relativeTo: shown) { present.contains($0.path) }
+    let hint = linkAction(for: target, shownFile: shown, inspect: { _ in nil }).needsCommand ? linkCommandHint : nil
+    return linkFooterLabel(
+      destination: linkStatusText(for: target, destination: destination, home: "/Users/someone"), hint: hint,
+      maxWidth: maxWidth, width: { Double($0.count) })
+  }
+
+  @Test func theFooterNamesTheDestinationAndTheCmdHintForUrlsFilesAndMarkdownFiles() {
+    #expect(footerText("https://example.com/x") == "https://example.com/x  ·  ⌘-click to open")
+    #expect(footerText("../a.md#b", existing: ["/docs/a.md"]) == "/docs/a.md#b  ·  ⌘-click to open")
+    #expect(footerText("report.pdf", existing: ["/docs/guide/report.pdf"]) == "/docs/guide/report.pdf  ·  ⌘-click to open")
+  }
+
+  @Test func theFooterForAHeadingLinkHasNoHint() {
+    #expect(footerText("#usage") == "#usage")
+    #expect(footerText("intro.md#top", existing: ["/docs/guide/intro.md"]) == "/docs/guide/intro.md#top")
+  }
+
+  @Test func aLongDestinationIsShortenedInTheMiddleAndTheHintStays() {
+    let text = footerText("https://example.com/a/very/long/path/to/some/page.html#section", maxWidth: 40)
+    #expect(text.hasSuffix("  ·  ⌘-click to open"))
+    #expect(text.contains("…"))
+    #expect(text.hasPrefix("https:"))
+    #expect(text.count <= 40)
+    // No room for any destination: the hint stands alone.
+    #expect(footerText("https://example.com/x", maxWidth: 16) == linkCommandHint)
   }
 
   @Test func anInjectedOpenerReceivesTheNewPaneFile() {

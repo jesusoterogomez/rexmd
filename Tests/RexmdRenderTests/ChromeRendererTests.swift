@@ -342,3 +342,26 @@ private func lies(_ color: RGB, between a: RGB, and b: RGB) -> Bool {
   }
   return within(color.r, a.r, b.r) && within(color.g, a.g, b.g) && within(color.b, a.b, b.b)
 }
+
+@Suite struct LinkFooterRenderTests {
+  @Test func theFooterIsASmallRoundedBoxInTheBarsColoursWithinItsMaxWidth() {
+    for (_, theme) in ChromeRendererTests.fallbacks {
+      let image = ChromeRenderer.linkFooter(
+        destination: "https://example.com/x", hint: "⌘-click to open", maxWidthPx: 900, theme: theme, scale: 2)
+      #expect(image.width > 100 && image.width <= 900)
+      #expect(image.height > 20 && image.height < 80)
+      let bytes = pixels(of: image).bytes
+      // The corner is transparent, the middle of the left edge is the border and the inside is the bar's background.
+      #expect(bytes[3] == 0)
+      #expect(pixel(image, x: 0, y: image.height / 2) == theme.border)
+      #expect(pixel(image, x: 3, y: image.height / 2) == theme.background)
+    }
+  }
+
+  @Test func aDestinationTooLongForTheMaxWidthMakesABoxAtThatWidth() {
+    let image = ChromeRenderer.linkFooter(
+      destination: "https://example.com/" + String(repeating: "long/", count: 60), hint: "⌘-click to open",
+      maxWidthPx: 500, theme: .fallbackDark, scale: 2)
+    #expect(image.width <= 500 && image.width > 450)
+  }
+}

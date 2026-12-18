@@ -22,25 +22,20 @@ func barHover(x: Int, y: Int, layout: ChromeLayout, pathExtent: Range<Int>?) -> 
   return nil
 }
 
-/// What shows just left of the toggle: a note (`Copied`, a zoom level) while it lasts, else the hint of the link under
-/// the pointer (`linkHint`), else the `R` key cap while the pointer is over the toggle, else nothing.
-func barNote(text: String?, hover: BarHover?, linkHint: String? = nil) -> BarNote? {
+/// What shows just left of the toggle: a note (`Copied`, a zoom level) while it lasts, else the `R` key cap while the
+/// pointer is over the toggle, else nothing. A hovered link changes nothing in the bar (the link footer says where it
+/// leads).
+func barNote(text: String?, hover: BarHover?) -> BarNote? {
   if let text { return .text(text) }
-  if let linkHint { return .text(linkHint) }
   if case .segment = hover { return .keyHint("R") }
   return nil
 }
-
-/// The hint shown while the pointer is over a link that opens only with Cmd held.
-let linkCommandHint = "Cmd-click to open"
 
 /// The bar's pointer: hover, and a click on the path revealing the file in Finder.
 extension Viewer {
   /// What shows left of the toggle at time `t`.
   func barNoteShown(at t: Double) -> BarNote? {
-    barNote(
-      text: barStatus(at: t) ?? keptFindNote, hover: barPointer.hover,
-      linkHint: links.needsCommand ? linkCommandHint : nil)
+    barNote(text: barStatus(at: t) ?? keptFindNote, hover: barPointer.hover)
   }
 
   /// The path's clickable extent with what the bar shows at time `t`.

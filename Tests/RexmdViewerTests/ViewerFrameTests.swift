@@ -120,3 +120,20 @@ import Testing
     // Page row 512 is 536 px below row 2's top: row 2 + 17, 26 px down.
     #expect(slices.dropFirst().first == Slice(tileIndex: 1, srcY: 0, height: 388, row: 19, offsetY: 26))
   }}
+
+@Suite struct LinkFooterFrameTests {
+  private func input(footer: UInt32?) -> FrameInput {
+    FrameInput(
+      slices: [], tileImage: { _ in 0 }, previouslyPlaced: [], bar: 1, progress: 2, progressWidthPx: 0, paneWidthPx: 1200,
+      thumb: nil, thumbRow: 0, thumbOffsetY: 0, thumbX: 0, lastRow: 59, cellWidthPx: 16, cellHeightPx: 30, barHeightPx: 54,
+      progressHeightPx: 4, footer: footer, footerWidthPx: 300, footerHeightPx: 40, footerX: 40, footerY: 1000)
+  }
+
+  @Test func theFooterIsPlacedAtItsSpotAboveThePageAndNotPlacedWithoutAnImage() {
+    let (out, _) = encodeFrame(input(footer: 9))
+    // x 40 is column 3, 8 px in; y 1000 is row 34, 10 px down.
+    #expect(out.contains(Kitty.place(
+      id: 9, placement: 3, row: 34, column: 3, srcX: 0, srcY: 0, srcW: 300, srcH: 40, offsetX: 8, offsetY: 10, z: 1)))
+    #expect(!encodeFrame(input(footer: nil)).output.contains("p=3"))
+  }
+}

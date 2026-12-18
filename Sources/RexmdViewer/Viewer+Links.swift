@@ -6,10 +6,10 @@ import RexmdScroll
 /// The viewer's link state: the link under the pointer, and a press waiting for its release.
 struct LinkState {
   var opener = LinkOpener.rex()
-  /// The link the pointer is over, shown underlined, and the bar's text for it.
+  /// The link the pointer is over, shown underlined, and the link footer's destination text for it.
   var hovered: PageLink?
   var status: String?
-  /// Whether the hovered link opens only with Cmd held (the bar says so).
+  /// Whether the hovered link opens only with Cmd held (the link footer says so).
   var needsCommand = false
   /// The pointer's last reported position and, by the system's account, where it was then: the terminal reports
   /// nothing once the pointer leaves the pane, so a pointer that moved with no report has left.
@@ -78,7 +78,7 @@ extension Viewer {
   }
 
   /// What a click on `link` would do, worked out without touching the disk: every file is taken to exist and none to
-  /// be unsafe. For the hint and the press's trace, which only need to know whether Cmd is wanted.
+  /// be unsafe. For the footer's hint and the press's trace, which only need to know whether Cmd is wanted.
   private func assumedAction(for link: PageLink) -> LinkAction {
     linkAction(for: resolveLink(link.destination, relativeTo: file) { _ in true }, shownFile: file, inspect: { _ in nil })
   }
@@ -86,7 +86,7 @@ extension Viewer {
   // MARK: Hover
 
   /// A motion report with no button held, at (`x`, `y`): the link under the pointer is underlined and its destination
-  /// shows in the bar.
+  /// shows in the link footer.
   func updateLinkHover(x: Int, y: Int) {
     links.pointer = (x, y)
     links.screenLocation = NSEvent.mouseLocation
@@ -114,7 +114,16 @@ extension Viewer {
     setHoveredLink(pageLink(atX: pointer.x, y: pointer.y))
   }
 
-  /// Underlines `link` on the shown page and puts its destination in the bar; nil for none.
+  /// What the link footer shows now: the hovered link's destination and Cmd hint, in a box at most 60 % of the pane's
+  /// width. Nil (no footer) when no link is hovered, a notice replaces the page, or find is open.
+  func footerSpecShown(notice: String?, paneWidthPx: Int) -> FooterSpec? {
+    guard let destination = links.status, links.hovered != nil, notice == nil, !find.field.isOpen else { return nil }
+    return FooterSpec(
+      destination: destination, hint: links.needsCommand ? linkCommandHint : nil,
+      maxWidthPx: max(1, paneWidthPx * 6 / 10), theme: theme, scale: scale)
+  }
+
+  /// Underlines `link` on the shown page and keeps what the link footer says about it; nil for none.
   func setHoveredLink(_ link: PageLink?) {
     guard link != links.hovered else { return }
     links.hovered = link
