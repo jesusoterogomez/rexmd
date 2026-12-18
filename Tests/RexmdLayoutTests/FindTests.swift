@@ -78,9 +78,6 @@ import Testing
     #expect(page.firstFindMatch(atOrAfter: starts[1]) == 1)
     #expect(page.firstFindMatch(atOrAfter: starts[1] + 1) == 2)
     #expect(page.firstFindMatch(atOrAfter: starts[2] + 1) == nil)
-    #expect(page.lastFindMatch(before: starts[2]) == 1)
-    #expect(page.lastFindMatch(before: starts[0]) == nil)
-    #expect(page.lastFindMatch(before: starts[2] + 1) == 2)
   }
 
   /// A page of more than the 2,000 lines built at the start is searched as the rest is built, in steps, and the matches

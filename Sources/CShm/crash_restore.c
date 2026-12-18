@@ -66,14 +66,6 @@ void rexmd_crash_forget_all_shm(void) {
   for (int i = 0; i < slot_count; i++) atomic_store_explicit(&slots[i].number, 0, memory_order_release);
 }
 
-int rexmd_crash_noted_shm_count(void) {
-  int count = 0;
-  for (int i = 0; i < slot_count; i++) {
-    if (atomic_load_explicit(&slots[i].number, memory_order_acquire) != 0) count++;
-  }
-  return count;
-}
-
 void rexmd_crash_set_termios(const struct termios *original) {
   original_termios = *original;
   atomic_store(&has_original_termios, 1);

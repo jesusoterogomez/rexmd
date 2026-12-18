@@ -51,12 +51,6 @@ extension Page {
     return low < find.matches.count ? low : nil
   }
 
-  /// The last match found so far that starts before `character`; nil when there is none.
-  public func lastFindMatch(before character: Int) -> Int? {
-    let after = firstFindMatch(atOrAfter: character) ?? find.matches.count
-    return after > 0 ? after - 1 : nil
-  }
-
   /// Starts a search for `query`, forgetting the matches of the last one; an empty query ends the search. Returns the
   /// page rects to redraw: where the old matches were drawn. The matches of the new search come from `continueFind`.
   @discardableResult public func startFind(query: String, caseSensitive: Bool) -> [CGRect] {

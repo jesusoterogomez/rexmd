@@ -40,7 +40,4 @@ void rexmd_crash_forget_shm(const char *name);
 /// Forgets every noted name.
 void rexmd_crash_forget_all_shm(void);
 
-/// How many names are noted, for tests.
-int rexmd_crash_noted_shm_count(void);
-
 #endif

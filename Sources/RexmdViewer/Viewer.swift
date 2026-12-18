@@ -192,8 +192,6 @@ import RexmdTerminal
   private var lastPaneRead: PaneSize?
   private var waitingFor: String? = "a pane size"
   private var loggedHighlightError = false
-  /// `REXMD_DEBUG_CRASH`, for testing the crash handler: the viewer crashes this way right after its first paint.
-  private let debugCrash = ProcessInfo.processInfo.environment["REXMD_DEBUG_CRASH"]
 
   static let tileBudgetBytes = 64_000_000
   /// How long a frame that scrolls the view may have spent drawing for it to start another tile (Goal 4: at most 2 ms
@@ -421,7 +419,6 @@ import RexmdTerminal
     }
     if frameIsMeasured, frameMovedView { frameWork.record(seconds: monotonicSeconds() - t) }
     writeDebugState(at: t)
-    if let debugCrash, firstPaintMs != nil { crashForTesting(debugCrash) }
   }
 
   /// Whether this frame left work for the next ones (the loop's rate, Viewer+Loop.swift): a visible tile waiting for
@@ -1321,20 +1318,6 @@ import RexmdTerminal
         diagrams.coldStartMarks.mapValues { (($0 - start) * 1000).rounded() }
       } ?? [:], loopRate: "\(loop.rate)")
     debugWriter?.update(state, at: t)
-  }
-}
-
-/// Crashes the process `kind` way: `abort` (SIGABRT), `segv` (a bad memory access), or else a Swift trap. Only for
-/// testing the crash handler through `REXMD_DEBUG_CRASH`.
-private func crashForTesting(_ kind: String) -> Never {
-  switch kind {
-  case "abort":
-    abort()
-  case "segv":
-    UnsafeMutablePointer<Int>(bitPattern: 8)!.pointee = 1
-    fatalError("unreachable")
-  default:
-    fatalError("REXMD_DEBUG_CRASH")
   }
 }
 
