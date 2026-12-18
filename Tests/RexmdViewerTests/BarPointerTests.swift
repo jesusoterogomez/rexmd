@@ -1,5 +1,6 @@
 import RexmdRender
 import RexmdScroll
+import RexmdSetup
 import RexmdTerminal
 @testable import RexmdViewer
 import Testing
@@ -58,5 +59,23 @@ import Testing
     #expect(barNote(text: nil, hover: .path) == nil)
     #expect(barNote(text: "Copied", hover: .segment(.preview)) == .text("Copied"))
     #expect(barNote(text: "125 %", hover: nil) == .text("125 %"))
+  }
+
+  /// The key block's note is faint, and gives way to any other note and to the toggle's key hint.
+  @Test func theKeyBlockNoteGivesWayToTheOthers() {
+    let note = KeyBlockRefresher.note
+    #expect(barNote(text: nil, faint: note, hover: nil) == .faint(note))
+    #expect(barNote(text: nil, faint: note, hover: .path) == .faint(note))
+    #expect(barNote(text: "Copied", faint: note, hover: nil) == .text("Copied"))
+    #expect(barNote(text: nil, faint: note, hover: .segment(.raw)) == .keyHint("R"))
+  }
+
+  /// It shows for `keyBlockNoteSeconds` from when the refresh asked for it, and not before.
+  @Test func theKeyBlockNoteShowsForAWhile() {
+    #expect(keyBlockNote(shownAt: nil, now: 5) == nil)
+    #expect(keyBlockNote(shownAt: 5, now: 4.9) == nil)
+    #expect(keyBlockNote(shownAt: 5, now: 5) == KeyBlockRefresher.note)
+    #expect(keyBlockNote(shownAt: 5, now: 5 + keyBlockNoteSeconds - 0.01) == KeyBlockRefresher.note)
+    #expect(keyBlockNote(shownAt: 5, now: 5 + keyBlockNoteSeconds) == nil)
   }
 }

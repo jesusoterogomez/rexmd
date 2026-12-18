@@ -201,6 +201,27 @@ command palette turns the swipe back on by hand.
 handler looks up the app that sent the request: a request from Rex becomes `rexmd open`, which runs `rex run --split
 right` with `rexmd view FILE` in the new pane; any other request goes to the app that handled Markdown before.
 
+## Keeping Rex's key block current
+
+The block `rexmd setup` writes into Rex's `init.lua` carries a stamp on its first line, `v<revision>-<hash>`: a
+revision raised by hand whenever the block changes, and the first 12 hex digits of the SHA-256 of its body. Blocks
+written before stamps existed have none and count as revision 0. At start, on the swipe guard's queue (so before its
+first switch), a viewer compares the installed block with its own. The current block, a later revision, or no block at
+all is left alone. Otherwise it parses the `rex.bind` and `rex.unbind` calls out of both blocks, ignoring spacing and
+comments. If they are the same, only the block's own actions differ, so the viewer refreshes the block itself:
+
+1. Under an exclusive lock on `key-block.lock` in the support directory, so panes starting together don't race, and
+   only when `key-block.json` there shows no earlier try for this stamp.
+2. It copies `init.lua` to `init.lua.rexmd-backup`, writes the new bytes, with only the marked block changed, to a
+   temporary file beside the file `init.lua` points to (through a symlink when it is one), and renames it into place.
+3. It runs `rex config reload` and asks `rex actions` for the two sidebar swipe actions.
+4. If any step fails it writes the old bytes back and reloads again.
+
+A block whose keys changed, a second block, or a failed refresh is left for `rexmd setup`, and the bar shows a faint
+note. The outcome goes to `key-block.json`, so each rexmd version tries, and shows the note, once per machine.
+Everything the viewer does is logged to `viewer.log`. `rexmd setup` and `rexmd uninstall` use the same backup and
+symlink-aware write.
+
 ## Performance limits
 
 `scripts/e2e.sh` checks these limits on the real viewer in Rex, on a generated 50,000-line document for the large-file

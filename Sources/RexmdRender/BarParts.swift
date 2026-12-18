@@ -4,6 +4,8 @@ import RexmdScroll
 public enum BarNote: Equatable, Sendable {
   /// `Copied`, or a zoom level, in the accent colour.
   case text(String)
+  /// A quiet hint in the muted colour, such as asking for `rexmd setup` once after an upgrade.
+  case faint(String)
   /// A key cap with this letter: the key that does what the pointer is over.
   case keyHint(String)
 }

@@ -39,6 +39,12 @@ final class SwipeGuard: Sendable {
       isEnabled: swipeGuardEnabled(environment: environment), executable: Bundle.main.executableURL)
   }
 
+  /// Runs `work` on the guard's queue, ahead of every switch asked for after this: the key block's refresh at start
+  /// (Viewer+KeyBlock.swift), so the first switch looks up Rex's actions once the refresh is done.
+  func runBeforeSwitches(_ work: @escaping @Sendable () -> Void) {
+    queue.async(execute: work)
+  }
+
   /// Ends a pause whose owner is gone or whose lease ran out (a viewer killed outright, with no watchdog left).
   func recoverAtStart() {
     queue.async { [store] in store.perform(.recover) }

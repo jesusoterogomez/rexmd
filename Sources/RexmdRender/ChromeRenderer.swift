@@ -112,7 +112,7 @@ public enum ChromeRenderer {
   /// A note's font: 13 pt medium for text, 11 pt for a key cap.
   private static func noteFont(_ note: BarNote, scale: Double) -> CTFont {
     switch note {
-    case .text: systemFont(points: 13, scale: scale)
+    case .text, .faint: systemFont(points: 13, scale: scale)
     case .keyHint: systemFont(points: 11, scale: scale)
     }
   }
@@ -123,7 +123,8 @@ public enum ChromeRenderer {
     let right = layout.rawSegment.minX - (8 * scale).rounded()
     let width: CGFloat
     switch note {
-    case .text(let text): width = Self.width(of: line(text, font: noteFont(note, scale: scale), color: srgb(0, 0, 0)))
+    case .text(let text), .faint(let text):
+      width = Self.width(of: line(text, font: noteFont(note, scale: scale), color: srgb(0, 0, 0)))
     case .keyHint(let key):
       let letter = Self.width(of: line(key, font: noteFont(note, scale: scale), color: srgb(0, 0, 0)))
       width = max((18 * scale).rounded(), (letter + 10 * scale).rounded())
@@ -132,7 +133,7 @@ public enum ChromeRenderer {
     return box.minX >= CGFloat(layout.pathLeftPx) ? box : nil
   }
 
-  /// A bar's note: `Copied` or a zoom level in `accent`, or a key cap (a rounded `border` outline with the key's letter
+  /// A bar's note: `Copied` or a zoom level in `accent`, a faint note in `muted`, or a key cap (a rounded `border` outline with the key's letter
   /// in `muted`), centred in the rows above the edge as the path is.
   private static func drawNote(
     _ note: BarNote, layout: ChromeLayout, theme: Theme, scale: Double, rowsAbove: Int, context: CGContext
@@ -140,8 +141,9 @@ public enum ChromeRenderer {
     guard let box = noteBox(note, layout: layout, scale: scale, rowsAbove: rowsAbove), box.height > 0 else { return }
     let font = noteFont(note, scale: scale)
     switch note {
-    case .text(let text):
-      let label = line(text, font: font, color: srgb(theme.accent.r, theme.accent.g, theme.accent.b))
+    case .text(let text), .faint(let text):
+      let color = note == .text(text) ? theme.accent : theme.muted
+      let label = line(text, font: font, color: srgb(color.r, color.g, color.b))
       draw(label, at: CGPoint(x: box.minX, y: baseline(of: font, in: box)), clip: box.insetBy(dx: -1, dy: 0), context: context)
     case .keyHint(let key):
       let capHeight = min((18 * scale).rounded(), box.height)

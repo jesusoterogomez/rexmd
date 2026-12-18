@@ -54,18 +54,36 @@ public struct Doctor {
 
   /// The key block is in init.lua, and `rex keymap` shows Cmd-A and Cmd-F bound to rexmd's actions.
   func rexKeysLine(_ file: URL) -> DoctorLine {
-    switch RexKeyBlock.state(of: file) {
+    let text = (try? ConfigFileWrite.read(file)).flatMap { $0 }.map { String(decoding: $0, as: UTF8.self) } ?? ""
+    let block = "rexmd's key block (Cmd-A, Cmd-F, Cmd-=/-/0, sidebar swipe actions)"
+    switch RexKeyBlock.update(for: text) {
     case .current: break
     case .missing:
+      return DoctorLine(.fail, "\(block) is missing in \(file.path): run \"rexmd setup\"")
+    case .newer:
       return DoctorLine(
         .fail,
-        "rexmd's key block (Cmd-A, Cmd-F, Cmd-=/-/0, sidebar swipe actions) is missing in \(file.path): "
+        "\(block) in \(file.path) was written by a newer rexmd: update this rexmd, or run \"rexmd setup\" to write "
+          + "this one's")
+    case .needsSetup(.several):
+      return DoctorLine(.fail, "\(block) in \(file.path) is out of date and there more than once: run \"rexmd setup\"")
+    case .needsSetup(.keysChanged):
+      return DoctorLine(
+        .fail,
+        "\(block) in \(file.path) is out of date and its keys changed, which viewers leave to you: "
           + "run \"rexmd setup\"")
-    case .outdated:
+    case .refresh:
+      let record = KeyBlockRecord.load(from: paths.directory)
+      if record?.stamp == RexKeyBlock.stamp.text, record?.outcome == .failed {
+        return DoctorLine(
+          .fail,
+          "\(block) in \(file.path) is out of date, and a viewer could not refresh it (see \(paths.log.path)): "
+            + "run \"rexmd setup\"")
+      }
       return DoctorLine(
         .fail,
-        "rexmd's key block (Cmd-A, Cmd-F, Cmd-=/-/0, sidebar swipe actions) in \(file.path) is out of date, "
-          + "edited or there twice: run \"rexmd setup\"")
+        "\(block) in \(file.path) is out of date; its keys are the same, so the next rexmd viewer started in Rex "
+          + "refreshes it, or run \"rexmd setup\"")
     }
     guard let rexPath = (try? Config.load(from: paths.configFile))??.rexPath, let keymap = rex.keymap(rexPath: rexPath)
     else {

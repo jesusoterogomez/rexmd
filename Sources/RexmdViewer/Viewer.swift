@@ -94,6 +94,9 @@ import RexmdTerminal
   let swipeGuard = SwipeGuard.fromEnvironment()
   var swipePointer = SwipeGuardPointer()
   var rexIsFrontmost = true
+  /// When the bar's key block note was asked for, once a version, when Rex's key block needs `rexmd setup`
+  /// (Viewer+KeyBlock.swift).
+  var keyBlockNoteAt: Double?
 
   // What the terminal holds.
   private var cache = TileCache(budgetBytes: Viewer.tileBudgetBytes, tileBytes: 1)
@@ -228,6 +231,8 @@ import RexmdTerminal
     themeFirstQueriedAt = monotonicSeconds()
     queryTheme(at: themeFirstQueriedAt)
     startSignalSources()
+    // Ahead of the guard's first switch, which then finds Rex's actions as the refresh left them.
+    startKeyBlockRefresh()
     startSwipeGuard()
     // The gate's wait starts now: the file is parsed, and the page built, while it waits for a stable size.
     _ = gate.observe(PaneSize.read(fd: STDOUT_FILENO), at: monotonicSeconds())

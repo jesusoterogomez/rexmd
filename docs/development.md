@@ -62,6 +62,27 @@ size, so the viewer never paints and every check fails.
 | `scripts/make-large-fixture.sh` | Writes the 50,000-line `Tests/Fixtures/large.md` |
 | `scripts/embed-highlightjs.sh` | Regenerates `EmbeddedHighlightJS.swift` after `highlight.min.js` is replaced |
 
+## Releasing
+
+- **Key block revision.** When a release changes the Rex key block (`RexKeyBlock.body`), raise
+  `RexKeyBlock.revision` by one and update the stamp pinned in `KeyBlockUpdateTests`, which fails until you do.
+  Upgraded viewers refresh earlier blocks themselves only when the key bindings are unchanged. A release that adds,
+  removes or rebinds a key needs every user to run `rexmd setup`, so say so in the release notes.
+- **Homebrew caveats.** The formula in the coming tap should print this after install and upgrade:
+
+  ```ruby
+  def caveats
+    <<~EOS
+      Run `rexmd setup` once from a Rex pane. It makes Cmd-click on a Markdown path open rexmd, and adds
+      rexmd's key block (Cmd-A, Cmd-F, zoom keys, silent sidebar swipe) to Rex's init.lua.
+
+      Upgrades refresh that block automatically the first time a viewer opens, unless a release
+      changes its keys. Then the viewer's bar asks you to run `rexmd setup` again.
+      `rexmd doctor` checks the installation.
+    EOS
+  end
+  ```
+
 ## Repository layout
 
 | Path | Contents |

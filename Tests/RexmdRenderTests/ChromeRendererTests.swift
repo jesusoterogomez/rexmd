@@ -82,6 +82,21 @@ import Testing
     }
   }
 
+  /// A faint note (the key block's "Run rexmd setup") is drawn in `muted`, where `Copied` would be `accent`: with no
+  /// path, every pixel left of the toggle lies between `background` and `muted`, and there is ink.
+  @Test func aFaintNoteIsMuted() {
+    let l = ChromeLayout(paneWidthPx: 1200, cellHeightPx: 30, scale: 2)
+    for (name, theme) in Self.fallbacks {
+      let image = ChromeRenderer.bar(
+        layout: l, widthPx: 1200, path: "", mode: .preview, theme: theme, scale: 2,
+        note: .faint("Run rexmd setup to update Rex keys"))
+      let left = colors(
+        in: CGRect(x: 0, y: 0, width: Int(l.rawSegment.minX), height: l.barHeightPx - l.progressHeightPx), of: image)
+      #expect(left.contains { $0 != theme.background }, "\(name): no note")
+      #expect(left.allSatisfy { lies($0, between: theme.background, and: theme.muted) }, "\(name): note not muted")
+    }
+  }
+
   /// Descenders of the path are whole: below the baseline the path's ink reaches as far as the same text drawn
   /// unclipped in a tall bitmap, at scales 1 and 2.
   @Test func pathDescendersAreWhole() {

@@ -12,9 +12,10 @@ import Foundation
 ///
 /// The begin line no longer changes with the keys. Every block whose begin line starts with `beginPrefix` is rexmd's,
 /// including those of earlier versions, which named the keys there: setup replaces them all with one current block, and
-/// uninstall removes them all.
+/// uninstall removes them all. Since revision 1 the begin line carries the block's stamp (`Stamp`, KeyBlockUpdate.swift),
+/// so a viewer can tell an earlier block from a later one and refresh it.
 public enum RexKeyBlock {
-  static let begin = "-- >>> rexmd (managed by rexmd setup; edits are replaced) >>>"
+  static let begin = "-- >>> rexmd \(stamp.text) (managed by rexmd setup; edits are replaced) >>>"
   static let end = "-- <<< rexmd <<<"
   /// The start of the begin line of any rexmd block, this version's or an earlier one's.
   static let beginPrefix = "-- >>> rexmd"
@@ -168,23 +169,29 @@ public enum RexKeyBlock {
   }
 
   /// Puts the block in `file`, creating the file (and its folder) when missing. Returns whether the file changed.
+  /// Written as `ConfigFileWrite` does: through a symlink, with a backup.
   @discardableResult static func install(in file: URL) throws -> Bool {
-    let manager = FileManager.default
-    let old = manager.fileExists(atPath: file.path) ? try String(contentsOf: file, encoding: .utf8) : ""
+    let data = try ConfigFileWrite.read(file)
+    let old = try data.map { try text(of: $0, in: file) } ?? ""
     let new = installed(in: old)
     guard new != old else { return false }
-    try manager.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try new.write(to: file, atomically: true, encoding: .utf8)
+    try ConfigFileWrite.replace(file, expecting: data, with: Data(new.utf8))
     return true
   }
 
   /// Takes the block out of `file`. Returns whether the file changed.
   @discardableResult static func uninstall(from file: URL) throws -> Bool {
-    guard FileManager.default.fileExists(atPath: file.path) else { return false }
-    let old = try String(contentsOf: file, encoding: .utf8)
+    guard let data = try ConfigFileWrite.read(file) else { return false }
+    let old = try text(of: data, in: file)
     let new = removed(from: old)
     guard new != old else { return false }
-    try new.write(to: file, atomically: true, encoding: .utf8)
+    try ConfigFileWrite.replace(file, expecting: data, with: Data(new.utf8))
     return true
+  }
+
+  /// `data`, read from `file`, as UTF-8 text; throws when it is not.
+  private static func text(of data: Data, in file: URL) throws -> String {
+    guard let text = String(data: data, encoding: .utf8) else { throw SetupError("\(file.path) is not UTF-8 text") }
+    return text
   }
 }

@@ -25,11 +25,12 @@ func barHover(x: Int, y: Int, layout: ChromeLayout, pathExtent: Range<Int>?) -> 
 }
 
 /// What shows just left of the toggle: a note (`Copied`, a zoom level) while it lasts, else the `R` key cap while the
-/// pointer is over the toggle, else nothing. A hovered link changes nothing in the bar (the link footer says where it
-/// leads).
-func barNote(text: String?, hover: BarHover?) -> BarNote? {
+/// pointer is over the toggle, else the `faint` note (the key block's, `keyBlockNote`), else nothing. A hovered link
+/// changes nothing in the bar (the link footer says where it leads).
+func barNote(text: String?, faint: String? = nil, hover: BarHover?) -> BarNote? {
   if let text { return .text(text) }
   if case .segment = hover { return .keyHint("R") }
+  if let faint { return .faint(faint) }
   return nil
 }
 
@@ -43,7 +44,7 @@ func barHoverDrawn(_ hover: BarHover?, commandHeld: Bool) -> BarHover? {
 extension Viewer {
   /// What shows left of the toggle at time `t`.
   func barNoteShown(at t: Double) -> BarNote? {
-    barNote(text: barStatus(at: t), hover: barPointer.hover)
+    barNote(text: barStatus(at: t), faint: keyBlockNote(shownAt: keyBlockNoteAt, now: t), hover: barPointer.hover)
   }
 
   /// The path's clickable extent with what the bar shows at time `t`.

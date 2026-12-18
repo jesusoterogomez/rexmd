@@ -143,7 +143,8 @@ app in front, or when the viewer quits. The rest of Rex keeps your setting.
 - It does this only when the setting is **Swipe**. With **Option-Swipe** or **Off** it changes nothing.
 - The switch goes through two actions in the [Rex key block](#rex-key-block), and Rex shows nothing when it happens.
   Until `rexmd setup` has added them, rexmd switches through Rex's own setting action, and Rex shows a short notice
-  each time; `rexmd doctor` says so.
+  each time; `rexmd doctor` says so. After an upgrade a viewer brings them up to date itself
+  ([After an upgrade](#rex-key-block)).
 - If you change the setting yourself while it is paused, your choice stays.
 - If a viewer stops without turning the swipe back on (killed outright, or frozen), a small background helper does it
   within about 3 seconds. If Rex quit while the swipe was off, the helper waits for you to open Rex again (it never
@@ -277,8 +278,21 @@ rexmd wrote, and any second rexmd block, is replaced too, leaving one. `rexmd un
   the way to turn the swipe back on by hand.
 - **Reload:** setup and uninstall run `rex config reload` after changing the block, so the running Rex takes the
   change at once. When that fails they print the command to run by hand.
+- **Safe writes:** before changing `init.lua`, setup, uninstall and the refresh below copy it to
+  `init.lua.rexmd-backup` beside it (one copy, replaced each time), then replace it in one step. When `init.lua` is a
+  symlink, the file it points to is changed and the link is kept.
+- **After an upgrade:** an upgrade replaces only the program, so `init.lua` can still hold an earlier rexmd's block.
+  The first viewer started in Rex after the upgrade compares the two. When they bind the same keys, it replaces the
+  block itself, leaving the rest of the file exactly as it was, reloads Rex's config, and checks that Rex has the
+  sidebar swipe actions; if anything fails it puts the old file back. When the keys differ, or the block is there twice,
+  it changes nothing. Either way, when the block is left as it was, the bar shows a faint **Run rexmd setup to update
+  Rex keys** for a few seconds, once per rexmd version. Run `rexmd setup` to bring the block up to date. A config with no
+  rexmd block is never touched, and a block written by a newer rexmd is left alone. What the viewer did is in
+  `viewer.log`.
 - **Check:** `rexmd doctor` reports whether the current block is in `init.lua` (a block from an earlier rexmd, an
-  edited block, or a second rexmd block counts as out of date) and whether Rex binds Cmd-A and Cmd-F to it.
+  edited block, or a second rexmd block counts as out of date) and whether Rex binds Cmd-A and Cmd-F to it. For an
+  out-of-date block it says whether the next viewer refreshes it, a viewer's refresh failed, or the keys changed and
+  it waits for `rexmd setup`.
 
 ## Checking the installation
 
@@ -313,7 +327,8 @@ is gone), but only while the rexmd handler app is still the default; when anothe
 that app in place. It turns Rex's sidebar swipe back on if a viewer has it paused. It removes
 `~/Library/Application Support/rexmd/`, which holds the handler app, `config.json` and
 the logs, and takes the Rex key block out of `init.lua`. It leaves the two files in `~/.local/bin` and the drawn
-Mermaid diagrams in `~/Library/Caches/rexmd`, which the `rm` line removes.
+Mermaid diagrams in `~/Library/Caches/rexmd`, which the `rm` line removes, and `init.lua.rexmd-backup`, the copy of
+`init.lua` from before the block came out, which you can delete once Rex works as you want.
 
 ## Troubleshooting
 
