@@ -189,10 +189,11 @@ size, Focus Previous Pane and Focus Next Pane). A block left behind, for example
 nothing outside rexmd panes. Setup replaces the block whole, so edits inside the markers are lost; a block an earlier
 rexmd wrote, and any second rexmd block, is replaced too, leaving one. `rexmd uninstall` removes every rexmd block.
 
-- **Cmd-F in other panes:** the block is written after any block already in the file, so its Cmd-F binding wins.
-  Outside rexmd panes it runs the find action an earlier block bound to Cmd-F when one exists, and Rex's Find when
-  none does. The block never edits another block. When a block that binds Cmd-F is added after rexmd's, its binding
-  wins and Cmd-F stops reaching rexmd; run `rexmd setup` again.
+- **Cmd-F in other panes:** the block is written after any block already in the file, so its Cmd-F binding wins. In a
+  rexmd pane it opens rexmd's find. In any other pane it runs md-viewer's find action (`md_viewer_find`) when
+  md-viewer's block is in the file, and Rex's Find when it is not. Any other earlier Cmd-F binding is replaced by these.
+  The block never edits another block. When a block that binds Cmd-F is added after rexmd's, its binding wins and Cmd-F
+  stops reaching rexmd; run `rexmd setup` again.
 - **Reload:** setup and uninstall run `rex config reload` after changing the block, so the running Rex takes the
   change at once. When that fails they print the command to run by hand.
 - **Check:** `rexmd doctor` reports whether the current block is in `init.lua` (a block from an earlier rexmd, an
