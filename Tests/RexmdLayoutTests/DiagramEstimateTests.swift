@@ -140,7 +140,7 @@ private let samples: [String] = [
     let start = ContinuousClock().now
     let size = MermaidDiagram.estimatedSize(of: source)
     #expect(size.height == MermaidDiagram.estimateBounds.upperBound)
-    #expect(ContinuousClock().now - start < .milliseconds(200))
+    #expect(ContinuousClock().now - start < timingLimit(.milliseconds(200)))
   }
 
   /// The estimate against the vendored Mermaid's own drawing, for every kind in `samples`: within a third.

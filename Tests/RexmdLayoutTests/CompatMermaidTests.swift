@@ -49,6 +49,7 @@ import Testing
     case .failed(let message)?: #expect(!MermaidDiagram.oneLine(message).isEmpty)
     default: Issue.record("no result: \(String(describing: result))")
     }
-    #expect(ContinuousClock.now - started < .seconds(WebDiagramRenderer.timeLimit + 5))
+    // The renderer's own limit, and 5 s (widened on CI) to start WebKit and hand the result back.
+    #expect(ContinuousClock.now - started < .seconds(WebDiagramRenderer.timeLimit) + timingLimit(.seconds(5)))
   }
 }

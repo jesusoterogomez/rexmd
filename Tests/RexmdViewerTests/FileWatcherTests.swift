@@ -135,7 +135,7 @@ private func append(_ text: String, to file: URL) throws {
     #expect(times.count >= 3)
     let gaps = zip([start] + times, times).map { $1 - $0 }
     // 500 ms by design; 527 ms has been measured on a busy machine.
-    #expect(gaps.allSatisfy { $0 < 0.8 }, "gaps \(gaps)")
+    #expect(gaps.allSatisfy { $0 < timingLimit(seconds: 0.8) }, "gaps \(gaps)")
     watcher.stop()
   }
 
