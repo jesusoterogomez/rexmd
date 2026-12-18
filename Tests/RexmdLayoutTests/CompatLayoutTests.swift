@@ -107,4 +107,33 @@ import Testing
     }
     #expect(!markers.isEmpty && markers.allSatisfy { $0 <= text.minX })
   }
+
+  // MARK: Right to left
+
+  @Test func aRightToLeftParagraphIsSetRightToLeftAndRightAligned() {
+    let text = builtText("שלום עולם, hello.\n\nHello שלום.\n")
+    let hebrew = paragraphStyle(of: "שלום עולם", in: text), english = paragraphStyle(of: "Hello", in: text)
+    #expect(hebrew?.baseWritingDirection == .rightToLeft && hebrew?.alignment == .right)
+    #expect(english?.baseWritingDirection == .leftToRight && english?.alignment != .right)
+  }
+
+  @Test func rightToLeftListTextStaysRightOfItsMarker() throws {
+    for markdown in ["- עברית כאן\n", "- [ ] משימה\n"] {
+      let page = page(markdown)
+      let needle = String(markdown.split(separator: " ").last!.dropLast())
+      let text = try #require(bounds(of: needle, in: page))
+      var markerRight: CGFloat = 0
+      page.storage.enumerateAttribute(.blockDecorations, in: NSRange(location: 0, length: page.storage.length)) { value, _, _ in
+        for decoration in (value as? BlockDecorations)?.decorations ?? [] {
+          if case .listMarker(let marker) = decoration.style { markerRight = decoration.indent + marker.size }
+        }
+      }
+      #expect(text.minX >= markerRight, "\(markdown)")
+    }
+  }
+
+  @Test func aNumberedItemInARightToLeftScriptKeepsItsNumberColumnLeftToRight() {
+    let style = paragraphStyle(of: "عنصر", in: builtText("1. عنصر قائمة\n"))
+    #expect(style?.baseWritingDirection == .leftToRight && style?.tabStops.count == 2)
+  }
 }

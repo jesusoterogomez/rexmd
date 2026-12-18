@@ -809,6 +809,12 @@ struct AttributedBuilder: PageTextBuilder {
 
   /// Ends the paragraph that began at `start`. `lines` records it as a block for line mapping.
   private mutating func endParagraph(start: Int, spec: ParagraphSpec, newlineStyle: TextStyle, lines: LineRange?) {
+    var spec = spec
+    // Only a paragraph of plain text: tab stops (a number's column, a front matter row) and code are not mirrored.
+    if spec.tabStop == nil && spec.rightTabStop == nil && !spec.clips && !spec.isCentred {
+      spec.isRightToLeft = Self.startsRightToLeft(
+        output.mutableString, NSRange(location: start, length: output.length - start))
+    }
     append("\n", newlineStyle)
     if offset == 0 && start == 0 { leadingPad = spec.padBefore }
     let range = NSRange(location: start, length: output.length - start)
@@ -824,6 +830,30 @@ struct AttributedBuilder: PageTextBuilder {
           style: .listMarker(marker), range: NSRange(location: offset + character, length: 1), indent: x, topInset: 0,
           bottomInset: 0))
     }
+  }
+
+  /// Whether the first letter in `range` of `text` is in a right-to-left script (Hebrew, Arabic, Syriac, Thaana, N'Ko and
+  /// the like), as the Unicode bidi algorithm finds a paragraph's direction and GitHub's `dir="auto"` follows it. Looks
+  /// at the first 512 UTF-16 units only.
+  static func startsRightToLeft(_ text: NSString, _ range: NSRange) -> Bool {
+    var index = range.location
+    let end = min(range.upperBound, range.location + 512)
+    while index < end {
+      var value = UInt32(text.character(at: index))
+      index += 1
+      if (0xD800..<0xDC00).contains(value), index < end {
+        let low = UInt32(text.character(at: index))
+        guard (0xDC00..<0xE000).contains(low) else { continue }
+        value = 0x10000 + ((value - 0xD800) << 10) + (low - 0xDC00)
+        index += 1
+      }
+      guard let scalar = Unicode.Scalar(value), scalar.properties.isAlphabetic else { continue }
+      switch value {
+      case 0x0590...0x08FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFF, 0x10800...0x10FFF, 0x1E800...0x1EFFF: return true
+      default: return false
+      }
+    }
+    return false
   }
 
   /// Writes a marker still waiting for a paragraph on a line of its own, as when a list item starts with a code block.
@@ -916,9 +946,21 @@ struct AttributedBuilder: PageTextBuilder {
   private mutating func paragraphStyle(_ spec: ParagraphSpec) -> NSParagraphStyle {
     if let cached = paragraphStyleCache[spec] { return cached }
     let style = NSMutableParagraphStyle()
-    style.firstLineHeadIndent = spec.firstLineIndent
-    style.headIndent = spec.headIndent
-    style.tailIndent = spec.tailIndent
+    if spec.isRightToLeft {
+      // Indents count from the leading edge, the right one in right-to-left text; mirrored, the text keeps to the same
+      // part of the column, clear of list markers and quote bars on its left.
+      style.baseWritingDirection = .rightToLeft
+      style.firstLineHeadIndent = -spec.tailIndent
+      style.headIndent = -spec.tailIndent
+      style.tailIndent = -spec.headIndent
+    } else {
+      // Left to right even for text that starts in another script, where indents and tab stops are not mirrored: a
+      // numbered item, a code line or a front matter row.
+      style.baseWritingDirection = .leftToRight
+      style.firstLineHeadIndent = spec.firstLineIndent
+      style.headIndent = spec.headIndent
+      style.tailIndent = spec.tailIndent
+    }
     style.lineSpacing = spec.lineSpacing
     style.paragraphSpacingBefore = spec.spaceBefore + spec.padBefore
     // The used rect of the last line already holds its line spacing, and a decorated block's edge is drawn `padAfter`
@@ -930,6 +972,7 @@ struct AttributedBuilder: PageTextBuilder {
       + (spec.tabStop.map { [NSTextTab(textAlignment: .left, location: $0)] } ?? [])
     style.lineBreakMode = spec.clips ? .byClipping : .byWordWrapping
     if spec.isCentred { style.alignment = .center }
+    if spec.isRightToLeft { style.alignment = .right }
     if let height = spec.fixedLineHeight {
       style.minimumLineHeight = height
       style.maximumLineHeight = height
@@ -1015,6 +1058,9 @@ private struct ParagraphSpec: Hashable {
   var fixedLineHeight: CGFloat?
   var clips = false
   var isCentred = false
+  /// Set right to left and right-aligned, its indents mirrored, for a paragraph whose first letter is in a
+  /// right-to-left script (`endParagraph`).
+  var isRightToLeft = false
 }
 
 /// A rendered diagram's bitmap, which is immutable, handed to the image decode queue.
