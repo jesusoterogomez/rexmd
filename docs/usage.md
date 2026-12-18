@@ -171,9 +171,13 @@ app in front, or when the viewer quits. The rest of Rex keeps your setting.
   one doesn't switch it twice. It never does so in the middle of a swipe that started over one: it waits until the
   swipe, and the scrolling that carries on after it, has ended. Dragging a diagram with the mouse counts as over it.
 - It does this only when the setting is **Swipe**. With **Option-Swipe** or **Off** it changes nothing.
-- The switch runs Rex's own setting action through AppleScript, and Rex shows nothing when it happens. It opens no
-  window, also in a tab moved out to a window of its own. If macOS doesn't allow the AppleScript (System Settings,
-  Privacy & Security, Automation), rexmd switches another way, and Rex shows a short notice each time.
+- The switch runs Rex's own setting action through AppleScript, and Rex shows nothing when it happens. If macOS
+  doesn't allow the AppleScript (System Settings, Privacy & Security, Automation), rexmd switches another way, and Rex
+  shows a short notice each time.
+- In a detached window (a tab moved out to a window of its own) the guard stays off: that window has no sidebar, so
+  sideways swipes there scroll as they are. If you go to a detached window while the swipe is paused, rexmd turns it
+  back on once a main window is in front again; after a minute in the detached window it turns it back on another way,
+  with a short notice.
 - Through AppleScript, Rex's setting action can only step to the next value, so rexmd passes Option-Swipe on the way
   to Off. If it ever stops there, rexmd finishes the pause, or turns the setting back to Swipe within a few seconds;
   it never leaves an Option-Swipe it made.

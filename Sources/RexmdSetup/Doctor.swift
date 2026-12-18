@@ -177,6 +177,12 @@ public struct Doctor {
   public static func swipeGuardLine(stored: String?, result: SwipeGuardResult, enabled: Bool) -> DoctorLine {
     let owner = result.before.map { "rexmd (pid \($0.owner))" } ?? "rexmd"
     if result.step.change != nil {
+      if result.deferred {
+        return DoctorLine(
+          .ok,
+          "sidebar swipe guard: \(owner) left Rex's sidebar swipe paused, and a detached Rex window is in front: it is "
+            + "turned back on once a main window is, or after a minute")
+      }
       guard result.applied else {
         return DoctorLine(
           .fail,

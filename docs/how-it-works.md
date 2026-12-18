@@ -218,11 +218,22 @@ leaves the mark. An `option_swipe` under a marked record is the guard's own, nev
 finishes the pause, or the owner leaving, the helper or the next viewer to start turns it round to `swipe`. A marked
 record over `swipe`, a step that may still land, is kept until its 3-second lease runs out.
 
-Earlier versions ran two init.lua actions from the key block instead, but performed through AppleScript while a
-detached window (a tab moved out to a window of its own) is the one used last, an init.lua action makes Rex open a new
-window; Rex's built-in action doesn't. When AppleScript can't reach Rex (macOS denies it Automation for Rex, say), the
-viewer falls back to `rex api call client.perform` with the setting action and the value, which works but shows the
-notice. Nothing is run while Rex.app isn't running, since `tell application` would launch it.
+No AppleScript `perform` ever runs while a detached window (a tab moved out to a window of its own) is in front: Rex
+runs it "in the window you used last", and from a detached window any action, init.lua's or Rex's own, opens new
+windows or panes. Each run's script first reads Rex's `current session`, which is missing with a detached window in
+front and opens nothing, and answers `detached` instead of performing; the check and the action are one script, so
+nothing comes in front between them. A detached window has no sidebar, so the guard isn't needed there: a pause is
+skipped (the answer kept for 2 s, as the pointer asks again each second). A restore, of a pause made in a main window
+before the user went to a detached one, is deferred with the record kept: the pane tries it again every second, and
+the helper and the next viewer to start wait in the same way, looking every 3 seconds. After a minute of waiting a
+restore goes through `rex api call client.perform` instead, which shows a notice but opens nothing, so the swipe isn't
+left off while the user works in a detached window. A switch that meets a detached window after a step keeps the
+`switching` mark, as above.
+
+Earlier versions ran two init.lua actions from the key block. When AppleScript can't reach Rex (macOS denies it
+Automation for Rex, say), the viewer falls back to `rex api call client.perform` with the setting action and the value,
+which works but shows the notice, and needs no check, as it opens nothing. Nothing is run while Rex.app isn't running,
+since `tell application` would launch it.
 
 Several panes share one record, `~/Library/Application Support/rexmd/swipe-guard.json`: the setting to restore, the
 process that owns the pause, and when it last confirmed the pointer was still over a target. Changes to it are made

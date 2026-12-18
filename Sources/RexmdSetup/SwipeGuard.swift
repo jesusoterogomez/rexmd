@@ -99,6 +99,13 @@ public enum SwipeGuardTiming {
   /// writes it a moment after the action returns, usually within 0.3 s), and how often it reads it meanwhile.
   public static let stepWaitSeconds = 1.5
   public static let stepPollSeconds = 0.02
+  /// With a detached window in front (no sidebar, and an AppleScript `perform` there opens panes): how long a skipped
+  /// pause's answer is kept before Rex is asked again; how soon a pane tries its deferred restore again; how often the
+  /// watchdog looks; and how long a restore waits before it goes through the client action instead.
+  public static let detachedPauseBackoffSeconds = 2.0
+  public static let detachedRetrySeconds = 1.0
+  public static let detachedPollSeconds = 3.0
+  public static let detachedRestoreFallbackSeconds = 60.0
   /// How long it waits for Rex at most.
   public static let rexWaitSeconds = 24 * 3600.0
 }
@@ -242,9 +249,12 @@ public struct SwipeWatchdogPlan: Equatable, Sendable {
 
   public init(interval: Double = SwipeGuardTiming.watchdogSeconds) { self.interval = interval }
 
-  /// What to do after `result`, one look at the record, with Rex running or not.
+  /// What to do after `result`, one look at the record, with Rex running or not. A restore deferred for a detached
+  /// window is looked at again every `detachedPollSeconds`; the runner itself goes through the client action once it
+  /// has waited `detachedRestoreFallbackSeconds`.
   public mutating func next(after result: SwipeGuardResult, rexIsRunning: Bool, now: Double) -> Next {
     guard result.after != nil else { return .stop }
+    if result.deferred { return .check(SwipeGuardTiming.detachedPollSeconds) }
     if result.applied {
       self = SwipeWatchdogPlan(interval: interval)
       return .check(interval)
@@ -298,6 +308,41 @@ public enum SwipeSwitchRoute: Equatable, Sendable {
   case clientPerform
 }
 
+/// What a switch came to.
+public enum SwipeSwitchOutcome: Equatable, Sendable {
+  /// Rex's setting is the switch's.
+  case made
+  case failed
+  /// Not made, as a detached window is in front; `moved` when a step of it was performed before that.
+  case deferred(moved: Bool)
+}
+
+/// What one run of `RexSidebarSwipe.appleScriptArguments` answered.
+public enum SwipeScriptResult: Equatable, Sendable {
+  case performed
+  /// A detached window is in front: nothing was performed.
+  case detached
+  /// It did not run, failed (Automation denied, say) or answered something else: taken as not performed.
+  case failed
+}
+
+/// The script's answer from its exit status (nil when it did not run or ran past its time) and output.
+public func swipeScriptResult(status: Int32?, output: String) -> SwipeScriptResult {
+  guard status == 0 else { return .failed }
+  switch output.trimmingCharacters(in: .whitespacesAndNewlines) {
+  case "ok": return .performed
+  case "detached": return .detached
+  default: return .failed
+  }
+}
+
+/// Whether a restore deferred for a detached window since `deferredSince` has waited long enough, at `now`, to go
+/// through the client action instead, which shows a notice but opens nothing: the user is not left without their
+/// swipe while they work in a detached window.
+public func detachedRestoreFallsBack(deferredSince: Double, now: Double) -> Bool {
+  now - deferredSince >= SwipeGuardTiming.detachedRestoreFallbackSeconds
+}
+
 /// Whether `rex actions --json` (the actions init.lua defines) lists both of the key block's sidebar swipe actions;
 /// nil when the list cannot be read. The key block refresh checks with it that Rex read the new block.
 public func rexListsSwipeActions(serverActions: Data) -> Bool? {
@@ -328,9 +373,17 @@ public enum RexSidebarSwipe {
   /// The most runs of Rex's action one switch makes: once round its three values.
   public static let maxSteps = 3
 
-  /// `osascript` arguments asking Rex, named by bundle id, to perform its own setting action once. Run that way, Rex's
-  /// built-in action opens no window, whichever window is in front.
-  public static let appleScriptArguments = ["-e", "tell application id \"\(bundleID)\" to perform \"\(action)\""]
+  /// `osascript` arguments asking Rex, named by bundle id, to perform its own setting action once, unless a detached
+  /// window (a tab moved out to a window of its own) is in front: there any `perform` opens windows or panes, so the
+  /// script answers `detached` and performs nothing. Rex's `current session` is missing then, and reading it opens
+  /// nothing. The check and the action are in one script, so no other window comes in front between them.
+  public static let appleScriptArguments = [
+    "tell application id \"\(bundleID)\"",
+    "if (get current session) is missing value then return \"detached\"",
+    "perform \"\(action)\"",
+    "return \"ok\"",
+    "end tell",
+  ].flatMap { ["-e", $0] }
 
   /// `rex api call client.perform` asking `clientID` to make `change`.
   public static func performArguments(clientID: String, change: SwipeSwitch) -> [String] {

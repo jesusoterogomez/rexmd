@@ -177,6 +177,31 @@ import Testing
     #expect(renew * 2 < SwipeGuardTiming.leaseSeconds)
   }
 
+  @Test func aRestoreDeferredForADetachedWindowIsTriedAgainByThisPane() {
+    let mine = SwipeGuardRecord(original: "swipe", owner: 100, renewedAt: 0)
+    let restore = SwipeGuardStep(change: .restore, file: .delete)
+    let deferred = SwipeGuardResult(before: mine, step: restore, applied: false, after: mine, deferred: true)
+    #expect(swipeGuardRetriesLeave(inside: false, result: deferred, pid: 100))
+    // Not for a pause (skipped, nothing to do), one that went through or failed, or a pause another pane now holds.
+    #expect(!swipeGuardRetriesLeave(inside: true, result: deferred, pid: 100))
+    var made = deferred
+    made.deferred = false
+    made.applied = true
+    #expect(!swipeGuardRetriesLeave(inside: false, result: made, pid: 100))
+    #expect(!swipeGuardRetriesLeave(inside: false, result: deferred, pid: 200))
+    #expect(SwipeGuardTiming.detachedRetrySeconds <= 1)
+  }
+
+  @Test func aDeferredRecoveryHasTheWatchdogWait() {
+    let left = SwipeGuardRecord(original: "swipe", owner: 200, renewedAt: 0)
+    let restore = SwipeGuardStep(change: .restore, file: .delete)
+    let deferred = SwipeGuardResult(before: left, step: restore, applied: false, after: left, deferred: true)
+    #expect(swipeGuardRecoveryNeedsWatchdog(deferred))
+    var failed = deferred
+    failed.deferred = false
+    #expect(!swipeGuardRecoveryNeedsWatchdog(failed))
+  }
+
   @Test func rexIsKnownByItsBundleID() {
     #expect(isRexApp(bundleID: "com.superlogical.rex"))
     #expect(isRexApp(bundleID: "com.superlogical.rex.beta"))

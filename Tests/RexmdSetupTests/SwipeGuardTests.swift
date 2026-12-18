@@ -273,13 +273,40 @@ private func serverActions(_ names: [String]) -> Data {
   #expect(rexListsSwipeActions(serverActions: Data("nonsense".utf8)) == nil)
 }
 
-@Test func theAppleScriptRunsRexsOwnSettingActionNamingRexByBundleID() {
-  // Rex's built-in action, not the key block's init.lua actions: run through AppleScript with a detached window in
-  // front, those open a new window.
+@Test func theAppleScriptChecksForADetachedWindowThenRunsRexsOwnSettingAction() {
+  let arguments = RexSidebarSwipe.appleScriptArguments
+  #expect(arguments.count % 2 == 0)
+  #expect(stride(from: 0, to: arguments.count, by: 2).allSatisfy { arguments[$0] == "-e" })
+  let script = stride(from: 1, to: arguments.count, by: 2).map { arguments[$0] }.joined(separator: "\n")
   #expect(
-    RexSidebarSwipe.appleScriptArguments == [
-      "-e", #"tell application id "com.superlogical.rex" to perform "client.setting.interface.window.sidebar_swipe""#,
-    ])
+    script == """
+      tell application id "com.superlogical.rex"
+      if (get current session) is missing value then return "detached"
+      perform "client.setting.interface.window.sidebar_swipe"
+      return "ok"
+      end tell
+      """)
+}
+
+@Test func theScriptsAnswerIsRead() {
+  #expect(swipeScriptResult(status: 0, output: "ok\n") == .performed)
+  #expect(swipeScriptResult(status: 0, output: "detached\n") == .detached)
+  #expect(swipeScriptResult(status: 0, output: " detached ") == .detached)
+  // An error (Automation denied, Rex gone), a script past its time, or an answer it does not give: not performed.
+  #expect(swipeScriptResult(status: 1, output: "") == .failed)
+  #expect(swipeScriptResult(status: 1, output: "ok") == .failed)
+  #expect(swipeScriptResult(status: nil, output: "") == .failed)
+  #expect(swipeScriptResult(status: 0, output: "") == .failed)
+  #expect(swipeScriptResult(status: 0, output: "missing value") == .failed)
+}
+
+@Test func aRestoreDeferredForAMinuteFallsBack() {
+  #expect(!detachedRestoreFallsBack(deferredSince: 1000, now: 1000))
+  #expect(!detachedRestoreFallsBack(deferredSince: 1000, now: 1059.9))
+  #expect(detachedRestoreFallsBack(deferredSince: 1000, now: 1000 + SwipeGuardTiming.detachedRestoreFallbackSeconds))
+  #expect(SwipeGuardTiming.detachedRestoreFallbackSeconds == 60)
+  // A clock set back does not count as waited.
+  #expect(!detachedRestoreFallsBack(deferredSince: 1000, now: 900))
 }
 
 @Test func theClientActionGoesThroughClientPerform() throws {
@@ -315,6 +342,12 @@ private final class FakeProcesses: @unchecked Sendable {
   }
   /// How many reads after a step still see the value from before it: Rex writes it a moment later.
   var lateReads = 0
+  /// A detached window is in front: the script answers so and performs nothing. `detachedAfterSteps` makes it so
+  /// once that many steps were performed.
+  var detached = false
+  var detachedAfterSteps: Int?
+  private(set) var steps = 0
+  var now = 1000.0
 
   init(stored: String? = "swipe") { _stored = stored }
 
@@ -344,17 +377,28 @@ private final class FakeProcesses: @unchecked Sendable {
       environment: [:], rexPath: { "/x/rex" }, isRexRunning: { self.rexIsRunning }, readSetting: { self.read() },
       run: { path, arguments in
         let key = "\(URL(fileURLWithPath: path).lastPathComponent) \(arguments.first ?? "")"
-        let answer = self.answers[key] ?? (0, "")
-        self.lock.withLock {
+        return self.lock.withLock {
           self._runs.append([path] + arguments)
-          if path == RexSidebarSwipe.osascript, answer.0 == 0 {
-            self.pending = .some(self.step(self.pending ?? self._stored))
-            self.pendingReads = self.lateReads
+          guard path == RexSidebarSwipe.osascript else {
+            let answer = self.answers[key] ?? (0, "")
+            // The client action sets the value it is given.
+            if answer.0 == 0, arguments.starts(with: ["api", "call", "client.perform"]), arguments.count > 3,
+              let request = try? JSONSerialization.jsonObject(with: Data(arguments[3].utf8)) as? [String: Any],
+              let value = (request["args"] as? [String: String])?["value"]
+            {
+              self._stored = value
+            }
+            return answer
           }
+          if let answer = self.answers[key] { return answer }
+          if self.detached || self.detachedAfterSteps.map({ self.steps >= $0 }) == true { return (0, "detached\n") }
+          self.steps += 1
+          self.pending = .some(self.step(self.pending ?? self._stored))
+          self.pendingReads = self.lateReads
+          return (0, "ok\n")
         }
-        return answer
       },
-      sleep: { seconds in self.lock.withLock { self._slept += seconds } },
+      sleep: { seconds in self.lock.withLock { self._slept += seconds } }, now: { self.now },
       log: { message in self.lock.withLock { self._logs.append(message) } })
   }
 }
@@ -530,6 +574,75 @@ private final class Counter: @unchecked Sendable {
   #expect(processes.scriptRuns == 3 && processes.stored == "off")
 }
 
+// MARK: A detached window in front
+
+@Test func aPauseWithADetachedWindowInFrontIsSkippedSilently() {
+  // A detached window has no sidebar: nothing to pause, and nothing is performed.
+  let processes = FakeProcesses()
+  processes.detached = true
+  let runner = processes.runner()
+  #expect(runner.make(.pause) == .deferred(moved: false))
+  #expect(processes.steps == 0 && processes.stored == "swipe" && processes.performs == 0)
+  #expect(processes.logs.isEmpty)
+  // The pointer renews the ask each second: the answer is kept for a moment rather than asked each time.
+  processes.now += SwipeGuardTiming.detachedPauseBackoffSeconds - 0.5
+  #expect(runner.make(.pause) == .deferred(moved: false))
+  #expect(processes.scriptRuns == 1)
+  processes.now += 1
+  processes.detached = false
+  #expect(runner.make(.pause) == .made)
+  #expect(processes.stored == "off")
+}
+
+@Test func aRestoreWithADetachedWindowInFrontWaitsForAMainWindow() {
+  let processes = FakeProcesses(stored: "off")
+  processes.detached = true
+  let runner = processes.runner()
+  #expect(runner.make(.restore) == .deferred(moved: false))
+  processes.now += 30
+  #expect(runner.make(.restore) == .deferred(moved: false))
+  #expect(processes.steps == 0 && processes.stored == "off" && processes.performs == 0)
+  // A main window in front again: restored through AppleScript.
+  processes.detached = false
+  processes.now += 1
+  #expect(runner.make(.restore) == .made)
+  #expect(processes.stored == "swipe" && processes.performs == 0)
+}
+
+@Test func aRestoreDeferredForAMinuteGoesThroughTheClientAction() {
+  // The client action shows a notice but opens nothing, so it needs no check.
+  let processes = FakeProcesses(stored: "off")
+  processes.detached = true
+  processes.answers["rex client"] = (0, String(decoding: clientList, as: UTF8.self))
+  let runner = processes.runner()
+  #expect(runner.make(.restore) == .deferred(moved: false))
+  processes.now += SwipeGuardTiming.detachedRestoreFallbackSeconds
+  #expect(runner.make(.restore) == .made)
+  #expect(processes.steps == 0 && processes.performs == 2 && processes.stored == "swipe")
+  // Only for that restore: the next switch checks the window again.
+  #expect(runner.make(.pause) == .deferred(moved: false))
+  #expect(processes.performs == 2)
+}
+
+@Test func aSwitchThatMeetsADetachedWindowMidwayStopsAndSaysItMoved() {
+  // The second step finds a detached window in front: no perform, and option-swipe is left for the marker.
+  let processes = FakeProcesses()
+  processes.detachedAfterSteps = 1
+  #expect(processes.runner().make(.pause) == .deferred(moved: true))
+  #expect(processes.steps == 1 && processes.stored == "optionSwipe")
+}
+
+@Test func theClientRouteNeedsNoWindowCheck() {
+  let processes = FakeProcesses(stored: "off")
+  processes.answers["osascript -e"] = (1, "")
+  processes.answers["rex client"] = (0, String(decoding: clientList, as: UTF8.self))
+  let runner = processes.runner()
+  #expect(runner.make(.restore) == .made)
+  #expect(runner.make(.pause) == .made)
+  // AppleScript was tried once, failed, and the client action is not asked about windows.
+  #expect(processes.scriptRuns == 1 && processes.performs == 4)
+}
+
 // MARK: The store and the watchdog
 
 /// Rex's setting and the switches made, for a store under test.
@@ -559,21 +672,25 @@ private final class FakeRex: @unchecked Sendable {
   }
   var calls: [SwipeSwitch] { lock.withLock { _calls } }
 
-  func apply(_ change: SwipeSwitch, ownsOptionSwipe: Bool, record: SwipeGuardRecord?) -> Bool {
+  /// A detached window is in front: switches are deferred, a pause after its first step when `stopsMidway`.
+  var detached = false
+
+  func apply(_ change: SwipeSwitch, ownsOptionSwipe: Bool, record: SwipeGuardRecord?) -> SwipeSwitchOutcome {
     lock.withLock {
       guard running else {
         attemptsWhileAway += 1
-        return false
+        return .failed
       }
       _calls.append(change)
       owned.append(ownsOptionSwipe)
       recordsAtSwitch.append(record)
       if stopsMidway, change == .pause {
         _stored = "optionSwipe"
-        return false
+        return detached ? .deferred(moved: true) : .failed
       }
+      if detached { return .deferred(moved: false) }
       if succeeds { _stored = change.value.rawValue }
-      return succeeds
+      return succeeds ? .made : .failed
     }
   }
 
@@ -596,7 +713,7 @@ private final class FakeRex: @unchecked Sendable {
   }
 
   func store(_ directory: URL, pid: Int32) -> SwipeGuardStore {
-    let reader = SwipeGuardStore(directory: directory, readSetting: { nil }, apply: { _, _ in false })
+    let reader = SwipeGuardStore(directory: directory, readSetting: { nil }, apply: { _, _ in .failed })
     return SwipeGuardStore(
       directory: directory, readSetting: { self.stored },
       apply: { self.apply($0, ownsOptionSwipe: $1, record: reader.read()) }, now: { self.now },
@@ -898,6 +1015,91 @@ private func pauseLeftByAQuitRex(_ directory: URL) -> FakeRex {
   #expect(gone)
 }
 
+// MARK: The store and the watchdog with a detached window in front
+
+@Test func aPauseSkippedForADetachedWindowLeavesNoRecord() throws {
+  let directory = try temporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let rex = FakeRex(stored: "swipe")
+  rex.detached = true
+  let pane = rex.store(directory, pid: me)
+  let entered = pane.perform(.enter)
+  #expect(entered.deferred && !entered.applied && entered.after == nil)
+  #expect(pane.read() == nil && rex.stored == "swipe")
+}
+
+@Test func aRestoreDeferredForADetachedWindowKeepsTheRecord() throws {
+  let directory = try temporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let rex = FakeRex(stored: "swipe")
+  let pane = rex.store(directory, pid: me)
+  _ = pane.perform(.enter)
+  // The user brings a detached window to the front: the pointer leaves the main window's pane.
+  rex.detached = true
+  let left = pane.perform(.leave)
+  #expect(left.deferred && !left.applied)
+  #expect(pane.read() == record(owner: me, at: 1000) && rex.stored == "off")
+  // Back in a main window, the retry restores it.
+  rex.detached = false
+  let retried = pane.perform(.leave)
+  #expect(retried.applied && !retried.deferred && rex.stored == "swipe" && pane.read() == nil)
+}
+
+@Test func aPauseThatMeetsADetachedWindowMidwayKeepsItsMarker() throws {
+  let directory = try temporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let rex = FakeRex(stored: "swipe")
+  rex.detached = true
+  rex.stopsMidway = true
+  let pane = rex.store(directory, pid: me)
+  let entered = pane.perform(.enter)
+  #expect(entered.deferred && rex.stored == "optionSwipe")
+  #expect(pane.read() == marker(owner: me, at: 1000) && entered.after == marker(owner: me, at: 1000))
+}
+
+@Test func theWatchdogWaitsWithASlowPollWhileADetachedWindowIsInFront() throws {
+  let directory = try temporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let rex = FakeRex(stored: "swipe")
+  _ = rex.store(directory, pid: me).perform(.enter)
+  rex.alive = []
+  rex.detached = true
+  var sleeps: [Double] = [], exited = false
+  // A main window comes back to the front 20 seconds later.
+  let result = rex.watchdog(directory, sleeps: &sleeps, exited: &exited) { now in
+    if now >= 1020 { rex.detached = false }
+  }
+  #expect(result.applied && exited && rex.stored == "swipe")
+  #expect(rex.store(directory, pid: me).read() == nil)
+  #expect(sleeps.dropLast().allSatisfy { $0 == SwipeGuardTiming.detachedPollSeconds })
+  #expect(SwipeGuardTiming.detachedPollSeconds >= 2 && SwipeGuardTiming.detachedPollSeconds <= 5)
+  #expect(rex.calls.count >= 2 && rex.calls.dropFirst().allSatisfy { $0 == .restore })
+}
+
+@Test func theWatchdogKeepsLookingWhileDeferred() {
+  var plan = SwipeWatchdogPlan()
+  let deferred = SwipeGuardResult(
+    before: record(owner: other, at: 0), step: SwipeGuardStep(change: .restore, file: .delete), applied: false,
+    after: record(owner: other, at: 0), deferred: true)
+  for minute in 0..<5 {
+    #expect(
+      plan.next(after: deferred, rexIsRunning: true, now: 1000 + Double(minute) * 60)
+        == .check(SwipeGuardTiming.detachedPollSeconds))
+  }
+}
+
+@Test func startupRecoveryDefersForADetachedWindowToo() throws {
+  let directory = try temporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let rex = FakeRex(stored: "swipe")
+  _ = rex.store(directory, pid: me).perform(.enter)
+  rex.alive = [other]
+  rex.detached = true
+  let recovered = rex.store(directory, pid: other).perform(.recover)
+  #expect(recovered.step.change == .restore && recovered.deferred && !recovered.applied)
+  #expect(rex.store(directory, pid: other).read() == record(owner: me, at: 1000) && rex.stored == "off")
+}
+
 // MARK: Doctor
 
 @Test func doctorReportsTheGuard() {
@@ -910,6 +1112,10 @@ private func pauseLeftByAQuitRex(_ directory: URL) -> FakeRex {
   failed.applied = false
   failed.after = failed.before
   #expect(Doctor.swipeGuardLine(stored: "off", result: failed, enabled: true).status == .fail)
+  var deferred = failed
+  deferred.deferred = true
+  let waiting = Doctor.swipeGuardLine(stored: "off", result: deferred, enabled: true)
+  #expect(waiting.status == .ok && waiting.message.contains("detached"))
   let paused = SwipeGuardResult(
     before: record(owner: other, at: 0), step: SwipeGuardStep(change: nil, file: .keep), applied: true,
     after: record(owner: other, at: 0))
