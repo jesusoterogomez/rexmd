@@ -75,6 +75,20 @@ public struct FindPanelSpec: Equatable, Sendable {
   }
 }
 
+/// What the code block copy button image shows. It is rendered again only when its state, the scale or the theme changes,
+/// not when it moves.
+public struct CodeCopySpec: Equatable, Sendable {
+  public var state: CodeCopyState
+  public var theme: Theme
+  public var scale: Double
+
+  public init(state: CodeCopyState, theme: Theme, scale: Double) {
+    self.state = state
+    self.theme = theme
+    self.scale = scale
+  }
+}
+
 /// A chrome image of known pixel size.
 protocol ImageSized {
   var widthPx: Int { get }

@@ -66,6 +66,11 @@ that `rexmd setup` adds.
   starts mostly up or down scrolls the page as usual. A thin bar near the bottom of the block shows where it is while
   it scrolls, then fades. Each block keeps its place through zoom, resize and reload; a block whose code a reload
   changed starts again at its left edge.
+- **Copy button:** with the pointer over a code block, a small copy button shows in the block's top-right corner. A
+  click copies the whole block, every line in full, without the fences, and the button reads `Copied` for a moment.
+  The button stays at the corner of what you can see: it does not scroll sideways with the code, and a block that
+  starts above the top of the page shows it at the top of the visible part. A click on it never selects text or moves
+  the page.
 - **Scrollbar:** dragging the thumb moves the page; a click on the track beside the thumb jumps there.
 - **View toggle:** a click on `raw` or `preview` in the bar switches the view. Hovering the toggle shows the `R` key
   cap, the key that switches too.

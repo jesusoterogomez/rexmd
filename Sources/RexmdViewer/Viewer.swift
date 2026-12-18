@@ -71,6 +71,8 @@ import RexmdTerminal
   var links = LinkState()
   /// Finding text on the page (Viewer+Find.swift).
   var find = FindState()
+  /// The copy button on a hovered code block (Viewer+CodeCopy.swift).
+  var codeCopy = CodeCopyHover()
   /// Input logged for diagnosis when `REXMD_INPUT_TRACE=1` (InputTrace.swift).
   let inputTrace = InputTrace.fromEnvironment()
 
@@ -92,6 +94,9 @@ import RexmdTerminal
   private var footerSize: (widthPx: Int, heightPx: Int)?
   /// The find panel at the page area's top right while find is open.
   private var findPanel = ChromeSlot<FindPanelSpec>()
+  /// The copy button in the corner of the hovered code block, and the size of the image it holds.
+  private var codeCopyButton = ChromeSlot<CodeCopySpec>()
+  private var codeCopySize: (widthPx: Int, heightPx: Int)?
   private var nextImageID: UInt32 = 1
   /// Commands for the terminal not written yet: transmissions and deletes.
   private var pending = ""
@@ -609,6 +614,8 @@ import RexmdTerminal
     var footerX, footerY: Int
     var findPanel: UInt32?
     var findPanelX, findPanelY: Int
+    var codeCopy: UInt32?
+    var codeCopyX, codeCopyY: Int
   }
 
   private func draw(at t: Double) {
@@ -746,6 +753,20 @@ import RexmdTerminal
       ChromeRenderer.findPanel(layout: $0.layout, content: $0.content, hover: $0.hover, theme: $0.theme, scale: $0.scale)
     }
     let panelID = panelSpec == nil ? nil : findPanel.imageID
+    // While the pointer is over a code block, a small copy button sits in its top right corner, as its own image: it is
+    // rendered again only when its look (normal, hovered, copied), the scale or the theme changes, never for a move.
+    let copySpec = codeCopySpecShown(notice: notice, at: t)
+    if copySpec == nil { codeCopySize = nil }
+    show(&codeCopyButton, .codeCopy, copySpec, at: t) {
+      let image = ChromeRenderer.codeCopyButton(state: $0.state, theme: $0.theme, scale: $0.scale)
+      codeCopySize = (image.width, image.height)
+      return image
+    }
+    var copyID: UInt32?, copyPlace = (x: 0, y: 0)
+    if let size = codeCopySize, copySpec != nil, let id = codeCopyButton.imageID, let rect = codeCopyButtonRect() {
+      copyID = id
+      copyPlace = (Int(rect.maxX) - size.widthPx, Int(rect.minY))
+    }
     guard let barID = bar.imageID else {
       if firstPaintMs == nil { waitingFor = "the bar image" }
       return
@@ -758,7 +779,8 @@ import RexmdTerminal
       progressWidthPx: progressWidth, thumb: thumb.imageID, thumbTopPx: thumbTop, notice: notice,
       backdrop: backdrop.imageID, backdropHeightPx: gapPx, backdropBottomStartPx: gaps.bottomStartPx,
       backdropBottomHeightPx: gaps.bottomPx, footer: footerID, footerX: footerPlace.x, footerY: footerPlace.y,
-      findPanel: panelID, findPanelX: Int(panelLayout?.box.minX ?? 0), findPanelY: Int(panelLayout?.box.minY ?? 0))
+      findPanel: panelID, findPanelX: Int(panelLayout?.box.minX ?? 0), findPanelY: Int(panelLayout?.box.minY ?? 0),
+      codeCopy: copyID, codeCopyX: copyPlace.x, codeCopyY: copyPlace.y)
     let work = tickWork(frameChanged: key != lastFrame, hasPending: !pending.isEmpty, isAnimating: scroll.isAnimating)
     lastTickWasIdle = work == .spareTime
     switch work {
@@ -782,7 +804,9 @@ import RexmdTerminal
         backdropBottomHeightPx: gaps.bottomPx, footer: footerID, footerWidthPx: footerSize?.widthPx ?? 0,
         footerHeightPx: footerSize?.heightPx ?? 0, footerX: footerPlace.x, footerY: footerPlace.y, findPanel: panelID,
         findPanelWidthPx: Int(panelLayout?.box.width ?? 0), findPanelHeightPx: Int(panelLayout?.box.height ?? 0),
-        findPanelX: Int(panelLayout?.box.minX ?? 0), findPanelY: Int(panelLayout?.box.minY ?? 0))
+        findPanelX: Int(panelLayout?.box.minX ?? 0), findPanelY: Int(panelLayout?.box.minY ?? 0), codeCopy: copyID,
+        codeCopyWidthPx: codeCopySize?.widthPx ?? 0, codeCopyHeightPx: codeCopySize?.heightPx ?? 0,
+        codeCopyX: copyPlace.x, codeCopyY: copyPlace.y)
       let (output, placed) = encodeFrame(input)
       pending = output
       placedTiles = placed
@@ -971,6 +995,8 @@ import RexmdTerminal
       }
       // The find panel takes its presses whole: no selection starts under it and no link is followed.
       if pressFindPanel(x: mouse.xPx, y: mouse.yPx) { return }
+      // So does a code block's copy button.
+      if pressCodeCopyButton(x: mouse.xPx, y: mouse.yPx) { return }
       let length = thumbLengthPx(of: page)
       let top = scrollbar.thumbTopPx(offset: scroll.clampedOffset, maxOffset: scroll.maxOffset, thumbLength: length)
       switch drag.press(
@@ -999,6 +1025,7 @@ import RexmdTerminal
         scrollbar.pointerMoved(x: mouse.xPx, y: mouse.yPx, at: t)
         pointerMovedOverBar(x: mouse.xPx, y: mouse.yPx)
         if barPointer.panel == nil { updateLinkHover(x: mouse.xPx, y: mouse.yPx) } else { setHoveredLink(nil) }
+        updateCodeCopyHover(x: mouse.xPx, y: mouse.yPx)
       }
     case .release:
       drag.release()
@@ -1009,7 +1036,8 @@ import RexmdTerminal
 
   private func handleReply(id: UInt32, ok: Bool, message: String) {
     let chromeIDs = Set(
-      [bar.imageID, progress.imageID, thumb.imageID, backdrop.imageID, footer.imageID, findPanel.imageID].compactMap { $0 })
+      [bar.imageID, progress.imageID, thumb.imageID, backdrop.imageID, footer.imageID, findPanel.imageID, codeCopyButton.imageID]
+        .compactMap { $0 })
     switch routeReply(id: id, ok: ok, message: message, cache: &cache, chromeImageIDs: chromeIDs) {
     case .none: return
     case .error(let line): ViewerLog.write(line)
@@ -1024,7 +1052,8 @@ import RexmdTerminal
         bar.forget(imageID: id) ? .bar
         : progress.forget(imageID: id) ? .progress
         : thumb.forget(imageID: id) ? .thumb : backdrop.forget(imageID: id) ? .backdrop
-        : footer.forget(imageID: id) ? .footer : findPanel.forget(imageID: id) ? .findPanel : nil
+        : footer.forget(imageID: id) ? .footer : findPanel.forget(imageID: id) ? .findPanel
+        : codeCopyButton.forget(imageID: id) ? .codeCopy : nil
       if let part { chromeLost(part, at: monotonicSeconds(), reason: "keeps being lost (\(message))") }
       lastFrame = nil
     case .unknownGone: lastFrame = nil

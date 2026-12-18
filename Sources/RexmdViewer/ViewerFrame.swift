@@ -86,6 +86,13 @@ public struct FrameInput {
   public var findPanelHeightPx: Int
   public var findPanelX: Int
   public var findPanelY: Int
+  /// The code block copy button while a block is hovered: its image (nil for none), its size, and where its top-left corner
+  /// goes in the pane.
+  public var codeCopy: UInt32?
+  public var codeCopyWidthPx: Int
+  public var codeCopyHeightPx: Int
+  public var codeCopyX: Int
+  public var codeCopyY: Int
 
   public init(
     slices: [Slice], tileImage: @escaping (Int) -> UInt32, previouslyPlaced: Set<UInt32>, bar: UInt32, progress: UInt32,
@@ -95,8 +102,14 @@ public struct FrameInput {
     backdropOffsetY: Int = 0, backdropHeightPx: Int = 0, backdropBottomRow: Int = 1, backdropBottomOffsetY: Int = 0,
     backdropBottomHeightPx: Int = 0, footer: UInt32? = nil, footerWidthPx: Int = 0, footerHeightPx: Int = 0,
     footerX: Int = 0, footerY: Int = 0, findPanel: UInt32? = nil, findPanelWidthPx: Int = 0, findPanelHeightPx: Int = 0,
-    findPanelX: Int = 0, findPanelY: Int = 0
+    findPanelX: Int = 0, findPanelY: Int = 0, codeCopy: UInt32? = nil, codeCopyWidthPx: Int = 0, codeCopyHeightPx: Int = 0,
+    codeCopyX: Int = 0, codeCopyY: Int = 0
   ) {
+    self.codeCopy = codeCopy
+    self.codeCopyWidthPx = codeCopyWidthPx
+    self.codeCopyHeightPx = codeCopyHeightPx
+    self.codeCopyX = codeCopyX
+    self.codeCopyY = codeCopyY
     self.findPanel = findPanel
     self.findPanelWidthPx = findPanelWidthPx
     self.findPanelHeightPx = findPanelHeightPx
@@ -144,7 +157,8 @@ public struct FrameInput {
 /// offset holding them, as a placement offset must stay inside its cell), cropped to `progressWidthPx`, `z=2`
 /// (its placement is deleted when that is 0 or less, since a zero width means the whole image to the terminal); the
 /// thumb, when there is one, `z=2`; the link footer, when there is one, placement 3 at `z=1`; the find panel, when find
-/// is open, placement 4 at `z=3`, above them all (an image deleted takes its placements with it). Tile images placed before and not now lose their placement. Returns the output
+/// is open, placement 4 at `z=3`, above them all; the code block copy button, when a block is hovered, placement 5 at `z=2`, under
+/// the find panel (an image deleted takes its placements with it). Tile images placed before and not now lose their placement. Returns the output
 /// and the tile images placed.
 public func encodeFrame(_ input: FrameInput) -> (output: String, placed: Set<UInt32>) {
   var out = Kitty.beginSync + input.commands
@@ -202,6 +216,13 @@ public func encodeFrame(_ input: FrameInput) -> (output: String, placed: Set<UIn
     out += Kitty.place(
       id: panel, placement: 4, row: row, column: column, srcX: 0, srcY: 0, srcW: input.findPanelWidthPx,
       srcH: input.findPanelHeightPx, offsetX: offsetX, offsetY: offsetY, z: 3)
+  }
+  if let button = input.codeCopy, input.codeCopyWidthPx > 0, input.codeCopyHeightPx > 0 {
+    let (row, offsetY) = cellPosition(ofPx: input.codeCopyY, cellPx: input.cellHeightPx)
+    let (column, offsetX) = cellPosition(ofPx: input.codeCopyX, cellPx: input.cellWidthPx)
+    out += Kitty.place(
+      id: button, placement: 5, row: row, column: column, srcX: 0, srcY: 0, srcW: input.codeCopyWidthPx,
+      srcH: input.codeCopyHeightPx, offsetX: offsetX, offsetY: offsetY, z: 2)
   }
   for id in input.previouslyPlaced.subtracting(placed).sorted() {
     out += Kitty.deletePlacement(id: id, placement: 1)

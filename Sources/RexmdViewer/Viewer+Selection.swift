@@ -143,6 +143,7 @@ extension Viewer {
     stepPendingCopy()
     checkBarPointerLeft()
     stepLinkHover()
+    stepCodeCopyHover()
     guard selecting.drag != nil, let pointer = selecting.pointer, let area = pageArea, let geometry,
       let page = selecting.page, page === activePage
     else { return }
@@ -175,8 +176,9 @@ extension Viewer {
   /// the I-beam throughout a selection drag; the default pointer off the page. `force` sends it again even when
   /// unchanged, as on every motion report of a drag, in case the terminal reset it.
   func setPointer(text: Bool, force: Bool = false) {
+    // The copy button on a code block, like the find panel, takes the default arrow.
     let shape: TerminalModes.PointerShape =
-      !text ? .default : (selecting.drag == nil && links.hovered != nil ? .pointer : .text)
+      !text || codeCopy.isOverButton ? .default : (selecting.drag == nil && links.hovered != nil ? .pointer : .text)
     guard force || selecting.pointerShape != shape else { return }
     selecting.pointerShape = shape
     terminal.write(TerminalModes.pointerShape(shape))
@@ -334,8 +336,13 @@ extension Viewer {
   /// Puts `text` on the pasteboard.
   private func finishCopy(_ text: String) {
     guard !text.isEmpty else { return }
+    writeToPasteboard(text)
+    showNote("Copied")
+  }
+
+  /// Replaces the pasteboard's contents with `text`, as plain text.
+  func writeToPasteboard(_ text: String) {
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(text, forType: .string)
-    showNote("Copied")
   }
 }

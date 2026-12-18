@@ -12,14 +12,7 @@ extension Page {
   /// The code block under page position (`x`, `y`) whose widest line is wider than its box, by its number in page
   /// order; nil over anything else. Only laid-out text is looked at, so this never lays out.
   public func scrollableCodeBlock(atX x: Double, y: Double) -> Int? {
-    guard !codeBoxes.isEmpty, laidCharacters > 0 else { return nil }
-    let point = CGPoint(x: CGFloat(x) - typography.contentX, y: CGFloat(y) - textTop)
-    guard point.y >= 0, point.y < laidHeight else { return nil }
-    let glyph = layoutManager.glyphIndex(for: point, in: container, fractionOfDistanceThroughGlyph: nil)
-    let character = layoutManager.characterIndexForGlyph(at: glyph)
-    guard let index = codeBoxIndex(containing: character), codeScrollRange(of: codeBoxes[index]) > 0,
-      let box = codeBoxRect(index), box.contains(CGPoint(x: x, y: y))
-    else { return nil }
+    guard let index = codeBlock(atX: x, y: y), codeScrollRange(of: codeBoxes[index]) > 0 else { return nil }
     return index
   }
 
@@ -80,7 +73,7 @@ extension Page {
   }
 
   /// Block `index`'s code, as shown: its lines, each with its newline.
-  private func codeText(_ index: Int) -> String {
+  func codeText(_ index: Int) -> String {
     (storage.string as NSString).substring(with: codeBoxes[index].characters)
   }
 

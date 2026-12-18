@@ -381,6 +381,69 @@ public enum ChromeRenderer {
     return image(of: context)
   }
 
+  /// The copy button of a hovered code block, on transparency: a rounded `CodeCopyButton.sizePoints` square with the code
+  /// block's `codeBackground` a shade lighter (toward the page's own colour on a light theme), a 1 px `border` outline and
+  /// 6 pt corners, and a copy icon (two overlapping rounded rectangles, drawn as paths) in `muted`, brighter in the
+  /// `hover` state. In the `copied` state the box grows to the left to hold `Copied` in 12 pt `accent`, and the icon is a
+  /// check mark in `accent`. The icon stays centred in the square at the image's right end. The image is premultiplied
+  /// RGBA; `straightRGBA(_:)` gives the bytes to transmit.
+  public static func codeCopyButton(state: CodeCopyState, theme: Theme, scale: Double) -> CGImage {
+    let size = CGFloat(CodeCopyButton.sizePx(scale: scale))
+    let font = systemFont(points: 12, scale: scale)
+    let accent = srgb(theme.accent.r, theme.accent.g, theme.accent.b)
+    let label = line("Copied", font: font, color: accent)
+    let labelRoom = state == .copied ? (8 * scale).rounded() + width(of: label).rounded(.up) : 0
+    let widthPx = max(1, Int(size + labelRoom))
+    let heightPx = max(1, Int(size))
+    let context = topDownContext(data: nil, widthPx: widthPx, heightPx: heightPx)
+    let box = CGRect(x: 0, y: 0, width: widthPx, height: heightPx)
+    context.clear(box)
+    let radius = min((6 * scale).rounded(), size / 2)
+    let fill = theme.isDark
+      ? mix(theme.codeBackground, theme.foreground, 0.07) : mix(theme.codeBackground, theme.background, 0.7)
+    context.addPath(CGPath(roundedRect: box, cornerWidth: radius, cornerHeight: radius, transform: nil))
+    context.setFillColor(srgb(fill.r, fill.g, fill.b))
+    context.fillPath()
+    let outline = box.insetBy(dx: 0.5, dy: 0.5)
+    context.addPath(
+      CGPath(roundedRect: outline, cornerWidth: max(0, radius - 0.5), cornerHeight: max(0, radius - 0.5), transform: nil))
+    context.setStrokeColor(srgb(theme.border.r, theme.border.g, theme.border.b))
+    context.setLineWidth(1)
+    context.strokePath()
+
+    let center = CGPoint(x: box.maxX - size / 2, y: box.midY)
+    if state == .copied {
+      let origin = CGPoint(x: (8 * scale).rounded(), y: baseline(of: font, in: box))
+      draw(label, at: origin, clip: CGRect(x: 0, y: 0, width: box.maxX - size, height: box.height), context: context)
+      let path = CGMutablePath()
+      path.move(to: CGPoint(x: center.x - 4.5 * scale, y: center.y + 0.2 * scale))
+      path.addLine(to: CGPoint(x: center.x - 1.4 * scale, y: center.y + 3.3 * scale))
+      path.addLine(to: CGPoint(x: center.x + 4.5 * scale, y: center.y - 3.5 * scale))
+      context.addPath(path)
+      context.setStrokeColor(accent)
+      context.setLineWidth(max(1, 1.6 * scale))
+      context.setLineCap(.round)
+      context.setLineJoin(.round)
+      context.strokePath()
+      return image(of: context)
+    }
+    let tint = state == .hover ? mix(theme.muted, theme.foreground, 0.7) : theme.muted
+    let side = 8 * scale, step = 3 * scale, corner = 2 * scale
+    let back = CGRect(x: center.x - 5.5 * scale, y: center.y - 5.5 * scale, width: side, height: side)
+    let front = back.offsetBy(dx: step, dy: step)
+    context.setLineWidth(max(1, 1.3 * scale))
+    context.setStrokeColor(srgb(tint.r, tint.g, tint.b))
+    context.addPath(CGPath(roundedRect: back, cornerWidth: corner, cornerHeight: corner, transform: nil))
+    context.strokePath()
+    // The front sheet hides the part of the back one it overlaps.
+    context.addPath(CGPath(roundedRect: front, cornerWidth: corner, cornerHeight: corner, transform: nil))
+    context.setFillColor(srgb(fill.r, fill.g, fill.b))
+    context.fillPath()
+    context.addPath(CGPath(roundedRect: front, cornerWidth: corner, cornerHeight: corner, transform: nil))
+    context.strokePath()
+    return image(of: context)
+  }
+
   /// The path `text` shortened by `displayPath` until its line fits `maxWidth`.
   private static func fitted(_ text: String, font: CTFont, color: CGColor, maxWidth: CGFloat) -> CTLine {
     // The path of the file.

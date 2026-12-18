@@ -108,7 +108,7 @@ public func invalidateTiles(
 public typealias TileRetry = LossRetry<TileKey>
 
 /// The chrome images, for pausing the re-upload of one the terminal keeps losing (`LossRetry`).
-public enum ChromePart: Hashable, Sendable { case bar, progress, thumb, backdrop, footer, findPanel }
+public enum ChromePart: Hashable, Sendable { case bar, progress, thumb, backdrop, footer, findPanel, codeCopy }
 
 /// Stops remaking an image the terminal keeps losing, or that cannot be made (no shared memory). Three losses of one
 /// image, each within 2 s of the one before, pause it for 2 s; the first pause of each image is reported for logging.
