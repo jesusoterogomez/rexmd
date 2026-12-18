@@ -38,8 +38,8 @@ coasts a little after you let go. A click on a diagram opens it in the [diagram 
 diagram is being drawn the block is an empty box about its size; drawn diagrams are kept in `~/Library/Caches/rexmd`, so
 a document opened again shows them at once. In raw mode the block shows its source. A diagram Mermaid cannot read shows
 its source as code with its error on one line under it. If the Mermaid library is
-missing from the install, the block stays as code with the note "Mermaid diagram: renderer not installed"; run
-`scripts/install.sh` again (and `rexmd setup` for the copy in Application Support) to put it back.
+missing from the install, the block stays as code with the note "Mermaid diagram: renderer not installed"; reinstall
+rexmd (`brew reinstall rexmd`, or `scripts/install.sh` again) to put it back.
 
 ### Diagram viewer
 
@@ -239,9 +239,16 @@ shows the new level for a moment. Zoom changes the page only; Rex's own font siz
 
 ## Install and setup
 
-`scripts/install.sh` builds a release from source and copies two things into `~/.local/bin`, replacing any earlier
-copies: the `rexmd` command and `rexmd-handler.app`. It does not edit your `PATH` (it prints a hint when
-`~/.local/bin` is missing from it), register any app or change which app opens Markdown files.
+An install puts two things side by side: the `rexmd` command and `rexmd-handler.app`. Neither registers an app or
+changes which app opens Markdown files.
+
+- **Homebrew:** `brew install jesusoterogomez/tap/rexmd` installs a prebuilt rexmd for Apple silicon and Intel Macs.
+  Both files go in the formula's `libexec`, and `rexmd` is linked into Homebrew's `bin`. `brew upgrade rexmd` updates
+  it.
+- **From source:** `scripts/install.sh` builds a release and copies both into `~/.local/bin`, replacing any earlier
+  copies. It does not edit your `PATH`; it prints a hint when `~/.local/bin` is missing from it.
+
+Install one or the other: when both are on your `PATH`, the one in the earlier directory runs.
 
 `rexmd setup`, run from a Rex pane, makes cmd+click on a Markdown path in Rex open rexmd in a split beside the pane. It:
 
@@ -302,6 +309,8 @@ rexmd doctor
 
 `rexmd doctor` checks:
 
+- **Installed files:** `rexmd-handler.app` is beside the `rexmd` that runs (behind Homebrew's link, beside the real
+  file), and the Mermaid library is found.
 - **Handler app:** it is installed, and it is the default app for Markdown files.
 - **Rex path:** the `rex` path recorded by setup still works.
 - **Key block:** the [Rex key block](#rex-key-block) is in Rex's `init.lua`, and `rex keymap` shows Cmd-A and Cmd-F
@@ -319,15 +328,16 @@ line fails.
 
 ```sh
 rexmd uninstall
-rm -rf ~/.local/bin/rexmd ~/.local/bin/rexmd-handler.app ~/Library/Caches/rexmd
+brew uninstall rexmd        # or, for a build from source: rm -rf ~/.local/bin/rexmd ~/.local/bin/rexmd-handler.app
+rm -rf ~/Library/Caches/rexmd
 ```
 
 `rexmd uninstall` gives the Markdown default back to the app setup recorded (TextEdit when none was recorded or that app
 is gone), but only while the rexmd handler app is still the default; when another app has become the default, it leaves
 that app in place. It turns Rex's sidebar swipe back on if a viewer has it paused. It removes
 `~/Library/Application Support/rexmd/`, which holds the handler app, `config.json` and
-the logs, and takes the Rex key block out of `init.lua`. It leaves the two files in `~/.local/bin` and the drawn
-Mermaid diagrams in `~/Library/Caches/rexmd`, which the `rm` line removes, and `init.lua.rexmd-backup`, the copy of
+the logs, and takes the Rex key block out of `init.lua`. It leaves rexmd itself, which the second line removes, the
+drawn Mermaid diagrams in `~/Library/Caches/rexmd`, which the last line removes, and `init.lua.rexmd-backup`, the copy of
 `init.lua` from before the block came out, which you can delete once Rex works as you want.
 
 ## Troubleshooting

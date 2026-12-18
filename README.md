@@ -18,15 +18,18 @@ A fast and beautiful Markdown viewer for Rex ✨
 
 ## Install
 
-Requires macOS 14 or later, Rex, and a Swift 6 toolchain (the one in Xcode).
+Requires macOS 14 or later and Rex.
 
 ```sh
-scripts/install.sh
+brew install jesusoterogomez/tap/rexmd
 rexmd setup
 ```
 
-`scripts/install.sh` builds rexmd into `~/.local/bin`. `rexmd setup`, run in a Rex pane, turns on Cmd+click and adds the
-Rex keys. Try it with `rexmd view docs/sample/README.md`.
+`rexmd setup`, run in a Rex pane, turns on Cmd+click and adds the Rex keys. Then Cmd+click a Markdown path in Rex, or
+run `rexmd open FILE`.
+
+To build from source instead, with a Swift 6 toolchain (the one in Xcode), run `scripts/install.sh` in a clone of this
+repository, then `rexmd setup`. It installs into `~/.local/bin`.
 
 ## Keys
 

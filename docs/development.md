@@ -24,6 +24,9 @@ swift build -c release
 .build/release/rexmd view Tests/Fixtures/sample.md
 ```
 
+A local build draws Mermaid diagrams with the library in the handler app beside it, which `scripts/build-app.sh`
+builds, else with the one `rexmd setup` installed in Application Support. It never reads the checkout's copy.
+
 ## Diagnostics
 
 Flags and environment variables for development and for finding out what the viewer receives. None is needed for
@@ -70,7 +73,8 @@ size, so the viewer never paints and every check fails.
 | Script | What it does |
 | --- | --- |
 | `scripts/install.sh` | Builds a release and copies `rexmd` and `rexmd-handler.app` into `~/.local/bin`, stripped of local symbols and signed ad hoc |
-| `scripts/build-app.sh` | Builds `rexmd-handler.app` beside the release binary, stripped of local symbols and signed ad hoc, without installing it |
+| `scripts/build-app.sh` | Builds `rexmd-handler.app` beside the release binary, stripped of local symbols and signed ad hoc, without installing it; its options go to `swift build` |
+| `scripts/release.sh` | Builds a universal release tarball and the Homebrew formula for it (see [Releasing](#releasing)) |
 | `scripts/e2e.sh` | Runs the end-to-end checks and performance limits on the real viewer in Rex |
 | `scripts/make-large-fixture.sh` | Writes the 50,000-line `Tests/Fixtures/large.md` |
 | `scripts/embed-highlightjs.sh` | Regenerates `EmbeddedHighlightJS.swift` after `highlight.min.js` is replaced |
@@ -82,24 +86,37 @@ shows as an offset from the nearest named function before it. For full names, re
 
 ## Releasing
 
+rexmd ships as a prebuilt universal binary (arm64 and x86_64, macOS 14 or later) through the tap
+`jesusoterogomez/homebrew-tap`, so users run `brew install jesusoterogomez/tap/rexmd`. The keg holds
+`libexec/rexmd` with `libexec/rexmd-handler.app` beside it, and `bin/rexmd` links to `libexec/rexmd`; rexmd resolves
+that link to find the app and the Mermaid library.
+
+1. Set the version in `Sources/RexmdSetup/RexmdVersion.swift` and `CFBundleShortVersionString` in
+   `Support/Info.plist` (a test checks they match), commit, and push `main`.
+2. Run `scripts/release.sh VERSION` (for example `0.2.0`) on `main`. It checks that the tree is clean and at
+   `origin/main`, builds both architectures, strips, signs ad hoc and verifies, checks that no build machine path is
+   left, and writes `.build/dist/rexmd-VERSION-macos.tar.gz` and `.build/dist/rexmd.rb`, the formula with the
+   tarball's sha256. It tags, pushes and uploads nothing.
+3. Run the commands it prints: `git tag -s vVERSION`, `git push origin vVERSION`, and `gh release create` with the
+   tarball.
+4. Copy `.build/dist/rexmd.rb` to `Formula/rexmd.rb` in the tap, commit and push.
+5. Check it: `brew update && brew upgrade rexmd` (or `brew install jesusoterogomez/tap/rexmd`), `brew test rexmd`,
+   `rexmd --version` and `rexmd doctor`.
+
+To try a formula before publishing, `scripts/release.sh --local VERSION` skips the git checks and points the formula
+at the local tarball. Install it from a scratch tap: `brew tap-new --no-git you/local`, copy the formula into its
+`Formula` directory, `brew install you/local/rexmd`, then `brew uninstall rexmd` and `brew untap you/local`.
+
+The tarball is not notarized. Homebrew quarantines cask downloads but not formula downloads, so Gatekeeper does not
+check it; the ad hoc signatures satisfy Apple silicon's rule that code be signed.
+
 - **Key block revision.** When a release changes the Rex key block (`RexKeyBlock.body`), raise
   `RexKeyBlock.revision` by one and update the stamp pinned in `KeyBlockUpdateTests`, which fails until you do.
   Upgraded viewers refresh earlier blocks themselves only when the key bindings are unchanged. A release that adds,
   removes or rebinds a key needs every user to run `rexmd setup`, so say so in the release notes.
-- **Homebrew caveats.** The formula in the coming tap should print this after install and upgrade:
-
-  ```ruby
-  def caveats
-    <<~EOS
-      Run `rexmd setup` once from a Rex pane. It makes Cmd-click on a Markdown path open rexmd, and adds
-      rexmd's key block (Cmd-A, Cmd-F, zoom keys, silent sidebar swipe) to Rex's init.lua.
-
-      Upgrades refresh that block automatically the first time a viewer opens, unless a release
-      changes its keys. Then the viewer's bar asks you to run `rexmd setup` again.
-      `rexmd doctor` checks the installation.
-    EOS
-  end
-  ```
+- **Homebrew formula.** `scripts/release.sh` holds the formula, its caveats (run `rexmd setup` once; upgrades refresh
+  the key block unless its keys change) and its test, which runs `rexmd --version` and checks that `rexmd doctor` finds
+  the handler app and the Mermaid library in the keg. Change the formula there, not only in the tap.
 
 ## Repository layout
 
