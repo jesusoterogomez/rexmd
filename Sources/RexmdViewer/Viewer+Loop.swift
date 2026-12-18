@@ -144,7 +144,9 @@ extension Viewer {
       codeCopy.copied.map { t - $0.at < CodeCopyButton.copiedSeconds } ?? false,  // a copy button's check mark
       selecting.drag != nil,  // a selection drag, which scrolls with the pointer past the page area's edge
       blockSlide != nil,  // a code block or diagram sliding sideways as a picture of its own
-      diagramGrab != nil, diagramFling != nil,  // a diagram held by the mouse, or coasting after it
+      diagramGrab != nil,  // a diagram held by the mouse
+      // A block's sideways motion: a wheel step easing, a stretch past an end springing back, a bounce, a coast.
+      sideways?.motion.isAnimating ?? false,
       diagramViewerNeedsFrames,
     ]
   }
