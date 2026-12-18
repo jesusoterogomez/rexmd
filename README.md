@@ -4,6 +4,9 @@ A fast and beautiful Markdown viewer for Rex ✨
 
 ![rexmd reading a linked guide in two Rex panes](https://github.com/user-attachments/assets/4f4f6245-a6dd-493a-9adc-ee6f9a9575b1)
 
+> **A note from the author.** This project is built heavily with AI. But I obsess, to a fault, over the little details
+> of how things work, behave and feel to use, so I'm a demanding judge of how it evolves. My goal is for rexmd to feel
+> as native and first-party as possible, even where Rex has its limits.
 
 - **Opens beside your work:** Cmd+click a Markdown path in Rex, or run `rexmd open FILE`, and it opens in a split next
   to the pane.
