@@ -2,6 +2,8 @@
 
 A fast and beautiful Markdown viewer for Rex ✨
 
+![rexmd reading a linked guide in two Rex panes](DEMO_GIF_URL)
+
 - **Opens beside your work:** Cmd+click a Markdown path in Rex, or run `rexmd open FILE`, and it opens in a split next
   to the pane.
 - **Live:** the page reloads as the file changes, an agent's plan included, and keeps your place.
