@@ -26,9 +26,15 @@ keeps the reader's place, and it follows the colours of the pane's Rex theme, in
 dark while it is open.
 
 rexmd renders headings, paragraphs, emphasis, strikethrough, inline code, links, lists, task lists, block quotes,
-GitHub alerts, fenced code with syntax highlighting, tables, horizontal rules, footnotes, front matter and local images
-(PNG, JPEG, SVG, and the first frame of a GIF). Images are read from disk only: `http`, `https` and `data` images are
-not fetched.
+GitHub alerts, fenced code with syntax highlighting, Mermaid diagrams, tables, horizontal rules, footnotes, front matter
+and local images (PNG, JPEG, SVG, and the first frame of a GIF). Images are read from disk only: `http`, `https` and
+`data` images are not fetched.
+
+A fenced block whose language is `mermaid` is drawn as its diagram, centred and scaled down to fit the column, in the
+pane's theme colours. While the diagram is being drawn, and in raw mode, the block shows its source. A diagram Mermaid
+cannot read stays as code with its error on one line under it. If the Mermaid library is missing from the install, the
+block stays as code with the note "Mermaid diagram: renderer not installed"; run `scripts/install.sh` again (and
+`rexmd setup` for the copy in Application Support) to put it back.
 
 ## Keys
 

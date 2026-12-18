@@ -15,6 +15,18 @@ draws the page itself, as pixels, and shows them with the kitty graphics protoco
    from the source lines, with a line-number gutter.
 3. **Rasterize.** `RexmdRender` draws the page as tiles: bands 512 px tall and as wide as the page.
 
+## Mermaid diagrams
+
+Mermaid is not compiled into rexmd. The library, `mermaid.min.js`, is installed inside `rexmd-handler.app`, and nothing
+of it is touched until a page builds a `mermaid` block: only then is the file read, WebKit loaded (it is not linked; the
+viewer opens it with `dlopen`) and one offscreen `WKWebView` made, which evaluates the library once. A document without
+a diagram never starts any of this. The web view draws one diagram at a time: Mermaid renders the SVG, WebKit draws it
+on a canvas at the page's pixel scale, and the PNG comes back to be decoded on a background queue, so the frame loop
+never waits on it. Until then the block shows its source as code; when the image arrives, new pages are laid out and
+swapped in at the reader's place, as for a file change. Results are kept by source text, theme colours and scale, so a
+reload or a new width draws nothing again, while a zoom or theme change does. The web view is let go three minutes
+after its last diagram, or as soon as the file no longer has one.
+
 ## Tiles in shared memory
 
 Each tile is drawn into a POSIX shared memory object (`/rexmd-<pid>-<n>`) and handed to the terminal with a kitty

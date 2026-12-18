@@ -71,6 +71,17 @@ rexmd setup
 rexmd doctor
 ```
 
+A `mermaid` block is drawn as its diagram, in this pane's colours; press `r` to see its source:
+
+```mermaid
+flowchart LR
+  file[Markdown file] --> parse[Parse]
+  parse --> layout[Lay out]
+  layout --> tiles[Draw tiles]
+  tiles --> pane[Rex pane]
+  file -. changes .-> parse
+```
+
 ## Keys at a glance
 
 | Key | Action |

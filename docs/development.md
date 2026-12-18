@@ -69,7 +69,7 @@ size, so the viewer never paints and every check fails.
 | `Sources/RexmdHandler` | `rexmd-handler.app`, the default Markdown app that routes opens from Rex to rexmd |
 | `Sources/RexmdViewer` | The viewer loop: frames, tiles, input, selection, zoom, theme and file watching |
 | `Sources/RexmdDocument` | Markdown parsing with cmark-gfm into blocks, front matter and heading anchors |
-| `Sources/RexmdLayout` | TextKit layout of the preview and raw pages, syntax highlighting, images and tables |
+| `Sources/RexmdLayout` | TextKit layout of the preview and raw pages, syntax highlighting, images, tables and Mermaid diagrams (the vendored `mermaid.min.js` is in `Resources/`, shipped inside the handler app, not compiled in) |
 | `Sources/RexmdRender` | Drawing pages into tiles and drawing the bar and scrollbar |
 | `Sources/RexmdScroll` | The scroll model, rubber band, scrollbar and bar geometry |
 | `Sources/RexmdTerminal` | Terminal input parsing, kitty graphics commands, pane size and terminal modes |
