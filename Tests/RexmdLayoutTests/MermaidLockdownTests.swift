@@ -240,6 +240,33 @@ struct MermaidLockdownTests {
     #expect(decision("about:blank") == 0)
   }
 
+  /// Images: a remote source is never read, and a local SVG that refers to remote images, styles and fonts is drawn
+  /// without asking for them.
+  @Test func imagesMakeNoRequest() async throws {
+    let server = try ConnectionCounter()
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("rexmd-svg-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let svg = """
+      <?xml-stylesheet href="\(server.url("sheet.css"))"?>
+      <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="40" height="40">
+        <style>@import url("\(server.url("import.css"))"); @font-face { font-family: x; src: url("\(server.url("font"))"); }
+          text { font-family: x; }</style>
+        <rect width="40" height="40" fill="url(\(server.url("fill#p")))"/>
+        <image href="\(server.url("image.png"))" width="40" height="40"/>
+        <image xlink:href="\(server.url("old.png"))" width="40" height="40"/>
+        <use href="\(server.url("sprite.svg#a"))"/>
+        <text y="20">x</text>
+      </svg>
+      """
+    try svg.write(to: folder.appendingPathComponent("remote.svg"), atomically: true, encoding: .utf8)
+    let images = FileImageProvider(baseDirectory: folder)
+    #expect(images.image(source: "remote.svg") != nil)
+    #expect(images.image(source: server.url("direct.png")) == nil)
+    await pause(1)
+    #expect(server.count == 0)
+  }
+
   /// The counter itself counts: a plain request from this process reaches it.
   @Test func theCounterSeesARequest() async throws {
     let server = try ConnectionCounter()
