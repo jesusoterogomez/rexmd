@@ -80,6 +80,23 @@ import Testing
     #expect(blocks("+++\nnot toml at all\n+++\n").first == .paragraph([.text("+++"), .softBreak, .text("not toml at all"), .softBreak, .text("+++")]))
   }
 
+  @Test func displayMathIsShownAsItsSourceInACodeBlock() {
+    let markdown = "Text.\n\n$$\n\\int_0^1 x\\,dx = \\frac{1}{2} \\\\\na_1 * b_2 * c\n$$\n\n$$x_1 * x_2$$\n\n- item\n\n  $$\n  y\n  $$\n"
+    let kinds = blocks(markdown)
+    #expect(kinds[1] == .codeBlock(language: "math", text: "\\int_0^1 x\\,dx = \\frac{1}{2} \\\\\na_1 * b_2 * c"))
+    #expect(kinds[2] == .codeBlock(language: "math", text: "x_1 * x_2"))
+    guard case .list(_, _, let items) = kinds[3] else {
+      Issue.record("no list: \(kinds)")
+      return
+    }
+    #expect(items[0].blocks.last?.kind == .codeBlock(language: "math", text: "y"))
+  }
+
+  @Test func dollarsThatAreNotDisplayMathStayText() {
+    #expect(blocks("It costs $$5 and $$10 here.\n") == [.paragraph([.text("It costs $$5 and $$10 here.")])])
+    #expect(blocks("> $$\n> x\n> $$\n").first.map { if case .blockQuote = $0 { true } else { false } } == true)
+  }
+
   @Test func htmlBlockLinesEndWithNewlinesWhateverTheFileUses() {
     #expect(blocks("<div>\r\none\r\n</div>\r\n") == [.html("<div>\none\n</div>")])
   }

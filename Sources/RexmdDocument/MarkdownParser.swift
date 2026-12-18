@@ -72,6 +72,8 @@ private struct CmarkConverter {
   private var body: Substring = ""
   private var bodyBytes: [UInt8] = []
   private var bodyLineStarts: [Int] = []
+  /// Block quotes around the block being converted.
+  private var quoteDepth = 0
 
   init(lineOffset: Int, blankLines: [Bool]) {
     self.lineOffset = lineOffset
@@ -128,7 +130,8 @@ private struct CmarkConverter {
     }
     switch cmark_node_get_type(node) {
     case CMARK_NODE_PARAGRAPH:
-      kind = .paragraph(inlines(in: node, depth: depth))
+      let content = inlines(in: node, depth: depth)
+      kind = displayMath(node, content).map { .codeBlock(language: "math", text: $0) } ?? .paragraph(content)
     case CMARK_NODE_HEADING:
       kind = .heading(
         level: Int(cmark_node_get_heading_level(node)),
@@ -141,6 +144,8 @@ private struct CmarkConverter {
     case CMARK_NODE_HTML_BLOCK:
       kind = .html(droppingTrailingBlankLines(literal(node)))
     case CMARK_NODE_BLOCK_QUOTE:
+      quoteDepth += 1
+      defer { quoteDepth -= 1 }
       kind = quoteOrAlert(blocks(in: node, depth: depth + 1))
     case CMARK_NODE_LIST:
       let ordered = cmark_node_get_list_type(node) == CMARK_ORDERED_LIST
@@ -190,10 +195,7 @@ private struct CmarkConverter {
   /// read as done; it is used only when the line does not read as a task.
   private mutating func isTicked(_ item: Node) -> Bool {
     let flag = cmark_gfm_extensions_get_tasklist_item_checked(item)
-    if bodyLineStarts.isEmpty {
-      bodyBytes = Array(body.utf8)
-      bodyLineStarts = Self.lineStarts(of: bodyBytes)
-    }
+    readBodyLines()
     let line = Int(cmark_node_get_start_line(item)), column = Int(cmark_node_get_start_column(item))
     guard line >= 1, line <= bodyLineStarts.count, column >= 1 else { return flag }
     let end = line < bodyLineStarts.count ? bodyLineStarts[line] : bodyBytes.count
@@ -213,6 +215,49 @@ private struct CmarkConverter {
     guard byte(at: index) == UInt8(ascii: "["), let mark = byte(at: index + 1), byte(at: index + 2) == UInt8(ascii: "]")
     else { return flag }
     return mark == UInt8(ascii: "x") || mark == UInt8(ascii: "X")
+  }
+
+  /// Fills `bodyBytes` and `bodyLineStarts` the first time they are needed.
+  private mutating func readBodyLines() {
+    guard bodyLineStarts.isEmpty else { return }
+    bodyBytes = Array(body.utf8)
+    bodyLineStarts = Self.lineStarts(of: bodyBytes)
+  }
+
+  /// The source between the `$$` that open and close a paragraph, for a paragraph that is display math as GitHub writes
+  /// it: shown as code, so the TeX keeps the backslashes, underscores and asterisks Markdown would read. `nil` for any
+  /// other paragraph, and for one in a block quote, whose lines carry the quote's markers.
+  ///
+  /// The paragraph's lines are read from the source: the first from where cmark starts the paragraph, the others
+  /// without the indent a list item gives them.
+  private mutating func displayMath(_ node: Node, _ content: [Inline]) -> String? {
+    guard quoteDepth == 0, case .text(let first)? = content.first, first.hasPrefix("$$"),
+      case .text(let last)? = content.last, last.hasSuffix("$$")
+    else { return nil }
+    readBodyLines()
+    let startLine = Int(cmark_node_get_start_line(node)), endLine = Int(cmark_node_get_end_line(node))
+    let indent = Int(cmark_node_get_start_column(node)) - 1
+    guard startLine >= 1, endLine >= startLine, endLine <= bodyLineStarts.count, indent >= 0 else { return nil }
+    var lines: [String] = []
+    for line in startLine...endLine {
+      var start = bodyLineStarts[line - 1]
+      var end = line < bodyLineStarts.count ? bodyLineStarts[line] : bodyBytes.count
+      while end > start, bodyBytes[end - 1] == UInt8(ascii: "\n") || bodyBytes[end - 1] == UInt8(ascii: "\r") { end -= 1 }
+      if line == startLine {
+        start = min(start + indent, end)
+      } else {
+        var skipped = 0
+        while skipped < indent, start < end, bodyBytes[start] == UInt8(ascii: " ") || bodyBytes[start] == UInt8(ascii: "\t") {
+          start += 1
+          skipped += 1
+        }
+      }
+      lines.append(String(decoding: bodyBytes[start..<end], as: UTF8.self))
+    }
+    let source = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    guard source.count > 4, source.hasPrefix("$$"), source.hasSuffix("$$") else { return nil }
+    let math = source.dropFirst(2).dropLast(2).trimmingCharacters(in: .whitespacesAndNewlines)
+    return math.isEmpty || math.contains("$$") ? nil : math
   }
 
   /// Where each line of `bytes` starts. Lines end at `\n`, `\r\n` or `\r`, as in cmark.
