@@ -117,16 +117,11 @@ extension Viewer {
     return (page, block)
   }
 
-  /// Scrolls `block` on `page` sideways, redraws its tiles (or, for a diagram, slides its picture: `slideDiagram`) and
-  /// shows its indicator.
+  /// Scrolls `block` on `page` sideways, moving its sliding picture rather than drawing its tiles again (`slideBlock`),
+  /// and shows its indicator.
   func scrollCode(_ block: Int, on page: Page, byPx delta: Double, at t: Double) {
     if let index = pages.firstIndex(where: { $0 === page }) {
-      let rects = page.scrollCodeBlock(block, byPx: delta)
-      if page.isDiagram(block) {
-        slideDiagram(block, on: page, changed: rects, pageIndex: index, at: t)
-      } else {
-        invalidate(rects, pageIndex: index)
-      }
+      slideBlock(block, on: page, changed: page.scrollCodeBlock(block, byPx: delta), pageIndex: index, at: t)
     }
     showCodeIndicatorAfterScroll(of: block, on: page, at: t)
   }

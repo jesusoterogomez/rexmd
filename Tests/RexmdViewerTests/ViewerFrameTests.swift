@@ -137,10 +137,10 @@ import Testing
     #expect(!encodeFrame(input(footer: nil)).output.contains("p=3"))
   }
 
-  @Test func aSlidingDiagramGoesOverTheTilesAndItsIndicatorOverIt() {
+  @Test func aSlidingBlockGoesOverTheTilesAndItsIndicatorOverIt() {
     var frame = input(footer: nil)
-    frame.diagramSlide = FrameImage(id: 20, sourceX: 517, sourceY: 0, widthPx: 1_088, heightPx: 200, x: 56, y: 360)
-    frame.diagramSlideThumb = FrameImage(id: 21, widthPx: 300, heightPx: 6, x: 200, y: 551)
+    frame.blockSlide = FrameImage(id: 20, sourceX: 517, sourceY: 0, widthPx: 1_088, heightPx: 200, x: 56, y: 360)
+    frame.blockSlideThumb = FrameImage(id: 21, widthPx: 300, heightPx: 6, x: 200, y: 551)
     let (out, placed) = encodeFrame(frame)
     // x 56 is column 4, 8 px in; y 360 is row 13, 0 px down; y 551 is row 19, 11 px down.
     #expect(out.contains(Kitty.place(

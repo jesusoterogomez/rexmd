@@ -97,9 +97,9 @@ public struct FrameInput {
   public var diagram: FrameImage?
   public var diagramControls: FrameImage?
   public var diagramClose: FrameImage?
-  /// A wide diagram sliding sideways: the part of its picture over its box, and its sideways indicator.
-  public var diagramSlide: FrameImage?
-  public var diagramSlideThumb: FrameImage?
+  /// A wide code block or diagram sliding sideways: the part of its picture where it moves, and its sideways indicator.
+  public var blockSlide: FrameImage?
+  public var blockSlideThumb: FrameImage?
 
   public init(
     slices: [Slice], tileImage: @escaping (Int) -> UInt32, previouslyPlaced: Set<UInt32>, bar: UInt32, progress: UInt32,
@@ -111,10 +111,10 @@ public struct FrameInput {
     footerX: Int = 0, footerY: Int = 0, findPanel: UInt32? = nil, findPanelWidthPx: Int = 0, findPanelHeightPx: Int = 0,
     findPanelX: Int = 0, findPanelY: Int = 0, codeCopy: UInt32? = nil, codeCopyWidthPx: Int = 0, codeCopyHeightPx: Int = 0,
     codeCopyX: Int = 0, codeCopyY: Int = 0, diagram: FrameImage? = nil, diagramControls: FrameImage? = nil,
-    diagramClose: FrameImage? = nil, diagramSlide: FrameImage? = nil, diagramSlideThumb: FrameImage? = nil
+    diagramClose: FrameImage? = nil, blockSlide: FrameImage? = nil, blockSlideThumb: FrameImage? = nil
   ) {
-    self.diagramSlide = diagramSlide
-    self.diagramSlideThumb = diagramSlideThumb
+    self.blockSlide = blockSlide
+    self.blockSlideThumb = blockSlideThumb
     self.diagram = diagram
     self.diagramControls = diagramControls
     self.diagramClose = diagramClose
@@ -241,7 +241,7 @@ public func encodeFrame(_ input: FrameInput) -> (output: String, placed: Set<UIn
       srcH: input.codeCopyHeightPx, offsetX: offsetX, offsetY: offsetY, z: 2)
   }
   for (image, z) in [
-    (input.diagramSlide, 1), (input.diagramSlideThumb, 2), (input.diagram, 1), (input.diagramControls, 3),
+    (input.blockSlide, 1), (input.blockSlideThumb, 2), (input.diagram, 1), (input.diagramControls, 3),
     (input.diagramClose, 3),
   ] {
     guard let image, image.widthPx > 0, image.heightPx > 0 else { continue }

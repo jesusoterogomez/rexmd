@@ -79,10 +79,10 @@ import RexmdTerminal
   /// (Viewer+DiagramViewer.swift).
   var diagramViewer: DiagramViewerState?
   var diagramPress: DiagramPress?
-  /// A wide diagram sliding sideways as a picture of its own, and a mouse drag or a fling moving one
-  /// (Viewer+DiagramSlide.swift).
-  var diagramSlide: DiagramSlideState?
-  var diagramSlideJobs = 0
+  /// A wide code block or diagram sliding sideways as a picture of its own (Viewer+BlockSlide.swift), and a mouse drag
+  /// or a fling moving a diagram (Viewer+DiagramGrab.swift).
+  var blockSlide: BlockSlideState?
+  var blockSlideJobs = 0
   var diagramGrab: DiagramGrab?
   var diagramFling: DiagramFlingState?
   /// Input logged for diagnosis when `REXMD_INPUT_TRACE=1` (InputTrace.swift).
@@ -117,8 +117,8 @@ import RexmdTerminal
   /// The diagram viewer's zoom pill and close button while it is open.
   private var diagramControls = ChromeSlot<DiagramControlsSpec>()
   private var diagramClose = ChromeSlot<DiagramCloseSpec>()
-  /// A sliding diagram's sideways indicator.
-  private var diagramSlideThumbSlot = ChromeSlot<SlideThumbSpec>()
+  /// A sliding block's sideways indicator.
+  private var blockSlideThumbSlot = ChromeSlot<SlideThumbSpec>()
   private var nextImageID: UInt32 = 1
   /// Commands for the terminal not written yet: transmissions and deletes.
   private var pending = ""
@@ -354,7 +354,8 @@ import RexmdTerminal
       stepSelectionAutoscroll()
       // The page stays where it is behind the diagram viewer: no search moves it meanwhile.
       if diagramViewer == nil { stepFind(at: t) }
-      stepDiagramSlide(at: t)
+      stepDiagramGrab(at: t)
+      stepBlockSlide(at: t)
       stepCodeIndicator(at: t)
       stepDiagramViewer(at: t)
       if terminal.isWriting {
@@ -628,7 +629,15 @@ import RexmdTerminal
     incoming?.pages.contains { $0 === page } ?? false
   }
 
+  /// `rects` of page `pageIndex` changed: their tiles are drawn again, and a sliding block's picture over any of them
+  /// goes (`endBlockSlide`).
   func invalidate(_ rects: [CGRect], pageIndex: Int) {
+    endBlockSlide(touching: rects, pageIndex: pageIndex)
+    redrawTiles(rects, pageIndex: pageIndex)
+  }
+
+  /// Draws the tiles under `rects` of page `pageIndex` again, leaving a sliding block's picture as it is.
+  func redrawTiles(_ rects: [CGRect], pageIndex: Int) {
     tilePainter.markChanged(rects, pageIndex: pageIndex)
     let (stale, deleted) = invalidateTiles(covering: rects, pageIndex: pageIndex, cache: &cache, placed: placedTiles)
     staleTiles.formUnion(stale)
@@ -660,7 +669,7 @@ import RexmdTerminal
     var codeCopy: UInt32?
     var codeCopyX, codeCopyY: Int
     var diagram, diagramControls, diagramClose: FrameImage?
-    var diagramSlide, diagramSlideThumb: FrameImage?
+    var blockSlide, blockSlideThumb: FrameImage?
   }
 
   private func draw(at t: Double) {
@@ -840,21 +849,22 @@ import RexmdTerminal
     let closeImage = viewerLayout.flatMap { layout in
       diagramClose.imageID.map { wholeImage(id: $0, box: layout.closeButton) }
     }
-    // A wide diagram sliding sideways, over the tiles, and its indicator over it: placed again for each step.
+    // A wide code block or diagram sliding sideways, over the tiles, and its indicator over it: placed again for each
+    // step.
     let slideImage =
       isViewingDiagram || notice != nil || readerPlace.isPending
       ? nil
-      : diagramSlideFrameImage(pageIndex: pageIndex, offsetPx: offset, visible: visible, needsTile: needsTile)
-    let slideThumb = slideImage == nil ? nil : diagramSlideThumb(at: t)
+      : blockSlideFrameImage(pageIndex: pageIndex, offsetPx: offset, visible: visible, needsTile: needsTile)
+    let slideThumb = slideImage == nil ? nil : blockSlideThumb(at: t)
     let slideThumbSpec = slideThumb.flatMap {
       SlideThumbSpec(
         widthPx: Int($0.rect.width), heightPx: Int($0.rect.height), opacityStep: $0.step, theme: theme)
     }
-    show(&diagramSlideThumbSlot, .diagramSlideThumb, slideThumbSpec, at: t) {
+    show(&blockSlideThumbSlot, .blockSlideThumb, slideThumbSpec, at: t) {
       ChromeRenderer.sidewaysThumb(widthPx: $0.widthPx, heightPx: $0.heightPx, theme: $0.theme, opacityStep: $0.opacityStep)
     }
     let slideThumbImage = slideThumb.flatMap { thumb in
-      diagramSlideThumbSlot.imageID.flatMap {
+      blockSlideThumbSlot.imageID.flatMap {
         pagePlacement(
           id: $0, rect: thumb.rect, sourceX: 0, pageOffsetPx: offset, viewTopPx: geometry.viewTopPx,
           viewHeightPx: geometry.viewHeightPx)
@@ -874,8 +884,8 @@ import RexmdTerminal
       backdropBottomHeightPx: gaps.bottomPx, footer: footerID, footerX: footerPlace.x, footerY: footerPlace.y,
       findPanel: panelID, findPanelX: Int(panelLayout?.box.minX ?? 0), findPanelY: Int(panelLayout?.box.minY ?? 0),
       codeCopy: copyID, codeCopyX: copyPlace.x, codeCopyY: copyPlace.y, diagram: diagramImage,
-      diagramControls: controlsImage, diagramClose: closeImage, diagramSlide: slideImage,
-      diagramSlideThumb: slideThumbImage)
+      diagramControls: controlsImage, diagramClose: closeImage, blockSlide: slideImage,
+      blockSlideThumb: slideThumbImage)
     let work = tickWork(frameChanged: key != lastFrame, hasPending: !pending.isEmpty, isAnimating: scroll.isAnimating)
     lastTickWasIdle = work == .spareTime
     switch work {
@@ -902,7 +912,7 @@ import RexmdTerminal
         findPanelX: Int(panelLayout?.box.minX ?? 0), findPanelY: Int(panelLayout?.box.minY ?? 0), codeCopy: copyID,
         codeCopyWidthPx: codeCopySize?.widthPx ?? 0, codeCopyHeightPx: codeCopySize?.heightPx ?? 0,
         codeCopyX: copyPlace.x, codeCopyY: copyPlace.y, diagram: diagramImage, diagramControls: controlsImage,
-        diagramClose: closeImage, diagramSlide: slideImage, diagramSlideThumb: slideThumbImage)
+        diagramClose: closeImage, blockSlide: slideImage, blockSlideThumb: slideThumbImage)
       let (output, placed) = encodeFrame(input)
       pending = output
       placedTiles = placed
@@ -1161,7 +1171,7 @@ import RexmdTerminal
       [
         bar.imageID, progress.imageID, thumb.imageID, backdrop.imageID, footer.imageID, findPanel.imageID,
         codeCopyButton.imageID, diagramControls.imageID, diagramClose.imageID, diagramViewer?.shown?.id,
-        diagramSlide?.imageID, diagramSlideThumbSlot.imageID,
+        blockSlide?.imageID, blockSlideThumbSlot.imageID,
       ]
       .compactMap { $0 })
     switch routeReply(id: id, ok: ok, message: message, cache: &cache, chromeImageIDs: chromeIDs) {
@@ -1181,7 +1191,7 @@ import RexmdTerminal
         : footer.forget(imageID: id) ? .footer : findPanel.forget(imageID: id) ? .findPanel
         : codeCopyButton.forget(imageID: id) ? .codeCopy : diagramControls.forget(imageID: id) ? .diagramControls
         : diagramClose.forget(imageID: id) ? .diagramClose : diagramPictureLost(id) ? .diagramPicture
-        : diagramSlideThumbSlot.forget(imageID: id) ? .diagramSlideThumb : diagramSlideLost(id) ? .diagramSlide : nil
+        : blockSlideThumbSlot.forget(imageID: id) ? .blockSlideThumb : blockSlideLost(id) ? .blockSlide : nil
       if let part { chromeLost(part, at: monotonicSeconds(), reason: "keeps being lost (\(message))") }
       lastFrame = nil
     case .unknownGone: lastFrame = nil
