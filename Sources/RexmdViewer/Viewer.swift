@@ -167,6 +167,8 @@ import RexmdTerminal
   /// When the size the gate opened on was first seen, on the monotonic clock.
   private var realSizeSeenAt: Double?
   private var firstPaintAfterSizeMs: Double?
+  /// When the first frame showing drawn diagrams, none still waiting, was painted, in ms from the process starting.
+  private var diagramsShownMs: Double?
   private var longestFrameGap = 0.0
   /// Frame-path work of frames that moved the view; whether this frame counts, and whether it wrote a moved view.
   private var frameWork = FrameWorkStats()
@@ -923,6 +925,9 @@ import RexmdTerminal
         firstPaintAfterSizeMs = realSizeSeenAt.map { (monotonicSeconds() - $0) * 1000 }
         waitingFor = nil
       }
+      if diagramsShownMs == nil, !slices.isEmpty, page.showsDrawnDiagrams, let startTime {
+        diagramsShownMs = (Date().timeIntervalSince1970 - startTime) * 1000
+      }
     case .flushOnly: break
     case .spareTime: prepareNeighbours(page: page, planned: planned, visible: visible, at: t)
     }
@@ -1223,7 +1228,10 @@ import RexmdTerminal
       lastEndFollowMs: scheduler.follower.lastDuration.map { ($0 * 1000).rounded() }, replacing: incoming != nil,
       firstPaintAfterSizeMs: firstPaintAfterSizeMs, frameWork: frameWork.summary,
       pane: lastPaneRead.map { "\($0.columns)x\($0.rows) \($0.widthPx)x\($0.heightPx)px" } ?? "",
-      waitingFor: waitingFor, diagramRenderers: diagrams.renderersMade)
+      waitingFor: waitingFor, diagramRenderers: diagrams.renderersMade, diagramsShownMs: diagramsShownMs,
+      diagramColdStart: startTime.map { start in
+        diagrams.coldStartMarks.mapValues { (($0 - start) * 1000).rounded() }
+      } ?? [:])
     debugWriter?.update(state, at: t)
   }
 }

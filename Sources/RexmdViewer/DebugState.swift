@@ -35,15 +35,24 @@ public struct DebugState: Codable, Equatable {
   public var waitingFor: String?
   /// Mermaid renderers made so far, each a web view with the library loaded: 0 while no shown page has had a diagram.
   public var diagramRenderers: Int
+  /// Milliseconds from the process starting to the first painted frame whose page shows Mermaid diagrams with none
+  /// still waiting to be drawn; nil before it, and for a page without one.
+  public var diagramsShownMs: Double?
+  /// The first renderer's start, in milliseconds from the process starting: `read` (library read and WebKit loaded),
+  /// `webView` (web view made), `script` (library evaluated), `render` (first diagram drawn and decoded). Empty until
+  /// a renderer is made.
+  public var diagramColdStart: [String: Double]
 
   public init(
     mode: String, offset: Double, pageHeightPx: Int, widthPx: Int, tiles: Int, tooSmall: Bool,
     firstPaintMs: Double?, layoutComplete: Bool = false, followingEnd: Bool = false, longestFrameGapMs: Double = 0,
     lastEndFollowMs: Double? = nil, replacing: Bool = false, firstPaintAfterSizeMs: Double? = nil,
     frameWork: FrameWorkSummary = FrameWorkSummary(), pane: String = "", waitingFor: String? = nil,
-    diagramRenderers: Int = 0
+    diagramRenderers: Int = 0, diagramsShownMs: Double? = nil, diagramColdStart: [String: Double] = [:]
   ) {
     self.diagramRenderers = diagramRenderers
+    self.diagramsShownMs = diagramsShownMs
+    self.diagramColdStart = diagramColdStart
     self.frameWork = frameWork
     self.pane = pane
     self.waitingFor = waitingFor

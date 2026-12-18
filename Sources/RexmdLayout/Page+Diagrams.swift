@@ -16,6 +16,11 @@ public struct DiagramPicture: @unchecked Sendable {
 
 /// Drawn Mermaid diagrams on the page: which block is one, and what the diagram viewer shows of it.
 extension Page {
+  /// Whether the page has built a drawn diagram and none of its diagrams is still waiting to be drawn.
+  public var showsDrawnDiagrams: Bool {
+    pendingDiagramCount == 0 && codeBoxes.contains { $0.diagram != nil }
+  }
+
   /// Whether block `index` (as `codeBlock(atX:y:)` numbers them) is a drawn diagram.
   public func isDiagram(_ index: Int) -> Bool {
     codeBoxes.indices.contains(index) && codeBoxes[index].diagram != nil

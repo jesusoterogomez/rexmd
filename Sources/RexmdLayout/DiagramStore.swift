@@ -77,6 +77,10 @@ import Foundation
   /// Whether a renderer is kept.
   public var hasRenderer: Bool { renderer != nil }
 
+  /// When the process's first web renderer reached each step of its start, in seconds since 1970 (`begin`, `read`,
+  /// `webView`, `script`, `render`); empty before one is made. For `--debug-state`.
+  public var coldStartMarks: [String: Double] { WebDiagramRenderer.coldStart }
+
   /// The result for `key`, or `nil` while it is not known: not drawn yet, or dropped from the cache.
   func result(for key: DiagramKey) -> DiagramResult? {
     if isUnavailable { return .unavailable }

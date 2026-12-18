@@ -70,14 +70,32 @@ enum MermaidLibrary {
   private var jobNumber = 0
   private(set) var isUsable = true
 
+  /// When the process's first renderer reached each step of its start, in seconds since 1970: `begin`, `read` (library
+  /// read and WebKit loaded), `webView`, `script` (library evaluated) and `render` (first diagram drawn and decoded).
+  /// For `--debug-state`.
+  private(set) static var coldStart: [String: Double] = [:]
+  /// Whether this renderer is the process's first, whose start `coldStart` records.
+  private let recordsStart: Bool
+
   init(library: URL) {
+    recordsStart = Self.coldStart.isEmpty
+    if recordsStart { Self.coldStart["begin"] = Date().timeIntervalSince1970 }
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       let script = try? String(contentsOf: library, encoding: .utf8)
       let hasWebKit = WebKitRuntime.load()
+      let read = Date().timeIntervalSince1970
       DispatchQueue.main.async {
-        MainActor.assumeIsolated { self?.start(script: script, hasWebKit: hasWebKit) }
+        MainActor.assumeIsolated {
+          self?.mark("read", at: read)
+          self?.start(script: script, hasWebKit: hasWebKit)
+        }
       }
     }
+  }
+
+  private func mark(_ step: String, at time: Double = Date().timeIntervalSince1970) {
+    guard recordsStart, Self.coldStart[step] == nil else { return }
+    Self.coldStart[step] = time
   }
 
   func render(
@@ -97,12 +115,14 @@ enum MermaidLibrary {
     guard let script else { return fail("the Mermaid library could not be read") }
     guard hasWebKit, let webView = WebKitRuntime.makeWebView() else { return fail("WebKit could not be loaded") }
     self.webView = webView
+    mark("webView")
     // `;0`: the script's own value would be its last statement's, which need not be one WebKit can hand back.
     WebKitRuntime.evaluate(script + "\n;0", in: webView) { [weak self] error in
       guard let self else { return }
       if let error {
         fail("the Mermaid library could not be loaded: " + error)
       } else {
+        mark("script")
         stage = .ready
         if job != nil { drawJob() }
       }
@@ -157,6 +177,7 @@ enum MermaidLibrary {
 
   private func decoded(_ result: DiagramResult?, number: Int) {
     guard number == jobNumber, job != nil else { return }
+    mark("render")
     complete(result ?? .failed("the drawn diagram could not be decoded"))
   }
 
