@@ -56,7 +56,7 @@ not fetched.
 `q` does nothing. Closing the pane in Rex also quits it.
 
 Cmd-A, Cmd-F, the three zoom keys and Cmd-[ and Cmd-] reach the viewer only through the [Rex key block](#rex-key-block)
-that `rexmd setup` adds. After updating rexmd, run `rexmd setup` again to get Cmd-F. `/`, `[` and `]` need no setup.
+that `rexmd setup` adds. `/`, `[` and `]` need no setup.
 
 ## Mouse and trackpad
 
@@ -66,7 +66,8 @@ that `rexmd setup` adds. After updating rexmd, run `rexmd setup` again to get Cm
 - **Wide code blocks:** a code block with a line wider than its box scrolls sideways on its own. Swipe sideways on
   the trackpad, or turn the wheel with Shift held (or tilt it sideways), with the pointer over the block. A swipe that
   starts mostly up or down scrolls the page as usual. A thin bar near the bottom of the block shows where it is while
-  it scrolls, then fades. Each block keeps its place through zoom, resize and reload.
+  it scrolls, then fades. Each block keeps its place through zoom, resize and reload; a block whose code a reload
+  changed starts again at its left edge.
 - **Scrollbar:** dragging the thumb moves the page; a click on the track beside the thumb jumps there.
 - **View toggle:** a click on `raw` or `preview` in the bar switches the view. Hovering the toggle shows the `R` key
   cap, the key that switches too.
@@ -124,22 +125,24 @@ searched, or `No matches`. Every match is highlighted in the page, the current o
 ## Links and history
 
 A click on a link, pressed and released on the same link without a drag, follows it. A drag that starts on a link
-selects text as anywhere else, and a double-click on a link selects a word. While the pointer is over a link, the link is
-underlined and the bar shows where it leads in place of the file path.
+selects text as anywhere else, and a double-click on a link selects a word. While the pointer is over a link, the link
+is underlined and the bar shows where it leads in place of the file path.
 
-- **Heading links:** `#heading` (and `file.md#heading`) scrolls to that heading, animated with the spring `g` and `G` use.
-  Headings are found by their GitHub-style slug, so `## Getting started` is `#getting-started`. An anchor with no
+- **Heading links:** `#heading` (and `file.md#heading`) scrolls to that heading, animated with the spring `g` and `G`
+  use. Headings are found by their GitHub-style slug, so `## Getting started` is `#getting-started`. An anchor with no
   heading does nothing; the viewer log says so.
 - **Markdown files:** a relative link to a `.md` or `.markdown` file opens it in the same pane, resolved from the folder
   of the file shown (`../` works), at the heading when the link has one. The new page replaces the old one in one
   update, the bar shows its path, and the viewer follows that file on disk from then on. Preview or raw stays as it was.
 - **Everything else:** `http`, `https`, `mailto` and other URLs, and files that are not Markdown, open through
-  `rex open`, on the machine the Rex client runs on. When `rex` is missing or fails, macOS opens them here. Files that
-  could run something are never opened from a link: folders, apps and other packages, any file with an execute bit,
+  `rex open`, on the machine the Rex client runs on. When `rex` is missing or fails, macOS opens them here; a
+  `rex open` still running after 10 seconds is stopped and logged, and the target is not opened a second time.
+  Files that could run something are never opened from a link: folders, apps and other packages, any file with an execute bit,
   scripts (`.sh`, `.command`, `.py`, `.js` and the like), installers (`.pkg`, `.dmg`, `.mobileconfig`) and location
   files (`.webloc`, `.fileloc`). A symbolic link counts as the file it points at. The viewer log says why.
 - **Missing files:** a link to a file that does not exist does nothing; the viewer log says which.
-- **History:** every followed link, anchors included, is a step the reader can go back from.
+- **History:** every followed link, anchors included, is a step the reader can go back from. Back and forward work
+  while the file shown is missing, so a deleted page can be left.
 
 | Key | Action |
 | --- | --- |
@@ -152,12 +155,13 @@ position in the Markdown text, so it holds after a resize, a zoom or a reload.
 ## Preview and raw
 
 Preview is the rendered page. Raw is the Markdown source in a monospaced font with line numbers in a gutter; long lines
-wrap, code included, and the wrapped rows start right of the gutter. Switching keeps the reader's place: the view opens at the same
-source line in the other mode.
+wrap, code included, and the wrapped rows start right of the gutter. Switching keeps the reader's place: the view opens
+at the same source line in the other mode.
 
 ## Zoom
 
-Cmd-=, Cmd-- and Cmd-0 step the page through 50, 67, 80, 90, 100, 110, 125, 150, 175, 200, 250 and 300 %. The bar shows the new level for a moment. Zoom changes the page only; Rex's own font size stays as it is.
+Cmd-=, Cmd-- and Cmd-0 step the page through 50, 67, 80, 90, 100, 110, 125, 150, 175, 200, 250 and 300 %. The bar
+shows the new level for a moment. Zoom changes the page only; Rex's own font size stays as it is.
 
 ## Install and setup
 
@@ -209,8 +213,9 @@ rexmd doctor
 
 - **Handler app:** it is installed, and it is the default app for Markdown files.
 - **Rex path:** the `rex` path recorded by setup still works.
-- **Key block:** the [Rex key block](#rex-key-block) is in Rex's `init.lua`, and `rex keymap` shows Cmd-A and Cmd-F bound to it.
-  A failed line says to run `rexmd setup`, or `rex config reload` when the block is there but Rex has not read it.
+- **Key block:** the [Rex key block](#rex-key-block) is in Rex's `init.lua`, and `rex keymap` shows Cmd-A and Cmd-F
+  bound to it. A failed line says to run `rexmd setup`, or `rex config reload` when the block is there but Rex has not
+  read it.
 - **Trackpad:** the viewer receives trackpad scroll events. It asks you to scroll on the trackpad for a few seconds;
   this check is skipped when standard input is not a terminal.
 
@@ -229,6 +234,7 @@ is gone), but only while the rexmd handler app is still the default; when anothe
 that app in place. It removes `~/Library/Application Support/rexmd/`, which holds the handler app, `config.json` and
 the logs, and takes the Rex key block out of `init.lua`. It leaves the two files in `~/.local/bin`, which the `rm`
 line removes.
+
 ## Troubleshooting
 
 - **Nothing is drawn.** The viewer waits for the pane's real size before it paints, and a pane that the Rex window is

@@ -36,6 +36,8 @@ Rex keys. Try it with `rexmd view docs/sample/README.md`.
 | `[` / `]` | Back or forward through links |
 | Cmd-F, `/` | Find |
 | Cmd-C | Copy the selection |
+| Cmd-A | Select the whole document |
+| Escape | Close find; else clear the selection |
 | Cmd-= / Cmd-- / Cmd-0 | Zoom in, out, reset |
 | Ctrl-C | Quit |
 

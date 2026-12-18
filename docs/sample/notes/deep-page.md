@@ -10,7 +10,7 @@ This page sits one folder below the [tour](../README.md), so its links go up wit
 
 ## Zoom levels
 
-Cmd-= and Cmd-- step through these levels, as a browser does; Cmd-0 goes back to 100 %.
+Cmd-= and Cmd-- step through these levels; Cmd-0 goes back to 100 %.
 
 - 50 %, 67 %, 80 %, 90 %
 - 100 %
