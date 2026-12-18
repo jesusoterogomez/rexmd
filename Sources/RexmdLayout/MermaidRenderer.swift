@@ -9,8 +9,8 @@ import ImageIO
 /// on a background queue; the web view is made on the main thread, never shown, and evaluates the library once.
 ///
 /// Each diagram is rendered to SVG by Mermaid, whose labels are SVG text, then drawn by WebKit itself onto a canvas at
-/// the page's scale and handed back as a PNG, so what is drawn is what a browser shows. The PNG is decoded on a
-/// background queue. A diagram that takes longer than `timeLimit` fails, and the renderer is spent.
+/// the page's scale and handed back as a PNG, so what is drawn is what a browser shows. When WebKit cannot give that
+/// canvas a GPU buffer, the diagram is drawn again on a canvas kept in memory. The PNG is decoded on a background queue. A diagram that takes longer than `timeLimit` fails, and the renderer is spent.
 ///
 /// The document is untrusted. The web view loads nothing from anywhere and runs no script but rexmd's
 /// (`WebKitRuntime.makeWebView(completion:)`); Mermaid runs at its strictest level (`config(_:)`); and a diagram's
@@ -59,7 +59,11 @@ import ImageIO
   /// Whether this renderer is the process's first, whose start `coldStart` records.
   private let recordsStart: Bool
 
-  init(library: URL) {
+  /// Whether diagrams go straight to the canvas kept in memory, as they do when the GPU canvas fails; for tests.
+  private let drawsInMemory: Bool
+
+  init(library: URL, drawsInMemory: Bool = false) {
+    self.drawsInMemory = drawsInMemory
     recordsStart = Self.coldStart.isEmpty
     if recordsStart { Self.coldStart["begin"] = Date().timeIntervalSince1970 }
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -134,7 +138,7 @@ import ImageIO
     let number = jobNumber
     let arguments: [String: Any] = [
       "id": "rexmd-diagram-\(number)", "source": job.source, "config": Self.config(job.colors), "scale": Double(job.scale),
-      "maxSide": Self.maximumSide, "maxPixels": Self.maximumPixels,
+      "maxSide": Self.maximumSide, "maxPixels": Self.maximumPixels, "inMemoryFirst": drawsInMemory,
     ]
     WebKitRuntime.callAsync(Self.drawScript, arguments: arguments, in: webView) { [weak self] value, error in
       guard let self, number == jobNumber, self.job != nil else { return }
@@ -155,21 +159,28 @@ import ImageIO
     if let message = value["error"] as? String { return complete(.failed(message)) }
     guard let png = value["png"] as? String, let width = value["width"] as? Double, let height = value["height"] as? Double
     else { return complete(.failed("the diagram could not be drawn")) }
+    if let first = value["inMemory"] as? String, Self.inMemoryCanvasCause == nil { Self.inMemoryCanvasCause = first }
     let number = jobNumber
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       let image = Self.decode(dataURL: png)
-      let result = image.map { DiagramResult.image($0, size: CGSize(width: width, height: height)) }
+      let result: DiagramResult =
+        image.map { .image($0, size: CGSize(width: width, height: height)) }
+        ?? .failed("the drawn diagram could not be decoded (\(png.count) characters: \(png.prefix(40)))")
       DispatchQueue.main.async {
         MainActor.assumeIsolated { self?.decoded(result, number: number) }
       }
     }
   }
 
-  private func decoded(_ result: DiagramResult?, number: Int) {
+  private func decoded(_ result: DiagramResult, number: Int) {
     guard number == jobNumber, job != nil else { return }
     mark("render")
-    complete(result ?? .failed("the drawn diagram could not be decoded"))
+    complete(result)
   }
+
+  /// What the GPU canvas gave the first time a diagram had to be drawn on a canvas kept in memory instead, for tests
+  /// and diagnostics; nil while every diagram has been drawn on the GPU canvas.
+  private(set) static var inMemoryCanvasCause: String?
 
   /// Fails job `number` if it is still being drawn, and spends the renderer: its page may be stuck.
   private func timeOut(_ number: Int) {
@@ -251,7 +262,9 @@ import ImageIO
   }
 
   /// Renders `source` with Mermaid, then draws the SVG onto a canvas `scale` times its size in pixels, within
-  /// `maxSide` and `maxPixels`. Returns the PNG as a data URL with the SVG's size, or Mermaid's error message.
+  /// `maxSide` and `maxPixels`. Returns the PNG as a data URL with the SVG's size, or Mermaid's error message. A canvas
+  /// whose PNG comes back empty is drawn again with `willReadFrequently`, which WebKit keeps in memory rather than on
+  /// the GPU; `inMemory` then says what the first canvas gave.
   nonisolated static let drawScript = """
     try {
       mermaid.initialize(config);
@@ -276,11 +289,24 @@ import ImageIO
           image.onerror = () => failed(new Error('the drawn diagram could not be loaded'));
           image.src = url;
         });
-        const canvas = document.createElement('canvas');
-        canvas.width = pixelWidth;
-        canvas.height = pixelHeight;
-        canvas.getContext('2d').drawImage(image, 0, 0, pixelWidth, pixelHeight);
-        return { png: canvas.toDataURL('image/png'), width: width, height: height };
+        const draw = (settings) => {
+          const canvas = document.createElement('canvas');
+          canvas.width = pixelWidth;
+          canvas.height = pixelHeight;
+          const context = canvas.getContext('2d', settings);
+          if (!context) return 'no 2D context';
+          context.drawImage(image, 0, 0, pixelWidth, pixelHeight);
+          return canvas.toDataURL('image/png');
+        };
+        const isPNG = (url) => url.startsWith('data:image/png;base64,') && url.length > 22;
+        const png = draw(inMemoryFirst ? { willReadFrequently: true } : undefined);
+        if (isPNG(png)) return { png: png, width: width, height: height };
+        // WebKit could not make or read back the canvas's GPU buffer, and gave an empty "data:," URL. A canvas that is
+        // read often is kept in memory and drawn without the GPU: draw on one of those instead.
+        const again = draw({ willReadFrequently: true });
+        if (isPNG(again)) return { png: again, width: width, height: height, inMemory: png.slice(0, 32) };
+        return { error: 'the diagram could not be drawn on a ' + pixelWidth + ' by ' + pixelHeight + ' px canvas ('
+          + JSON.stringify(png.slice(0, 32)) + ', then in memory ' + JSON.stringify(again.slice(0, 32)) + ')' };
       } finally {
         URL.revokeObjectURL(url);
       }

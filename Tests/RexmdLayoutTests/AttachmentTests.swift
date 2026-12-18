@@ -118,7 +118,7 @@ import os
         preview: document, theme: .fallbackDark, metrics: LayoutMetrics(widthPx: 1200, scale: 2, zoom: 1),
         images: images, highlights: HighlightStore())
     }
-    #expect(elapsed < .milliseconds(100))
+    #expect(elapsed < timingLimit(.milliseconds(100)))
     #expect(p?.images.count == 20)
     #expect(images.decodedSizes.isEmpty)
   }

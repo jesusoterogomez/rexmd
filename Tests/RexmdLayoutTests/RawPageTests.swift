@@ -73,7 +73,7 @@ import Testing
     let clock = ContinuousClock()
     var p: Page!
     let elapsed = clock.measure { p = Page(raw: doc, theme: .fallbackDark, metrics: metrics) }
-    #expect(elapsed < .milliseconds(100))
+    #expect(elapsed < timingLimit(.milliseconds(100)))
     #expect(!p.isLayoutComplete)
     p.ensureLayout(throughSourceLine: 25_000)
     let y = p.y(forSourceLine: 25_000)

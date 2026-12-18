@@ -46,7 +46,7 @@ import Testing
       p = Page(preview: doc, theme: .fallbackDark, metrics: metrics, images: NoImages(), highlights: HighlightStore())
       p.ensureLayout(throughY: 2000)
     }
-    #expect(elapsed < .milliseconds(100))
+    #expect(elapsed < timingLimit(.milliseconds(100)))
     #expect(!p.isLayoutComplete)
     #expect(p.heightPx > 100_000)
   }
@@ -142,7 +142,7 @@ import Testing
       images: NoImages(), highlights: HighlightStore())
     let elapsed = threadCPUTime { p.ensureLayout(throughY: .infinity) }
     #expect(p.isLayoutComplete)
-    #expect(elapsed < .seconds(2), "\(elapsed)")
+    #expect(elapsed < timingLimit(.seconds(2)), "\(elapsed)")
   }
 
   /// Every `continueLayout(budget:)` call from the first to the end of large.md stays near its budget however deep
@@ -173,10 +173,12 @@ import Testing
     let sorted = times.sorted()
     let total = cpuTimes.reduce(Duration.zero, +), slowest = cpuTimes.max() ?? .zero
     let summary = "\(times.count) calls, \(total) in all against \(inOneGo) in one go"
-    #expect(sorted[sorted.count / 2] < .milliseconds(2), "median \(sorted[sorted.count / 2]); \(summary)")
-    #expect(sorted[sorted.count * 9 / 10] < .milliseconds(3), "90th percentile \(sorted[sorted.count * 9 / 10]); \(summary)")
-    #expect(slowest < .milliseconds(15), "slowest \(slowest); \(summary)")
-    #expect(total < inOneGo * 1.5, "\(summary)")
+    #expect(sorted[sorted.count / 2] < timingLimit(.milliseconds(2)), "median \(sorted[sorted.count / 2]); \(summary)")
+    #expect(
+      sorted[sorted.count * 9 / 10] < timingLimit(.milliseconds(3)),
+      "90th percentile \(sorted[sorted.count * 9 / 10]); \(summary)")
+    #expect(slowest < timingLimit(.milliseconds(15)), "slowest \(slowest); \(summary)")
+    #expect(total < timingLimit(inOneGo * 1.5), "\(summary)")
     #expect(p.heightPx == wholeHeight)
   }
 

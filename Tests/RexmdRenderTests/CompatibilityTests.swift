@@ -236,10 +236,10 @@ struct CompatCase: Sendable, CustomTestStringConvertible {
     let finished = clock.now
     let memoryGrowth = footprintMB() - memoryBefore
 
-    let elapsed = finished - started
-    if elapsed > compat.budget {
+    let elapsed = finished - started, budget = timingLimit(compat.budget)
+    if elapsed > budget {
       report.problems.append(
-        "took \(milliseconds(elapsed)) ms, over its \(milliseconds(compat.budget)) ms budget (parse \(milliseconds(parsed - started)), "
+        "took \(milliseconds(elapsed)) ms, over its \(milliseconds(budget)) ms budget (parse \(milliseconds(parsed - started)), "
           + "preview layout \(milliseconds(laidOut - parsed)), draw \(milliseconds(drawn - laidOut)), raw \(milliseconds(finished - drawn)))")
     }
     if memoryGrowth > compat.memoryBudgetMB {

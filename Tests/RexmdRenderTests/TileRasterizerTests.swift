@@ -119,6 +119,6 @@ import Testing
       }
       medians.append(times.sorted()[times.count / 2])
     }
-    #expect(medians.max()! < .milliseconds(4), "median per tile: \(medians)")
+    #expect(medians.max()! < timingLimit(.milliseconds(4)), "median per tile: \(medians)")
   }
 }

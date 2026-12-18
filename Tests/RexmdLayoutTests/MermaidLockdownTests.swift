@@ -93,7 +93,8 @@ private final class ConnectionCounter: @unchecked Sendable {
 @MainActor @Suite(
   .enabled(if: CGSessionCopyCurrentDictionary() != nil, "needs a window server"), .timeLimit(.minutes(1)), .serialized)
 struct MermaidLockdownTests {
-  let library = MermaidLibrary.locate(in: MermaidLibrary.candidates(executable: nil))
+  /// The repository's copy, the one the release ships, so the tests need no installed rexmd.
+  let library: URL? = vendoredMermaid
 
   /// Every way a page can reach for a URL, tried directly in the web view: none gets through.
   @Test func theWebViewMakesNoRequestAtAll() async throws {
