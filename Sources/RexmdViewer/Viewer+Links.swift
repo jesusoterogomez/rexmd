@@ -118,8 +118,11 @@ extension Viewer {
   /// width. Nil (no footer) when no link is hovered, a notice replaces the page, or find is open.
   func footerSpecShown(notice: String?, paneWidthPx: Int) -> FooterSpec? {
     guard let destination = links.status, links.hovered != nil, notice == nil, !find.field.isOpen else { return nil }
+    // Rex sends nothing for Cmd pressed alone, so it is read from the system while such a link is hovered: the hint
+    // lights up while a click would open the link.
     return FooterSpec(
       destination: destination, hint: links.needsCommand ? linkCommandHint : nil,
+      hintActive: links.needsCommand && NSEvent.modifierFlags.contains(.command),
       maxWidthPx: max(1, paneWidthPx * 6 / 10), theme: theme, scale: scale)
   }
 

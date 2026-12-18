@@ -348,10 +348,10 @@ public enum ChromeRenderer {
   /// holding one line in 12 pt medium `muted` (the bar's font, a point smaller): the link's `destination` and, when
   /// there is one, the `hint` after a separator (`linkFooterLabel`). The box is as wide as its text needs plus 8 pt a
   /// side, at most `maxWidthPx`: a destination too long for that is shortened in the middle and the hint is kept. The
-  /// corners are transparent. The image is premultiplied RGBA; `straightRGBA(_:)` gives the bytes to transmit.
-  /// `maxWidthPx` must be positive.
+  /// corners are transparent. With `hintActive` (Cmd held) the hint is drawn in `accent` instead of `muted`. The image
+  /// is premultiplied RGBA; `straightRGBA(_:)` gives the bytes to transmit. `maxWidthPx` must be positive.
   public static func linkFooter(
-    destination: String, hint: String?, maxWidthPx: Int, theme: Theme, scale: Double
+    destination: String, hint: String?, hintActive: Bool = false, maxWidthPx: Int, theme: Theme, scale: Double
   ) -> CGImage {
     precondition(maxWidthPx > 0, "a link footer has a positive width")
     let font = systemFont(points: 12, scale: scale)
@@ -377,7 +377,16 @@ public enum ChromeRenderer {
     context.setLineWidth(1)
     context.strokePath()
     let inside = box.insetBy(dx: padX, dy: 0)
-    draw(text, at: CGPoint(x: inside.minX, y: baseline(of: font, in: box)), clip: inside, context: context)
+    let textBaseline = baseline(of: font, in: box)
+    if hintActive, let hint, label.hasSuffix(hint) {
+      // The destination (and separator) stay muted; the hint takes the accent colour.
+      let lead = line(String(label.dropLast(hint.count)), font: font, color: color)
+      let lit = line(hint, font: font, color: srgb(theme.accent.r, theme.accent.g, theme.accent.b))
+      draw(lead, at: CGPoint(x: inside.minX, y: textBaseline), clip: inside, context: context)
+      draw(lit, at: CGPoint(x: inside.minX + width(of: lead), y: textBaseline), clip: inside, context: context)
+    } else {
+      draw(text, at: CGPoint(x: inside.minX, y: textBaseline), clip: inside, context: context)
+    }
     return image(of: context)
   }
 

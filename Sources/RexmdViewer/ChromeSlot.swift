@@ -114,13 +114,18 @@ public struct BackdropSpec: Equatable, Sendable, ImageSized {
 public struct FooterSpec: Equatable, Sendable {
   public var destination: String
   public var hint: String?
+  /// Whether Cmd is held, so a click opens the link now: the hint then shows in the accent colour.
+  public var hintActive: Bool
   public var maxWidthPx: Int
   public var theme: Theme
   public var scale: Double
 
-  public init(destination: String, hint: String?, maxWidthPx: Int, theme: Theme, scale: Double) {
+  public init(
+    destination: String, hint: String?, hintActive: Bool = false, maxWidthPx: Int, theme: Theme, scale: Double
+  ) {
     self.destination = destination
     self.hint = hint
+    self.hintActive = hintActive
     self.maxWidthPx = maxWidthPx
     self.theme = theme
     self.scale = scale

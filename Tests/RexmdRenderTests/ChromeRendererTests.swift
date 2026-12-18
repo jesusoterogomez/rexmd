@@ -402,4 +402,25 @@ private func lies(_ color: RGB, between a: RGB, and b: RGB) -> Bool {
       maxWidthPx: 500, theme: .fallbackDark, scale: 2)
     #expect(image.width <= 500 && image.width > 450)
   }
+
+  /// With Cmd held the hint is drawn in the accent colour; without it the footer has no accent at all.
+  @Test func theHintLightsUpInTheAccentWhileCmdIsHeld() {
+    let theme = Theme.fallbackDark
+    func accentPixels(_ active: Bool) -> Int {
+      let image = ChromeRenderer.linkFooter(
+        destination: "https://example.com", hint: "⌘-click to open", hintActive: active, maxWidthPx: 900, theme: theme,
+        scale: 2)
+      let bytes = pixels(of: image).bytes
+      var count = 0
+      for i in stride(from: 0, to: bytes.count, by: 4)
+      where abs(Int(bytes[i]) - Int(theme.accent.r)) < 24 && abs(Int(bytes[i + 1]) - Int(theme.accent.g)) < 24
+        && abs(Int(bytes[i + 2]) - Int(theme.accent.b)) < 24 && bytes[i + 3] > 200
+      {
+        count += 1
+      }
+      return count
+    }
+    #expect(accentPixels(false) == 0)
+    #expect(accentPixels(true) > 50)
+  }
 }

@@ -747,7 +747,8 @@ import RexmdTerminal
     if footerSpec == nil { footerSize = nil }
     show(&footer, .footer, footerSpec, at: t) {
       let image = ChromeRenderer.linkFooter(
-        destination: $0.destination, hint: $0.hint, maxWidthPx: $0.maxWidthPx, theme: $0.theme, scale: $0.scale)
+        destination: $0.destination, hint: $0.hint, hintActive: $0.hintActive, maxWidthPx: $0.maxWidthPx,
+        theme: $0.theme, scale: $0.scale)
       footerSize = (image.width, image.height)
       return image
     }
