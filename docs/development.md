@@ -58,6 +58,10 @@ For tests only:
 - **`REXMD_RECORD=1 swift test`:** records new reference images (see above).
 - **`REXMD_DIAGRAM_PNG=PATH swift test`:** keeps the diagram the vendored Mermaid draws in `DiagramTests` as a PNG at
   `PATH`, for a look.
+- **`REXMD_CI=1 swift test`:** makes every timing limit in the tests ten times as wide (layout and find budgets, first
+  layout, tile cost, the compatibility corpus's time budgets, the file watcher's report interval), as CI does on its
+  shared runners. Checks of what is computed are unchanged. Each test target that times something has the factor in
+  its `TimingLimits.swift`.
 
 ## End-to-end checks
 
@@ -82,7 +86,7 @@ size, so the viewer never paints and every check fails.
 | --- | --- |
 | `scripts/install.sh` | Builds a release and copies `rexmd` and `rexmd-handler.app` into `~/.local/bin`, stripped of local symbols and signed ad hoc |
 | `scripts/build-app.sh` | Builds `rexmd-handler.app` beside the release binary, stripped of local symbols and signed ad hoc, without installing it; its options go to `swift build` |
-| `scripts/release.sh` | Builds a universal release tarball and the Homebrew formula for it (see [Releasing](#releasing)) |
+| `scripts/release.sh` | Builds a universal release tarball and the Homebrew formula for it; the Release workflow runs it (see [Releasing](#releasing)) |
 | `scripts/e2e.sh` | Runs the end-to-end checks and performance limits on the real viewer in Rex |
 | `scripts/make-large-fixture.sh` | Writes the 50,000-line `Tests/Fixtures/large.md` |
 | `scripts/embed-highlightjs.sh` | Regenerates `EmbeddedHighlightJS.swift` after `highlight.min.js` is replaced |
@@ -92,6 +96,26 @@ module calls in another, about a third of all functions. A frame in an internal 
 shows as an offset from the nearest named function before it. For full names, reproduce the crash with
 `.build/release/rexmd`, which `swift build -c release` leaves unstripped.
 
+## Continuous integration
+
+GitHub Actions runs two workflows, both in `.github/workflows/`:
+
+- **CI** (`ci.yml`) runs on every push to any branch, on every pull request, and by hand from the Actions tab. On the
+  `xcode-27` runner (arm64, macOS 27) it selects Xcode 27.3, the one rexmd is developed with, then runs
+  `swift build --build-tests` and `swift test` with `REXMD_CI=1` (see [Diagnostics](#diagnostics)). The `.build`
+  directory is cached, keyed on the Xcode build, the macOS build and `Package.resolved`. When a reference image
+  differs, the run keeps the drawings (`*.actual.png`) as its `reference-mismatches` artifact.
+- **Release** (`release.yml`) runs when a tag `vX.Y.Z` is pushed; see [Releasing](#releasing).
+
+Third-party actions are pinned to full commit SHAs, with the version in a comment beside each, and every job asks for
+the fewest permissions it needs. To move to a newer runner image or Xcode, change `runs-on` and `XCODE_APP` in both
+workflows; the runner images and the Xcodes on each are listed in
+[actions/runner-images](https://github.com/actions/runner-images). `actionlint` checks the workflows;
+`.github/actionlint.yaml` names the `xcode-27` label, which it does not know yet.
+
+`main` takes changes only through pull requests, with signed commits and a linear history. Neither workflow pushes to
+this repository: Release only reads the tag and writes the GitHub release.
+
 ## Releasing
 
 rexmd ships as a prebuilt universal binary (arm64 and x86_64, macOS 14 or later) through the tap
@@ -100,16 +124,51 @@ rexmd ships as a prebuilt universal binary (arm64 and x86_64, macOS 14 or later)
 that link to find the app and the Mermaid library.
 
 1. Set the version in `Sources/RexmdSetup/RexmdVersion.swift` and `CFBundleShortVersionString` in
-   `Support/Info.plist` (a test checks they match), commit, and push `main`.
-2. Run `scripts/release.sh VERSION` (for example `0.2.0`) on `main`. It checks that the tree is clean and at
-   `origin/main`, builds both architectures, strips, signs ad hoc and verifies, checks that no build machine path is
-   left, and writes `.build/dist/rexmd-VERSION-macos.tar.gz` and `.build/dist/rexmd.rb`, the formula with the
-   tarball's sha256. It tags, pushes and uploads nothing.
-3. Run the commands it prints: `git tag -s vVERSION`, `git push origin vVERSION`, and `gh release create` with the
-   tarball.
-4. Copy `.build/dist/rexmd.rb` to `Formula/rexmd.rb` in the tap, commit and push.
+   `Support/Info.plist` (a test checks they match), commit, and merge the pull request into `main`.
+2. Optionally, on `main` at `origin/main`, run `scripts/release.sh VERSION` (for example `0.2.0`) to check the build
+   before tagging. It builds both architectures, strips, signs ad hoc and verifies, checks that each slice of both
+   binaries says macOS 14.0 is its minimum and that no build machine path is left, and writes
+   `.build/dist/rexmd-VERSION-macos.tar.gz` and `.build/dist/rexmd.rb`, the formula with the tarball's sha256. It
+   tags, pushes and uploads nothing.
+3. Tag the merged commit and push the tag:
+
+   ```sh
+   git switch main && git pull --ff-only
+   git tag -s v0.2.0 -m "rexmd 0.2.0"
+   git push origin v0.2.0
+   ```
+
+4. The Release workflow does the rest, in three jobs:
+   - **Build**, on the same runner and Xcode as CI: `scripts/release.sh --tag VERSION`, which checks that the
+     checkout is the tagged commit and that the commit is on `origin/main`, then builds as above. The job unpacks the
+     tarball and checks again with `vtool -show-build` that both slices of `rexmd` and `RexmdHandler` say minimum macOS
+     14.0, then records a build provenance attestation for the tarball.
+   - **GitHub release:** attaches the tarball to the release for the tag, made with `--generate-notes` when it does
+     not exist. If the release already has a tarball of that name that differs, the job fails rather than replace
+     it, since the tap may already name its sha256; delete the asset and re-run the job to publish the new one.
+   - **Homebrew tap:** commits the formula to `Formula/rexmd.rb` on the tap's `main` with the message
+     `rexmd VERSION`. The tap requires signed commits, so the commit is made with GraphQL's `createCommitOnBranch`,
+     which GitHub signs, and the job fails unless GitHub reports the new commit as verified. Without the `TAP_TOKEN`
+     secret (below) the job leaves a notice and changes nothing; the formula is in the run's `release` artifact, to
+     commit by hand.
 5. Check it: `brew update && brew upgrade rexmd` (or `brew install jesusoterogomez/tap/rexmd`), `brew test rexmd`,
-   `rexmd --version` and `rexmd doctor`.
+   `rexmd --version` and `rexmd doctor`. To check where the tarball came from:
+   `gh attestation verify rexmd-VERSION-macos.tar.gz --repo jesusoterogomez/rexmd`.
+
+A failed job can be re-run from the run's page ("Re-run failed jobs"); the jobs after Build use the tarball and the
+formula Build kept, so a re-run of the release or tap job publishes the same files.
+
+**The tap token.** The tap job writes to `jesusoterogomez/homebrew-tap` with a fine-grained personal access token:
+
+1. On GitHub, Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token.
+2. Name it (for example `rexmd release: homebrew-tap`), set its owner to `jesusoterogomez` and an expiry.
+3. Repository access: Only select repositories → `jesusoterogomez/homebrew-tap`.
+4. Repository permissions: Contents → Read and write (Metadata → Read-only comes with it). Nothing else.
+5. Generate it and copy it.
+6. In this repository, Settings → Secrets and variables → Actions → New repository secret, named `TAP_TOKEN`, with the
+   token as its value.
+
+When it expires, make a new one the same way and replace the secret's value.
 
 To try a formula before publishing, `scripts/release.sh --local VERSION` skips the git checks and points the formula
 at the local tarball. Install it from a scratch tap: `brew tap-new --no-git you/local`, copy the formula into its
