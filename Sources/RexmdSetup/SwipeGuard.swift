@@ -28,6 +28,21 @@ public enum SidebarSwipe: String, Sendable, Equatable {
   }
 }
 
+/// The only two switches the guard makes. It acts only while Rex's setting is `swipe`, so it pauses to `off` and
+/// restores to `swipe`, never to anything else.
+public enum SwipeSwitch: Equatable, Sendable {
+  case pause
+  case restore
+
+  /// The setting it switches Rex to.
+  public var value: SidebarSwipe {
+    switch self {
+    case .pause: .off
+    case .restore: .swipe
+    }
+  }
+}
+
 /// The guard's timings, in seconds.
 public enum SwipeGuardTiming {
   /// How long a pause holds without its owner confirming the pointer is still over its pane.
@@ -86,14 +101,14 @@ public enum SwipeGuardFileChange: Equatable, Sendable {
   case delete
 }
 
-/// The guard's answer to an event: the setting to switch Rex to, if any, and the record file's change. The file
-/// changes only when the switch succeeded (or there was none).
+/// The guard's answer to an event: the switch to make, if any, and the record file's change. The file changes only
+/// when the switch succeeded (or there was none).
 public struct SwipeGuardStep: Equatable, Sendable {
-  public var set: SidebarSwipe?
+  public var change: SwipeSwitch?
   public var file: SwipeGuardFileChange
 
-  public init(set: SidebarSwipe?, file: SwipeGuardFileChange) {
-    self.set = set
+  public init(change: SwipeSwitch?, file: SwipeGuardFileChange) {
+    self.change = change
     self.file = file
   }
 }
@@ -101,38 +116,34 @@ public struct SwipeGuardStep: Equatable, Sendable {
 /// The guard's decision for `event`, given Rex's stored setting (`stored`, nil for none), the shared record, this
 /// process's id, the time (seconds since 1970) and which processes are alive.
 ///
-/// A record holds only while the setting is still `off`: once the user changed it, theirs stands and the record is
-/// dropped. Nothing is ever switched when the setting was not `swipe` to begin with.
+/// The guard pauses only a `swipe` setting, so a pause always ends with `swipe` again, whatever the record's
+/// `original` says. A record holds only while the setting is still `off`: once the user changed it, theirs stands and
+/// the record is dropped. Nothing is ever switched when the setting was not `swipe` to begin with.
 public func swipeGuardStep(
   _ event: SwipeGuardEvent, stored: String?, record: SwipeGuardRecord?, selfPID: Int32, now: Double,
   isAlive: (Int32) -> Bool
 ) -> SwipeGuardStep {
   let setting = SidebarSwipe(stored: stored)
   let held = setting == .off ? record : nil
-  let dropStale = SwipeGuardStep(set: nil, file: record == nil ? .keep : .delete)
-  let restore = { (record: SwipeGuardRecord) in
-    SwipeGuardStep(set: SidebarSwipe(rawValue: record.original) ?? .swipe, file: .delete)
-  }
+  let dropStale = SwipeGuardStep(change: nil, file: record == nil ? .keep : .delete)
+  let restore = SwipeGuardStep(change: .restore, file: .delete)
+  let nothing = SwipeGuardStep(change: nil, file: .keep)
   switch event {
   case .enter:
-    if let held {
-      return SwipeGuardStep(
-        set: nil, file: .write(SwipeGuardRecord(original: held.original, owner: selfPID, renewedAt: now)))
-    }
+    let mine = SwipeGuardRecord(original: SidebarSwipe.swipe.rawValue, owner: selfPID, renewedAt: now)
+    if held != nil { return SwipeGuardStep(change: nil, file: .write(mine)) }
     guard setting == .swipe else { return dropStale }
-    return SwipeGuardStep(
-      set: .off, file: .write(SwipeGuardRecord(original: SidebarSwipe.swipe.rawValue, owner: selfPID, renewedAt: now)))
+    return SwipeGuardStep(change: .pause, file: .write(mine))
   case .leave:
     guard let held else { return dropStale }
-    return held.owner == selfPID ? restore(held) : SwipeGuardStep(set: nil, file: .keep)
+    return held.owner == selfPID ? restore : nothing
   case .recover:
     guard let held else { return dropStale }
     // At a viewer's start its own id on the record is an earlier process's that had the same id.
     let ownerGone = held.owner == selfPID || !isAlive(held.owner)
-    return ownerGone || !leaseHolds(held, now: now) ? restore(held) : SwipeGuardStep(set: nil, file: .keep)
+    return ownerGone || !leaseHolds(held, now: now) ? restore : nothing
   case .release:
-    guard let held else { return dropStale }
-    return restore(held)
+    return held == nil ? dropStale : restore
   }
 }
 
@@ -146,21 +157,52 @@ func leaseHolds(_ record: SwipeGuardRecord, now: Double) -> Bool {
 
 // MARK: Rex
 
-/// The `rex` side of the guard: which client to ask, and how.
-public enum RexSidebarSwipe {
-  /// Rex.app's preferences domain and the key of the setting.
-  public static let defaultsDomain = "com.superlogical.rex"
-  public static let defaultsKey = "Workspace.sidebarSwipe"
-  /// The client action that changes the setting live. Writing the preference from outside Rex does not.
-  public static let action = "client.setting.interface.window.sidebar_swipe"
-  /// The origin the change is reported with. Rex shows a notice for a changed setting; no origin found so far
-  /// reliably avoids it.
-  public static let origin = "key"
+/// How a switch reaches Rex.
+public enum SwipeSwitchRoute: Equatable, Sendable {
+  /// AppleScript asks Rex.app to perform the block's `pauseAction` or `restoreAction`: handled inside Rex, with no
+  /// notice. Needs the block `rexmd setup` writes.
+  case appleScript
+  /// `rex api call client.perform` with Rex's own setting action. Works without the block, but Rex shows a notice for
+  /// every action another client asks for.
+  case clientPerform
+}
 
-  /// `rex api call client.perform` asking `clientID` to switch the setting to `value`.
-  public static func performArguments(clientID: String, value: SidebarSwipe) -> [String] {
+/// The route, from `rex actions --json` (the actions init.lua defines): AppleScript when both of the block's sidebar
+/// swipe actions are there, else the client action. Nil when the list cannot be read.
+public func swipeSwitchRoute(serverActions: Data) -> SwipeSwitchRoute? {
+  guard let object = try? JSONSerialization.jsonObject(with: serverActions) as? [String: Any],
+    let actions = object["actions"] as? [[String: Any]]
+  else { return nil }
+  let names = Set(actions.compactMap { $0["name"] as? String })
+  let both = names.contains(RexSidebarSwipe.pauseAction) && names.contains(RexSidebarSwipe.restoreAction)
+  return both ? .appleScript : .clientPerform
+}
+
+/// The Rex side of the guard: where the setting is, and the two ways to switch it.
+public enum RexSidebarSwipe {
+  /// Rex.app's bundle id, which is also its preferences domain, and the key of the setting.
+  public static let bundleID = "com.superlogical.rex"
+  public static let defaultsDomain = bundleID
+  public static let defaultsKey = "Workspace.sidebarSwipe"
+  /// Rex's action that changes the setting live. Writing the preference from outside Rex does not.
+  public static let action = "client.setting.interface.window.sidebar_swipe"
+  /// The init.lua actions (in `RexKeyBlock`) that queue that action from inside Rex, to `off` and back to `swipe`.
+  public static let pauseAction = "rexmd_sidebar_swipe_off"
+  public static let restoreAction = "rexmd_sidebar_swipe_on"
+  /// The origin `client.perform` reports. It does not keep Rex from showing its notice.
+  public static let origin = "key"
+  public static let osascript = "/usr/bin/osascript"
+
+  /// `osascript` arguments asking Rex, named by bundle id, to perform the block's action for `change`.
+  public static func appleScriptArguments(_ change: SwipeSwitch) -> [String] {
+    let name = change == .pause ? pauseAction : restoreAction
+    return ["-e", "tell application id \"\(bundleID)\" to perform \"\(name)\""]
+  }
+
+  /// `rex api call client.perform` asking `clientID` to make `change`.
+  public static func performArguments(clientID: String, change: SwipeSwitch) -> [String] {
     let request: [String: Any] = [
-      "client_id": clientID, "action": action, "args": ["value": value.rawValue], "origin": origin,
+      "client_id": clientID, "action": action, "args": ["value": change.value.rawValue], "origin": origin,
     ]
     let data = (try? JSONSerialization.data(withJSONObject: request, options: [.sortedKeys])) ?? Data()
     return ["api", "call", "client.perform", String(decoding: data, as: UTF8.self)]

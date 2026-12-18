@@ -12,6 +12,12 @@ import Testing
   #expect(SidebarSwipe(stored: "sideways") == nil)
 }
 
+@Test func theGuardOnlyEverPausesToOffAndRestoresToSwipe() {
+  // The guard acts only on `swipe`, so restoring is always to `swipe`: no other value can be switched to.
+  #expect(SwipeSwitch.pause.value == .off)
+  #expect(SwipeSwitch.restore.value == .swipe)
+}
+
 @Test func theGuardIsOnUnlessTheEnvironmentTurnsItOff() {
   #expect(swipeGuardEnabled(environment: [:]))
   #expect(swipeGuardEnabled(environment: ["REXMD_SWIPE_GUARD": "1"]))
@@ -38,58 +44,67 @@ private func step(
 
 @Test func enteringSwitchesTheSwipeOffOnlyFromSwipe() {
   let fresh = record(owner: me, at: 1000)
-  #expect(step(.enter, stored: nil, record: nil) == SwipeGuardStep(set: .off, file: .write(fresh)))
-  #expect(step(.enter, stored: "swipe", record: nil) == SwipeGuardStep(set: .off, file: .write(fresh)))
+  #expect(step(.enter, stored: nil, record: nil) == SwipeGuardStep(change: .pause, file: .write(fresh)))
+  #expect(step(.enter, stored: "swipe", record: nil) == SwipeGuardStep(change: .pause, file: .write(fresh)))
   // Option-swipe does not clash with a plain swipe, off needs nothing, and an unknown value is left alone.
   for stored in ["option_swipe", "off", "sideways"] {
-    #expect(step(.enter, stored: stored, record: nil) == SwipeGuardStep(set: nil, file: .keep))
+    #expect(step(.enter, stored: stored, record: nil) == SwipeGuardStep(change: nil, file: .keep))
   }
 }
 
 @Test func enteringRenewsTheLeaseWithoutACall() {
   #expect(
     step(.enter, stored: "off", record: record(owner: me, at: 998))
-      == SwipeGuardStep(set: nil, file: .write(record(owner: me, at: 1000))))
+      == SwipeGuardStep(change: nil, file: .write(record(owner: me, at: 1000))))
 }
 
 @Test func anotherPaneTakesTheRecordOverWithoutACall() {
   // Straight from pane B to pane A: A becomes the owner, so B's leave does not turn the swipe back on under A.
   #expect(
     step(.enter, stored: "off", record: record(owner: other, at: 999))
-      == SwipeGuardStep(set: nil, file: .write(record(owner: me, at: 1000))))
-  #expect(step(.leave, stored: "off", record: record(owner: me, at: 1000)).set == .swipe)
+      == SwipeGuardStep(change: nil, file: .write(record(owner: me, at: 1000))))
+  #expect(step(.leave, stored: "off", record: record(owner: me, at: 1000)).change == .restore)
   let underA = swipeGuardStep(
     .leave, stored: "off", record: record(owner: me, at: 1000), selfPID: other, now: 1000, isAlive: { _ in true })
-  #expect(underA == SwipeGuardStep(set: nil, file: .keep))
+  #expect(underA == SwipeGuardStep(change: nil, file: .keep))
 }
 
 @Test func leavingRestoresOnlyForTheOwner() {
-  #expect(step(.leave, stored: "off", record: record(owner: me, at: 999)) == SwipeGuardStep(set: .swipe, file: .delete))
-  #expect(step(.leave, stored: "off", record: record(owner: other, at: 999)) == SwipeGuardStep(set: nil, file: .keep))
-  #expect(step(.leave, stored: "swipe", record: nil) == SwipeGuardStep(set: nil, file: .keep))
+  #expect(
+    step(.leave, stored: "off", record: record(owner: me, at: 999)) == SwipeGuardStep(change: .restore, file: .delete))
+  #expect(
+    step(.leave, stored: "off", record: record(owner: other, at: 999)) == SwipeGuardStep(change: nil, file: .keep))
+  #expect(step(.leave, stored: "swipe", record: nil) == SwipeGuardStep(change: nil, file: .keep))
+}
+
+@Test func aRecordNamingAnotherOriginalStillRestoresToSwipe() {
+  let odd = SwipeGuardRecord(original: "option_swipe", owner: me, renewedAt: 999)
+  #expect(step(.leave, stored: "off", record: odd) == SwipeGuardStep(change: .restore, file: .delete))
 }
 
 @Test func aRecordIsStaleOnceTheUserChangedTheSetting() {
   // The user picked option-swipe while the guard had the swipe off: theirs stands.
   let mine = record(owner: me, at: 999)
-  #expect(step(.leave, stored: "option_swipe", record: mine) == SwipeGuardStep(set: nil, file: .delete))
-  #expect(step(.recover, stored: "option_swipe", record: record(owner: other, at: 0), alive: []).set == nil)
-  #expect(step(.enter, stored: "option_swipe", record: mine) == SwipeGuardStep(set: nil, file: .delete))
+  #expect(step(.leave, stored: "option_swipe", record: mine) == SwipeGuardStep(change: nil, file: .delete))
+  #expect(step(.recover, stored: "option_swipe", record: record(owner: other, at: 0), alive: []).change == nil)
+  #expect(step(.enter, stored: "option_swipe", record: mine) == SwipeGuardStep(change: nil, file: .delete))
   // Back on swipe with an old record left: the guard starts again from it.
   #expect(
-    step(.enter, stored: "swipe", record: mine) == SwipeGuardStep(set: .off, file: .write(record(owner: me, at: 1000))))
+    step(.enter, stored: "swipe", record: mine)
+      == SwipeGuardStep(change: .pause, file: .write(record(owner: me, at: 1000))))
 }
 
 @Test func recoveryLeavesALiveFreshLeaseAlone() {
-  #expect(step(.recover, stored: "off", record: nil) == SwipeGuardStep(set: nil, file: .keep))
-  #expect(step(.recover, stored: "off", record: record(owner: other, at: 998)) == SwipeGuardStep(set: nil, file: .keep))
+  #expect(step(.recover, stored: "off", record: nil) == SwipeGuardStep(change: nil, file: .keep))
+  #expect(
+    step(.recover, stored: "off", record: record(owner: other, at: 998)) == SwipeGuardStep(change: nil, file: .keep))
   // Exactly at the lease's length it still holds.
   let atEdge = 1000 - SwipeGuardTiming.leaseSeconds
-  #expect(step(.recover, stored: "off", record: record(owner: other, at: atEdge)).set == nil)
+  #expect(step(.recover, stored: "off", record: record(owner: other, at: atEdge)).change == nil)
 }
 
 @Test func recoveryRestoresADeadOwnerAStaleOrMissingLease() {
-  let restore = SwipeGuardStep(set: .swipe, file: .delete)
+  let restore = SwipeGuardStep(change: .restore, file: .delete)
   #expect(step(.recover, stored: "off", record: record(owner: other, at: 999), alive: []) == restore)
   #expect(step(.recover, stored: "off", record: record(owner: other, at: 996.5)) == restore)
   #expect(step(.recover, stored: "off", record: record(owner: other, at: nil)) == restore)
@@ -101,14 +116,15 @@ private func step(
 
 @Test func releaseRestoresWhateverTheOwner() {
   #expect(
-    step(.release, stored: "off", record: record(owner: other, at: 1000)) == SwipeGuardStep(set: .swipe, file: .delete))
-  #expect(step(.release, stored: "off", record: nil) == SwipeGuardStep(set: nil, file: .keep))
+    step(.release, stored: "off", record: record(owner: other, at: 1000))
+      == SwipeGuardStep(change: .restore, file: .delete))
+  #expect(step(.release, stored: "off", record: nil) == SwipeGuardStep(change: nil, file: .keep))
 }
 
 @Test func nothingChangesWhenTheSettingWasNotSwipe() {
   for stored in ["option_swipe", "off"] {
     for event in [SwipeGuardEvent.enter, .leave, .recover, .release] {
-      #expect(step(event, stored: stored, record: nil).set == nil)
+      #expect(step(event, stored: stored, record: nil).change == nil)
     }
   }
 }
@@ -146,8 +162,30 @@ private let clientList = Data(
   #expect(swipeGuardClients(clientList: Data("nonsense".utf8), session: nil, requested: nil).isEmpty)
 }
 
-@Test func theSwitchGoesThroughClientPerform() throws {
-  let arguments = RexSidebarSwipe.performArguments(clientID: "client:aaa", value: .off)
+// MARK: How the switch reaches Rex
+
+private func serverActions(_ names: [String]) -> Data {
+  let actions = names.map { #"{"name":"\#($0)","kind":"lua","title":"x"}"# }.joined(separator: ",")
+  return Data(#"{"actions":[\#(actions)]}"#.utf8)
+}
+
+@Test func theRouteIsAppleScriptOnceSetupAddedBothActions() {
+  let both = serverActions(["rexmd_find", RexSidebarSwipe.pauseAction, RexSidebarSwipe.restoreAction])
+  #expect(swipeSwitchRoute(serverActions: both) == .appleScript)
+  // An init.lua from before this version, or one with only half of them: the client action, which shows a notice.
+  #expect(swipeSwitchRoute(serverActions: serverActions(["rexmd_find"])) == .clientPerform)
+  #expect(swipeSwitchRoute(serverActions: serverActions([RexSidebarSwipe.pauseAction])) == .clientPerform)
+  #expect(swipeSwitchRoute(serverActions: Data("nonsense".utf8)) == nil)
+}
+
+@Test func theAppleScriptNamesRexByBundleID() {
+  let pause = RexSidebarSwipe.appleScriptArguments(.pause)
+  #expect(pause == ["-e", #"tell application id "com.superlogical.rex" to perform "rexmd_sidebar_swipe_off""#])
+  #expect(RexSidebarSwipe.appleScriptArguments(.restore).last!.hasSuffix(#"perform "rexmd_sidebar_swipe_on""#))
+}
+
+@Test func theClientActionGoesThroughClientPerform() throws {
+  let arguments = RexSidebarSwipe.performArguments(clientID: "client:aaa", change: .pause)
   #expect(Array(arguments.prefix(3)) == ["api", "call", "client.perform"])
   let object = try #require(JSONSerialization.jsonObject(with: Data(arguments[3].utf8)) as? [String: Any])
   #expect(object["client_id"] as? String == "client:aaa")
@@ -156,13 +194,94 @@ private let clientList = Data(
   #expect((object["args"] as? [String: String]) == ["value": "off"])
 }
 
+/// The processes a runner under test starts, answered from `answers` by program and first argument.
+private final class FakeProcesses: @unchecked Sendable {
+  private let lock = NSLock()
+  private var _runs: [[String]] = []
+  private var _logs: [String] = []
+  var answers: [String: (Int32?, String)] = [:]
+  var rexIsRunning = true
+
+  var runs: [[String]] { lock.withLock { _runs } }
+  var logs: [String] { lock.withLock { _logs } }
+
+  func runner() -> RexSidebarSwipeRunner {
+    RexSidebarSwipeRunner(
+      environment: [:], rexPath: { "/x/rex" }, isRexRunning: { self.rexIsRunning },
+      run: { path, arguments in
+        let key = "\(URL(fileURLWithPath: path).lastPathComponent) \(arguments.first ?? "")"
+        self.lock.withLock { self._runs.append([path] + arguments) }
+        return self.answers[key] ?? (0, "")
+      },
+      log: { message in self.lock.withLock { self._logs.append(message) } })
+  }
+}
+
+@Test func rexIsNeverLaunchedToSwitch() {
+  let processes = FakeProcesses()
+  processes.rexIsRunning = false
+  let runner = processes.runner()
+  #expect(!runner.set(.restore))
+  #expect(!runner.set(.pause))
+  // Not even `rex`: nothing runs while Rex is not running, and the record stays for later.
+  #expect(processes.runs.isEmpty)
+  #expect(processes.logs.count == 1)
+}
+
+@Test func theRouteIsFoundOnceAndTheSwitchIsSilent() {
+  let processes = FakeProcesses()
+  processes.answers["rex actions"] = (
+    0, String(decoding: serverActions([RexSidebarSwipe.pauseAction, RexSidebarSwipe.restoreAction]), as: UTF8.self)
+  )
+  let runner = processes.runner()
+  #expect(runner.set(.pause))
+  #expect(runner.set(.restore))
+  #expect(
+    processes.runs == [
+      ["/x/rex", "actions", "--json"],
+      ["/usr/bin/osascript"] + RexSidebarSwipe.appleScriptArguments(.pause),
+      ["/usr/bin/osascript"] + RexSidebarSwipe.appleScriptArguments(.restore),
+    ])
+  #expect(processes.logs.isEmpty)
+}
+
+@Test func withoutTheActionsTheClientActionIsUsedAndLoggedOnce() {
+  let processes = FakeProcesses()
+  processes.answers["rex actions"] = (0, String(decoding: serverActions(["rexmd_find"]), as: UTF8.self))
+  processes.answers["rex client"] = (0, String(decoding: clientList, as: UTF8.self))
+  let runner = processes.runner()
+  #expect(runner.set(.pause))
+  #expect(runner.set(.restore))
+  #expect(!processes.runs.contains { $0[0] == "/usr/bin/osascript" })
+  let performs = processes.runs.filter { $0.count > 3 && $0[1...3] == ["api", "call", "client.perform"] }
+  // Both app clients, as the session is not known here, for each switch.
+  #expect(performs.count == 4)
+  #expect(processes.runs.filter { $0[1] == "actions" }.count == 1)
+  #expect(processes.logs.count == 1 && processes.logs[0].contains("rexmd setup"))
+}
+
+@Test func aFailedAppleScriptLooksForTheRouteAgain() {
+  let processes = FakeProcesses()
+  processes.answers["rex actions"] = (
+    0, String(decoding: serverActions([RexSidebarSwipe.pauseAction, RexSidebarSwipe.restoreAction]), as: UTF8.self)
+  )
+  let runner = processes.runner()
+  #expect(runner.set(.pause))
+  // The block was taken out of init.lua since: the AppleScript fails, and the route is looked for again.
+  processes.answers["osascript -e"] = (1, "")
+  processes.answers["rex actions"] = (0, String(decoding: serverActions([]), as: UTF8.self))
+  processes.answers["rex client"] = (0, String(decoding: clientList, as: UTF8.self))
+  #expect(runner.set(.restore))
+  #expect(processes.runs.filter { $0[1] == "actions" }.count == 2)
+}
+
 // MARK: The store and the watchdog
 
-/// Rex's setting and the calls made to change it, for a store under test.
+/// Rex's setting and the switches made, for a store under test.
 private final class FakeRex: @unchecked Sendable {
   private let lock = NSLock()
   private var _stored: String?
-  private var _calls: [SidebarSwipe] = []
+  private var _calls: [SwipeSwitch] = []
   var succeeds = true
   var now = 1000.0
   var alive: Set<Int32> = [me, other]
@@ -170,12 +289,12 @@ private final class FakeRex: @unchecked Sendable {
   init(stored: String?) { _stored = stored }
 
   var stored: String? { lock.withLock { _stored } }
-  var calls: [SidebarSwipe] { lock.withLock { _calls } }
+  var calls: [SwipeSwitch] { lock.withLock { _calls } }
 
-  func apply(_ value: SidebarSwipe) -> Bool {
+  func apply(_ change: SwipeSwitch) -> Bool {
     lock.withLock {
-      _calls.append(value)
-      if succeeds { _stored = value.rawValue }
+      _calls.append(change)
+      if succeeds { _stored = change.value.rawValue }
       return succeeds
     }
   }
@@ -200,16 +319,16 @@ private func temporaryDirectory() throws -> URL {
   let paneA = rex.store(directory, pid: me), paneB = rex.store(directory, pid: other)
 
   _ = paneA.perform(.enter)
-  #expect(rex.calls == [.off])
+  #expect(rex.calls == [.pause])
   #expect(paneA.read() == record(owner: me, at: 1000))
   // B is entered before A notices the pointer left: no call, B owns it, and A's leave leaves it off.
   rex.now = 1001
   _ = paneB.perform(.enter)
   _ = paneA.perform(.leave)
-  #expect(rex.calls == [.off])
+  #expect(rex.calls == [.pause])
   #expect(paneB.read() == record(owner: other, at: 1001))
   _ = paneB.perform(.leave)
-  #expect(rex.calls == [.off, .swipe])
+  #expect(rex.calls == [.pause, .restore])
   #expect(paneB.read() == nil)
   #expect(rex.stored == "swipe")
 }
@@ -254,7 +373,7 @@ private func temporaryDirectory() throws -> URL {
       rex.now += seconds
     }, beforeExit: {})
   #expect(sleeps == 4)
-  #expect(rex.calls == [.off, .swipe] && result.applied)
+  #expect(rex.calls == [.pause, .restore] && result.applied)
   #expect(rex.store(directory, pid: me).read() == nil)
 }
 
@@ -274,7 +393,7 @@ private func temporaryDirectory() throws -> URL {
       _ = pane.perform(sleeps < 10 ? .enter : .leave)
     }, beforeExit: {})
   #expect(sleeps == 10)
-  #expect(rex.calls == [.off, .swipe])
+  #expect(rex.calls == [.pause, .restore])
 }
 
 @Test func theWatchdogRestoresForADeadOwnerAndKeepsTheRecordWhenRexIsGone() throws {
@@ -314,7 +433,8 @@ private func temporaryDirectory() throws -> URL {
 
 @Test func doctorReportsTheGuard() {
   let restored = SwipeGuardResult(
-    before: record(owner: other, at: 0), step: SwipeGuardStep(set: .swipe, file: .delete), applied: true, after: nil)
+    before: record(owner: other, at: 0), step: SwipeGuardStep(change: .restore, file: .delete), applied: true,
+    after: nil)
   let line = Doctor.swipeGuardLine(stored: "swipe", result: restored, enabled: true)
   #expect(line.status == .ok && line.message.contains("back on") && line.message.contains("200"))
   var failed = restored
@@ -322,11 +442,21 @@ private func temporaryDirectory() throws -> URL {
   failed.after = failed.before
   #expect(Doctor.swipeGuardLine(stored: "off", result: failed, enabled: true).status == .fail)
   let paused = SwipeGuardResult(
-    before: record(owner: other, at: 0), step: SwipeGuardStep(set: nil, file: .keep), applied: true,
+    before: record(owner: other, at: 0), step: SwipeGuardStep(change: nil, file: .keep), applied: true,
     after: record(owner: other, at: 0))
   #expect(Doctor.swipeGuardLine(stored: "off", result: paused, enabled: true).message.contains("paused"))
-  let none = SwipeGuardResult(before: nil, step: SwipeGuardStep(set: nil, file: .keep), applied: true, after: nil)
+  let none = SwipeGuardResult(before: nil, step: SwipeGuardStep(change: nil, file: .keep), applied: true, after: nil)
   #expect(Doctor.swipeGuardLine(stored: nil, result: none, enabled: true).message.contains("pauses"))
   #expect(Doctor.swipeGuardLine(stored: "option_swipe", result: none, enabled: true).message.contains("option_swipe"))
   #expect(Doctor.swipeGuardLine(stored: "swipe", result: none, enabled: false).message.contains("REXMD_SWIPE_GUARD"))
+}
+
+@Test func doctorAsksForSetupWhileTheSwitchShowsANotice() {
+  let none = SwipeGuardResult(before: nil, step: SwipeGuardStep(change: nil, file: .keep), applied: true, after: nil)
+  let noisy = Doctor.swipeGuardLine(stored: "swipe", result: none, enabled: true, route: .clientPerform)
+  #expect(noisy.status == .fail && noisy.message.contains("rexmd setup"))
+  #expect(Doctor.swipeGuardLine(stored: "swipe", result: none, enabled: true, route: .appleScript).status == .ok)
+  // Not acting at all, the route does not matter.
+  #expect(Doctor.swipeGuardLine(stored: "off", result: none, enabled: true, route: .clientPerform).status == .ok)
+  #expect(Doctor.swipeGuardLine(stored: "swipe", result: none, enabled: false, route: .clientPerform).status == .ok)
 }

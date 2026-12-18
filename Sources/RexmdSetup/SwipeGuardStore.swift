@@ -1,3 +1,4 @@
+import AppKit
 import Darwin
 import Foundation
 import os
@@ -25,7 +26,7 @@ public struct SwipeGuardResult: Equatable, Sendable {
 public final class SwipeGuardStore: Sendable {
   public let directory: URL
   let readSetting: @Sendable () -> String?
-  let apply: @Sendable (SidebarSwipe) -> Bool
+  let apply: @Sendable (SwipeSwitch) -> Bool
   let now: @Sendable () -> Double
   let isAlive: @Sendable (Int32) -> Bool
   /// The process acting, which owns the pauses it starts.
@@ -35,7 +36,7 @@ public final class SwipeGuardStore: Sendable {
   /// 1970, `pid` is the process acting.
   public init(
     directory: URL, readSetting: @escaping @Sendable () -> String?,
-    apply: @escaping @Sendable (SidebarSwipe) -> Bool,
+    apply: @escaping @Sendable (SwipeSwitch) -> Bool,
     now: @escaping @Sendable () -> Double = { Date().timeIntervalSince1970 },
     isAlive: @escaping @Sendable (Int32) -> Bool = isProcessAlive, pid: Int32 = getpid()
   ) {
@@ -66,7 +67,8 @@ public final class SwipeGuardStore: Sendable {
   ) -> SwipeGuardResult {
     let manager = FileManager.default
     if event != .enter, !manager.fileExists(atPath: directory.path) {
-      let result = SwipeGuardResult(before: nil, step: SwipeGuardStep(set: nil, file: .keep), applied: true, after: nil)
+      let result = SwipeGuardResult(
+        before: nil, step: SwipeGuardStep(change: nil, file: .keep), applied: true, after: nil)
       whileLocked(result)
       return result
     }
@@ -82,7 +84,7 @@ public final class SwipeGuardStore: Sendable {
     let before = read()
     let step = swipeGuardStep(
       event, stored: readSetting(), record: before, selfPID: pid, now: now(), isAlive: isAlive)
-    var applied = step.set.map(apply) ?? true
+    var applied = step.change.map(apply) ?? true
     var after = before
     if applied {
       switch step.file {
@@ -90,9 +92,9 @@ public final class SwipeGuardStore: Sendable {
       case .write(let record):
         if write(record) {
           after = record
-        } else if step.set != nil {
+        } else if step.change == .pause {
           // Switched off with no record to switch it back by: undone at once.
-          _ = apply(SidebarSwipe(rawValue: record.original) ?? .swipe)
+          _ = apply(.restore)
           applied = false
         }
       case .delete:
@@ -135,73 +137,127 @@ public final class SwipeGuardStore: Sendable {
 }
 
 extension SwipeGuardStore {
-  /// The store in `paths`' support directory, switching Rex through `rex` (the one setup recorded, else the first on
-  /// `PATH`) with at most `timeout` seconds a call. Failures go to `log`, the first one only.
+  /// The store in `paths`' support directory, switching Rex as `RexSidebarSwipeRunner` does, with at most `timeout`
+  /// seconds a process. Problems go to `log`, each kind once.
   public static func system(
     paths: SupportPaths = .current, environment: [String: String], timeout: Double = 2,
     log: @escaping @Sendable (String) -> Void
   ) -> SwipeGuardStore {
     let runner = RexSidebarSwipeRunner(
-      environment: environment,
-      rexPath: {
-        let config = (try? Config.load(from: paths.configFile)) ?? nil
-        return OpenCommand.rexPath(config: config, searchPath: environment["PATH"])
-      }, timeout: timeout, log: log)
+      environment: environment, rexPath: { systemRexPath(paths: paths, environment: environment) },
+      isRexRunning: rexIsRunning, run: { runProcess($0, $1, timeout: timeout) }, log: log)
     return SwipeGuardStore(
       directory: paths.directory, readSetting: rexSidebarSwipeSetting, apply: { runner.set($0) })
   }
 }
 
-/// Switches Rex's sidebar swipe through `rex api call client.perform`, for the clients `swipeGuardClients` picks. The
-/// clients are found once and found again after a failed call (Rex restarted, say).
+/// The `rex` to run: the one setup recorded, else the first on `PATH`.
+func systemRexPath(paths: SupportPaths, environment: [String: String]) -> String? {
+  let config = (try? Config.load(from: paths.configFile)) ?? nil
+  return OpenCommand.rexPath(config: config, searchPath: environment["PATH"])
+}
+
+/// Whether Rex.app is running. The guard never switches while it is not: `tell application` would launch it.
+public func rexIsRunning() -> Bool {
+  !NSRunningApplication.runningApplications(withBundleIdentifier: RexSidebarSwipe.bundleID).isEmpty
+}
+
+/// The route `rex actions` gives now, for doctor; nil when it cannot be run or read.
+public func swipeSwitchRouteNow(paths: SupportPaths = .current, environment: [String: String]) -> SwipeSwitchRoute? {
+  guard let rex = systemRexPath(paths: paths, environment: environment) else { return nil }
+  let (status, output) = runProcess(rex, ["actions", "--json"], timeout: 2)
+  return status == 0 ? swipeSwitchRoute(serverActions: Data(output.utf8)) : nil
+}
+
+/// Makes the guard's switches. The one place the route is chosen: found with `rex actions` at the first switch of
+/// the process and kept, and found again after a switch that failed (init.lua changed since, say). Through AppleScript
+/// when init.lua has the block's actions; else through `client.perform`, for the clients `swipeGuardClients` picks,
+/// which makes Rex show a notice (logged once). Nothing runs, not even `rex`, while Rex.app is not running.
 final class RexSidebarSwipeRunner: Sendable {
   let environment: [String: String]
   let rexPath: @Sendable () -> String?
-  let timeout: Double
+  let isRexRunning: @Sendable () -> Bool
+  /// Runs a program with arguments: its exit status (nil when it could not start or ran past its time) and output.
+  let run: @Sendable (String, [String]) -> (status: Int32?, output: String)
   let log: @Sendable (String) -> Void
   private struct State {
+    var route: SwipeSwitchRoute?
     var clients: [String]?
-    var hasLogged = false
+    var logged: Set<String> = []
   }
   private let state = OSAllocatedUnfairLock(initialState: State())
 
   init(
-    environment: [String: String], rexPath: @escaping @Sendable () -> String?, timeout: Double,
+    environment: [String: String], rexPath: @escaping @Sendable () -> String?,
+    isRexRunning: @escaping @Sendable () -> Bool,
+    run: @escaping @Sendable (String, [String]) -> (status: Int32?, output: String),
     log: @escaping @Sendable (String) -> Void
   ) {
     self.environment = environment
     self.rexPath = rexPath
-    self.timeout = timeout
+    self.isRexRunning = isRexRunning
+    self.run = run
     self.log = log
   }
 
-  func set(_ value: SidebarSwipe) -> Bool {
+  /// Makes `change`; whether Rex took it.
+  func set(_ change: SwipeSwitch) -> Bool {
+    guard isRexRunning() else {
+      logOnce("Rex is not running; its sidebar swipe is switched once it is")
+      return false
+    }
     guard let rex = rexPath() else {
-      fail("rex not found; Rex's sidebar swipe is left as it is")
+      logOnce("rex not found; Rex's sidebar swipe is left as it is")
       return false
     }
     for attempt in 0..<2 {
-      let cached = attempt == 0 ? state.withLock { $0.clients } : nil
-      let clients = cached ?? findClients(rex)
-      guard !clients.isEmpty else {
-        fail("no Rex app client found; Rex's sidebar swipe is left as it is")
+      let cached = attempt == 0 ? state.withLock { $0.route } : nil
+      guard let route = cached ?? findRoute(rex) else {
+        logOnce("\"rex actions\" could not be run; Rex's sidebar swipe is left as it is")
         return false
       }
-      let succeeded = clients.allSatisfy {
-        runRex(rex, RexSidebarSwipe.performArguments(clientID: $0, value: value), timeout: timeout).status == 0
+      if make(change, through: route, rex: rex) { return true }
+      state.withLock {
+        $0.route = nil
+        $0.clients = nil
       }
-      state.withLock { $0.clients = succeeded ? clients : nil }
-      if succeeded { return true }
       if cached == nil { break }
     }
-    fail("rex could not switch Rex's sidebar swipe to \(value.rawValue)")
+    logOnce("Rex's sidebar swipe could not be switched")
     return false
+  }
+
+  private func findRoute(_ rex: String) -> SwipeSwitchRoute? {
+    let (status, output) = run(rex, ["actions", "--json"])
+    guard status == 0, let route = swipeSwitchRoute(serverActions: Data(output.utf8)) else { return nil }
+    state.withLock { $0.route = route }
+    if route == .clientPerform {
+      logOnce(
+        "rexmd's sidebar swipe actions are not in Rex's init.lua, so Rex shows a notice at each switch: "
+          + "run \"rexmd setup\" to make it silent")
+    }
+    return route
+  }
+
+  private func make(_ change: SwipeSwitch, through route: SwipeSwitchRoute, rex: String) -> Bool {
+    switch route {
+    case .appleScript:
+      return run(RexSidebarSwipe.osascript, RexSidebarSwipe.appleScriptArguments(change)).status == 0
+    case .clientPerform:
+      let clients = state.withLock { $0.clients } ?? findClients(rex)
+      guard !clients.isEmpty else { return false }
+      let succeeded = clients.allSatisfy {
+        run(rex, RexSidebarSwipe.performArguments(clientID: $0, change: change)).status == 0
+      }
+      state.withLock { $0.clients = succeeded ? clients : nil }
+      return succeeded
+    }
   }
 
   /// The clients to ask: `REX_CLIENT`'s, else those showing this pane's session (`REX_SESSION`, else the session of
   /// `REX_BLOCK`'s block, asked only when there are several app clients), else every app client.
   private func findClients(_ rex: String) -> [String] {
-    let (status, output) = runRex(rex, ["client", "list", "--json"], timeout: timeout)
+    let (status, output) = run(rex, ["client", "list", "--json"])
     guard status == 0 else { return [] }
     let list = Data(output.utf8)
     let requested = environment["REX_CLIENT"].flatMap { $0.isEmpty ? nil : $0 }
@@ -209,7 +265,7 @@ final class RexSidebarSwipeRunner: Sendable {
     guard requested == nil, all.count > 1 else { return all }
     var session = environment["REX_SESSION"].flatMap { $0.isEmpty ? nil : $0 }
     if session == nil, environment["REX_BLOCK"] != nil {
-      let (status, block) = runRex(rex, ["block", "inspect", "--json"], timeout: timeout)
+      let (status, block) = run(rex, ["block", "inspect", "--json"])
       if status == 0, let object = try? JSONSerialization.jsonObject(with: Data(block.utf8)) as? [String: Any] {
         session = object["session_id"] as? String
       }
@@ -217,11 +273,8 @@ final class RexSidebarSwipeRunner: Sendable {
     return swipeGuardClients(clientList: list, session: session, requested: nil)
   }
 
-  private func fail(_ message: String) {
-    let first = state.withLock { state -> Bool in
-      defer { state.hasLogged = true }
-      return !state.hasLogged
-    }
+  private func logOnce(_ message: String) {
+    let first = state.withLock { $0.logged.insert(message).inserted }
     if first { log(message) }
   }
 }

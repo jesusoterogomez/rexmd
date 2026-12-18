@@ -59,6 +59,30 @@ import Testing
     #expect(!block.contains("name = \"md_viewer_find\"") && !block.contains("rex.bind(\"cmd+f\", \"md_viewer_find\")"))
   }
 
+  /// The two actions the swipe guard runs through AppleScript: each queues Rex's sidebar swipe setting from inside Rex,
+  /// one to `off` and one back to `swipe`, and no key runs them.
+  @Test func theSidebarSwipeActionsAreThereWithNoKey() {
+    let block = RexKeyBlock.block
+    for (name, title, value) in [
+      (RexSidebarSwipe.pauseAction, "Pause Sidebar Swipe (rexmd)", "off"),
+      (RexSidebarSwipe.restoreAction, "Restore Sidebar Swipe (rexmd)", "swipe"),
+    ] {
+      #expect(block.contains("rexmd_sidebar_swipe(\"\(name)\", \"\(title)\", \"\(value)\")"))
+    }
+    #expect(block.contains("rex.client.queue(\"\(RexSidebarSwipe.action)\", { value = value })"))
+    // Only the five keys are bound.
+    #expect(bindings(in: block).count == 5)
+    #expect(!bindings(in: block).contains { $0.hasPrefix("rexmd_sidebar_swipe") })
+  }
+
+  /// The actions `rex.bind` lines name in `block`.
+  private func bindings(in block: String) -> [String] {
+    block.split(separator: "\n").compactMap { line in
+      guard line.contains("rex.bind("), let last = line.split(separator: "\"").dropLast().last else { return nil }
+      return String(last)
+    }
+  }
+
   /// With md-viewer's block in the file the rexmd block is added after it, and uninstall leaves md-viewer's as it was.
   @Test func mdViewersBlockIsLeftAlone() throws {
     let mdViewer = "-- >>> md-viewer: Cmd-F binding (managed by md-viewer setup; edits are replaced) >>>\n"

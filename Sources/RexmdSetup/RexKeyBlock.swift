@@ -1,7 +1,9 @@
 import Foundation
 
 /// The block `rexmd setup` keeps in Rex's init.lua so that Cmd-A, Cmd-F, Cmd-=, Cmd-- and Cmd-0 reach the viewer in a
-/// rexmd pane. Rex keeps those keys for its own Select All, Find and font size, and a program cannot ask for them; in
+/// rexmd pane. It also defines the two actions, bound to no key, that the swipe guard runs to pause and restore Rex's
+/// sidebar swipe without a notice (`RexSidebarSwipe.pauseAction` and `restoreAction`). Rex keeps those keys for its
+/// own Select All, Find and font size, and a program cannot ask for them; in
 /// any other pane the block runs Rex's own action, so a block left behind (a viewer that crashed, rexmd deleted)
 /// changes nothing there. Cmd-F falls back to the `md_viewer_find` action when md-viewer's own
 /// block defines it (it opens md-viewer's find in an md-viewer pane and Rex's Find elsewhere), else to Rex's
@@ -64,6 +66,23 @@ public enum RexKeyBlock {
         return { target = "rex" }
       end,
     }
+
+    -- The viewer pauses Rex's sidebar swipe while the pointer is over a rexmd pane and restores it after, running these
+    -- through AppleScript: from inside Rex the change shows no notice. No key runs them.
+    local function rexmd_sidebar_swipe(name, title, value)
+      rex.action{
+        name = name,
+        title = title,
+        description = "Used by rexmd while the pointer is over its pane, so sideways swipes scroll there.",
+        run = function(ctx, args)
+          rex.client.queue("client.setting.interface.window.sidebar_swipe", { value = value })
+          return {}
+        end,
+      }
+    end
+
+    rexmd_sidebar_swipe("rexmd_sidebar_swipe_off", "Pause Sidebar Swipe (rexmd)", "off")
+    rexmd_sidebar_swipe("rexmd_sidebar_swipe_on", "Restore Sidebar Swipe (rexmd)", "swipe")
 
     rex.bind("cmd+a", "rexmd_select_all")
     rex.bind("cmd+f", "rexmd_find")

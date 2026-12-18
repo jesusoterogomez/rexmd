@@ -118,7 +118,7 @@ func swipeGuardRequest(wanted: Bool, requested: Bool?, requestedAt: Double, now:
 /// an id.
 func isRexApp(bundleID: String?) -> Bool {
   guard let bundleID else { return true }
-  return bundleID == RexSidebarSwipe.defaultsDomain || bundleID.hasPrefix(RexSidebarSwipe.defaultsDomain + ".")
+  return bundleID == RexSidebarSwipe.bundleID || bundleID.hasPrefix(RexSidebarSwipe.bundleID + ".")
 }
 
 extension Viewer {

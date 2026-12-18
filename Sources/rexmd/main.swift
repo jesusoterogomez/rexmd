@@ -72,7 +72,8 @@ func runInstallStep(_ step: () throws -> [String]) -> Never {
   let recovered = SwipeGuardStore.system(environment: environment, log: { _ in }).perform(.recover)
   lines.append(
     Doctor.swipeGuardLine(
-      stored: rexSidebarSwipeSetting(), result: recovered, enabled: swipeGuardEnabled(environment: environment)))
+      stored: rexSidebarSwipeSetting(), result: recovered, enabled: swipeGuardEnabled(environment: environment),
+      route: swipeSwitchRouteNow(environment: environment)))
   for line in lines { print(line.text) }
   let scroll = Doctor.nativeScroll(interactive: isatty(STDIN_FILENO) != 0) {
     listenForNativeScroll(seconds: Doctor.scrollListenSeconds)
@@ -101,7 +102,7 @@ case "uninstall":
   let released = SwipeGuardStore.system(environment: ProcessInfo.processInfo.environment, log: { _ in })
     .perform(.release)
   let swipeLines =
-    released.step.set == nil ? []
+    released.step.change == nil ? []
     : released.applied ? ["Turned Rex's sidebar swipe back on."]
     : ["Could not turn Rex's sidebar swipe back on: choose it again in Rex's settings."]
   runInstallStep { try swipeLines + installer().uninstall() }

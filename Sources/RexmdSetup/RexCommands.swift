@@ -18,20 +18,20 @@ public struct SystemRexCommands: RexCommands {
   }
 
   public func reloadConfig(rexPath: String) -> Bool {
-    runRex(rexPath, ["config", "reload"], timeout: timeout).status == 0
+    runProcess(rexPath, ["config", "reload"], timeout: timeout).status == 0
   }
 
   public func keymap(rexPath: String) -> String? {
-    let (status, output) = runRex(rexPath, ["keymap"], timeout: timeout)
+    let (status, output) = runProcess(rexPath, ["keymap"], timeout: timeout)
     return status == nil ? nil : output
   }
 }
 
-/// Runs `rex` with `arguments`, waiting at most `timeout` seconds; its exit status (nil when it could not start or ran
-/// past the timeout) and output.
-func runRex(_ rexPath: String, _ arguments: [String], timeout: Double) -> (status: Int32?, output: String) {
+/// Runs the program at `path` (`rex`, `osascript`) with `arguments`, waiting at most `timeout` seconds; its exit status
+/// (nil when it could not start or ran past the timeout) and output.
+func runProcess(_ path: String, _ arguments: [String], timeout: Double) -> (status: Int32?, output: String) {
   let process = Process()
-  process.executableURL = URL(fileURLWithPath: rexPath)
+  process.executableURL = URL(fileURLWithPath: path)
   process.arguments = arguments
   let output = Pipe()
   process.standardOutput = output

@@ -58,12 +58,14 @@ public struct Doctor {
     case .current: break
     case .missing:
       return DoctorLine(
-        .fail, "rexmd's key block (Cmd-A, Cmd-F, Cmd-=/-/0) is missing in \(file.path): run \"rexmd setup\"")
+        .fail,
+        "rexmd's key block (Cmd-A, Cmd-F, Cmd-=/-/0, sidebar swipe actions) is missing in \(file.path): "
+          + "run \"rexmd setup\"")
     case .outdated:
       return DoctorLine(
         .fail,
-        "rexmd's key block (Cmd-A, Cmd-F, Cmd-=/-/0) in \(file.path) is out of date, edited or there twice: "
-          + "run \"rexmd setup\"")
+        "rexmd's key block (Cmd-A, Cmd-F, Cmd-=/-/0, sidebar swipe actions) in \(file.path) is out of date, "
+          + "edited or there twice: run \"rexmd setup\"")
     }
     guard let rexPath = (try? Config.load(from: paths.configFile))??.rexPath, let keymap = rex.keymap(rexPath: rexPath)
     else {
@@ -77,7 +79,10 @@ public struct Doctor {
         "rexmd's key block is in \(file.path), but Rex does not bind \(keys) to it: run \"rex config reload\", "
           + "or \"rexmd setup\" if a later block in the file binds the key")
     }
-    return DoctorLine(.ok, "Rex sends Cmd-A, Cmd-F, Cmd-=/-/0 to rexmd panes (key block in \(file.path))")
+    return DoctorLine(
+      .ok,
+      "Rex sends Cmd-A, Cmd-F, Cmd-=/-/0 to rexmd panes and has rexmd's sidebar swipe actions "
+        + "(key block in \(file.path))")
   }
 
   func handlerAppLine() -> DoctorLine {
@@ -126,10 +131,14 @@ public struct Doctor {
   }
 
   /// The swipe guard's line, after doctor ended any pause left behind (`result`, from `SwipeGuardStore.perform`
-  /// `.recover`). `stored` is Rex's stored setting; `enabled` whether `REXMD_SWIPE_GUARD` leaves the guard on here.
-  public static func swipeGuardLine(stored: String?, result: SwipeGuardResult, enabled: Bool) -> DoctorLine {
+  /// `.recover`). `stored` is Rex's stored setting; `enabled` whether `REXMD_SWIPE_GUARD` leaves the guard on here;
+  /// `route` how a switch reaches Rex now (nil when unknown): through the client action, Rex shows a notice, which
+  /// `rexmd setup` ends.
+  public static func swipeGuardLine(
+    stored: String?, result: SwipeGuardResult, enabled: Bool, route: SwipeSwitchRoute? = nil
+  ) -> DoctorLine {
     let owner = result.before.map { "rexmd (pid \($0.owner))" } ?? "rexmd"
-    if result.step.set != nil {
+    if result.step.change != nil {
       guard result.applied else {
         return DoctorLine(
           .fail,
@@ -144,6 +153,11 @@ public struct Doctor {
     }
     guard enabled else { return DoctorLine(.ok, "sidebar swipe guard: turned off here by REXMD_SWIPE_GUARD") }
     switch SidebarSwipe(stored: stored) {
+    case .swipe where route == .clientPerform:
+      return DoctorLine(
+        .fail,
+        "sidebar swipe guard: Rex's sidebar swipe pauses over rexmd panes, but Rex shows a notice at each switch "
+          + "until init.lua has rexmd's sidebar swipe actions: run \"rexmd setup\"")
     case .swipe:
       return DoctorLine(.ok, "sidebar swipe guard: Rex's sidebar swipe pauses while the pointer is over a rexmd pane")
     case let setting?:
