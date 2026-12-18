@@ -68,14 +68,24 @@ public struct FrameInput {
   public var backdropRow: Int
   public var backdropOffsetY: Int
   public var backdropHeightPx: Int
+  /// The same image placed again (placement 2) under the end of a page shorter than the page area, from where the
+  /// page ends down to the pane's bottom: the terminal row and pixels down inside it where it starts, and how tall.
+  /// A height of 0 or less shows none.
+  public var backdropBottomRow: Int
+  public var backdropBottomOffsetY: Int
+  public var backdropBottomHeightPx: Int
 
   public init(
     slices: [Slice], tileImage: @escaping (Int) -> UInt32, previouslyPlaced: Set<UInt32>, bar: UInt32, progress: UInt32,
     progressWidthPx: Int, paneWidthPx: Int, thumb: UInt32?, thumbRow: Int, thumbOffsetY: Int, thumbX: Int, lastRow: Int,
     cellWidthPx: Int = 0, cellHeightPx: Int = 0, barHeightPx: Int, progressHeightPx: Int = 0, thumbWidthPx: Int = 0,
     thumbLengthPx: Int = 0, commands: String = "", backdrop: UInt32? = nil, backdropRow: Int = 1,
-    backdropOffsetY: Int = 0, backdropHeightPx: Int = 0
+    backdropOffsetY: Int = 0, backdropHeightPx: Int = 0, backdropBottomRow: Int = 1, backdropBottomOffsetY: Int = 0,
+    backdropBottomHeightPx: Int = 0
   ) {
+    self.backdropBottomRow = backdropBottomRow
+    self.backdropBottomOffsetY = backdropBottomOffsetY
+    self.backdropBottomHeightPx = backdropBottomHeightPx
     self.backdrop = backdrop
     self.backdropRow = backdropRow
     self.backdropOffsetY = backdropOffsetY
@@ -129,6 +139,13 @@ public func encodeFrame(_ input: FrameInput) -> (output: String, placed: Set<UIn
     } else {
       out += Kitty.deletePlacement(id: backdrop, placement: 1)
     }
+    if input.backdropBottomHeightPx > 0 {
+      out += Kitty.place(
+        id: backdrop, placement: 2, row: input.backdropBottomRow, srcX: 0, srcY: 0, srcW: input.paneWidthPx,
+        srcH: input.backdropBottomHeightPx, offsetX: 0, offsetY: input.backdropBottomOffsetY, z: 0)
+    } else {
+      out += Kitty.deletePlacement(id: backdrop, placement: 2)
+    }
   }
   out += Kitty.place(
     id: input.bar, placement: 1, row: 1, srcX: 0, srcY: 0, srcW: input.paneWidthPx, srcH: input.barHeightPx,
@@ -152,6 +169,32 @@ public func encodeFrame(_ input: FrameInput) -> (output: String, placed: Set<UIn
   }
   out += Kitty.endSync
   return (out, placed)
+}
+
+/// Where the page area shows the page's own background instead of the terminal's: `topPx` rows from the area's top
+/// (overscroll pulling the page's top down, at most `maxTopPx`), and `bottomPx` rows up from its bottom, starting
+/// `bottomStartPx` down the area, when the page is shorter than the area. A page as tall as the area or taller gets
+/// no bottom fill, even while pulled past its end.
+public struct BackdropGaps: Equatable, Sendable {
+  public var topPx, bottomStartPx, bottomPx: Int
+
+  public init(topPx: Int, bottomStartPx: Int, bottomPx: Int) {
+    self.topPx = topPx
+    self.bottomStartPx = bottomStartPx
+    self.bottomPx = bottomPx
+  }
+}
+
+/// The gaps for a page `pageHeightPx` tall shown from `offsetPx` (negative while pulled down) in an area
+/// `viewHeightPx` tall.
+public func backdropGaps(offsetPx: Int, viewHeightPx: Int, pageHeightPx: Int, maxTopPx: Int) -> BackdropGaps {
+  let top = offsetPx < 0 ? min(-offsetPx, maxTopPx) : 0
+  guard viewHeightPx > 0, pageHeightPx > 0, pageHeightPx < viewHeightPx else {
+    return BackdropGaps(topPx: top, bottomStartPx: viewHeightPx, bottomPx: 0)
+  }
+  // The page's end, in the area: clamped so an offset of any size stays inside it.
+  let end = min(max(pageHeightPx - offsetPx, 0), viewHeightPx)
+  return BackdropGaps(topPx: top, bottomStartPx: end, bottomPx: viewHeightPx - end)
 }
 
 /// The 1-based terminal row or column holding pixel `px` (0-based from the pane's edge), and how far into it `px` is.

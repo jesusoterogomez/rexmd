@@ -598,6 +598,8 @@ import RexmdTerminal
     var notice: String?
     var backdrop: UInt32?
     var backdropHeightPx: Int
+    var backdropBottomStartPx: Int
+    var backdropBottomHeightPx: Int
   }
 
   private func draw(at t: Double) {
@@ -689,11 +691,20 @@ import RexmdTerminal
     show(&thumb, .thumb, thumbSpec, at: t) {
       ChromeRenderer.thumb(lengthPx: $0.lengthPx, scale: $0.scale, theme: $0.theme, opacityStep: $0.opacityStep)
     }
-    // Where overscroll pulls the page's top down, the gap shows the page's own background, not the terminal's.
-    let backdropMaxPx = Int((Double(geometry.viewHeightPx) * ScrollModel.maxStretchFraction).rounded(.up)) + 1
-    let gapPx = notice == nil && offset < 0 ? min(-offset, backdropMaxPx) : 0
-    // Made when first needed and kept, so only a pull on the page's top pays for it; a stale one is made again then.
-    let backdropSpec = gapPx > 0
+    // Where overscroll pulls the page's top down, and below a page shorter than the page area, the gap shows the page's
+    // own background, not the terminal's. The image is as tall as the page area, which the biggest gap never exceeds.
+    let backdropMaxPx = max(
+      Int((Double(geometry.viewHeightPx) * ScrollModel.maxStretchFraction).rounded(.up)), geometry.viewHeightPx) + 1
+    let gaps = notice == nil
+      ? backdropGaps(
+        offsetPx: offset, viewHeightPx: geometry.viewHeightPx, pageHeightPx: page.heightPx, maxTopPx: backdropMaxPx)
+      : BackdropGaps(topPx: 0, bottomStartPx: geometry.viewHeightPx, bottomPx: 0)
+    let gapPx = gaps.topPx
+    let (bottomRow, bottomOffsetY) = cellPosition(
+      ofPx: geometry.viewTopPx + gaps.bottomStartPx, cellPx: geometry.cellHeightPx)
+    // Made when first needed and kept, so only a pull on the page's top or a short page pays for it; a stale one is
+    // made again then.
+    let backdropSpec = gapPx > 0 || gaps.bottomPx > 0
       ? BackdropSpec(widthPx: paneWidth, heightPx: backdropMaxPx, theme: theme) : backdrop.spec
     showFilled(&backdrop, .backdrop, backdropSpec, at: t) {
       TileRasterizer.fillBackground(of: $0.theme, widthPx: $0.widthPx, heightPx: $0.heightPx, into: $1)
@@ -708,7 +719,8 @@ import RexmdTerminal
     let key = FrameKey(
       geometry: geometry, pageIndex: pageIndex, slices: slices, tiles: tileIDs, bar: barID, progress: progress.imageID ?? 0,
       progressWidthPx: progressWidth, thumb: thumb.imageID, thumbTopPx: thumbTop, notice: notice,
-      backdrop: backdrop.imageID, backdropHeightPx: gapPx)
+      backdrop: backdrop.imageID, backdropHeightPx: gapPx, backdropBottomStartPx: gaps.bottomStartPx,
+      backdropBottomHeightPx: gaps.bottomPx)
     let work = tickWork(frameChanged: key != lastFrame, hasPending: !pending.isEmpty, isAnimating: scroll.isAnimating)
     lastTickWasIdle = work == .spareTime
     switch work {
@@ -728,7 +740,8 @@ import RexmdTerminal
         progressHeightPx: layout.progressHeightPx,
         thumbWidthPx: scrollbar.thumbWidthPx, thumbLengthPx: thumbLength, commands: pending,
         backdrop: backdrop.imageID, backdropRow: geometry.pageTop.row, backdropOffsetY: geometry.pageTop.offsetPx,
-        backdropHeightPx: gapPx)
+        backdropHeightPx: gapPx, backdropBottomRow: bottomRow, backdropBottomOffsetY: bottomOffsetY,
+        backdropBottomHeightPx: gaps.bottomPx)
       let (output, placed) = encodeFrame(input)
       pending = output
       placedTiles = placed
