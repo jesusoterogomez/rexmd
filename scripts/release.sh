@@ -3,11 +3,16 @@
 # signed ad hoc and verified, packed into .build/dist/rexmd-VERSION-macos.tar.gz, and the tap's formula filled in with
 # its sha256 at .build/dist/rexmd.rb. It tags, pushes and uploads nothing: it prints the commands that publish it.
 #
-# usage: scripts/release.sh [--local] VERSION
+# usage: scripts/release.sh [--local | --tag] VERSION
 #
 # VERSION is like 1.2.3, without a "v", and must be the version compiled in (RexmdVersion.current) and the handler
-# app's CFBundleShortVersionString. --local is for trying the formula on this Mac: it skips the checks that the tree
-# is clean and on main, and points the formula at the tarball with a file:// URL instead of the GitHub release.
+# app's CFBundleShortVersionString. With no option it runs on main, at origin/main, before the tag is made.
+#
+# --local is for trying the formula on this Mac: it skips the checks that the tree is clean and on main, and points the
+# formula at the tarball with a file:// URL instead of the GitHub release.
+#
+# --tag is for the release workflow, which checks out the pushed tag vVERSION: instead of main, it checks that HEAD is
+# the tag's commit and that the commit is on origin/main, so only a commit merged to main is released.
 #
 # The tarball holds one directory, rexmd-VERSION, laid out as the keg: bin/rexmd (a link to ../libexec/rexmd),
 # libexec/rexmd and libexec/rexmd-handler.app beside it, LICENSE, README.md and THIRD_PARTY_NOTICES.md.
@@ -16,19 +21,22 @@ cd "$(dirname "$0")/.."
 
 github=jesusoterogomez/rexmd
 arch="--arch arm64 --arch x86_64"
+# The oldest macOS the binaries run on: Package.swift's platforms (.macOS(.v14)) and the formula's
+# "depends_on macos: :sonoma". Each slice of each binary must say so in its LC_BUILD_VERSION.
+minimum_macos=14.0
 
 fail() {
   echo "release: $*" >&2
   exit 1
 }
 
-local_try=0
-if [ "${1:-}" = "--local" ]; then
-  local_try=1
-  shift
-fi
+mode=main
+case "${1:-}" in
+  --local) mode=local && shift ;;
+  --tag) mode=tag && shift ;;
+esac
 [ $# -eq 1 ] || {
-  echo "usage: scripts/release.sh [--local] VERSION" >&2
+  echo "usage: scripts/release.sh [--local | --tag] VERSION" >&2
   exit 2
 }
 version=$1
@@ -36,15 +44,25 @@ printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || fail "VERSION 
 tag="v$version"
 
 # The tree and the version.
-if [ "$local_try" -eq 0 ]; then
-  [ -z "$(git status --porcelain)" ] || fail "the working tree has changes: commit them first"
-  [ "$(git rev-parse --abbrev-ref HEAD)" = main ] || fail "not on main"
-  if git rev-parse -q --verify refs/remotes/origin/main >/dev/null; then
-    [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] ||
-      fail "main is not origin/main (as last fetched): push or pull first, so the tag names a published commit"
-  fi
-  ! git rev-parse -q --verify "refs/tags/$tag" >/dev/null || fail "tag $tag exists already"
-fi
+case $mode in
+  main)
+    [ -z "$(git status --porcelain)" ] || fail "the working tree has changes: commit them first"
+    [ "$(git rev-parse --abbrev-ref HEAD)" = main ] || fail "not on main"
+    if git rev-parse -q --verify refs/remotes/origin/main >/dev/null; then
+      [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] ||
+        fail "main is not origin/main (as last fetched): push or pull first, so the tag names a published commit"
+    fi
+    ! git rev-parse -q --verify "refs/tags/$tag" >/dev/null || fail "tag $tag exists already"
+    ;;
+  tag)
+    [ -z "$(git status --porcelain)" ] || fail "the working tree has changes"
+    tagged=$(git rev-parse -q --verify "refs/tags/$tag^{commit}") || fail "there is no tag $tag"
+    [ "$(git rev-parse HEAD)" = "$tagged" ] || fail "HEAD is not the commit tagged $tag ($tagged)"
+    git rev-parse -q --verify refs/remotes/origin/main >/dev/null || fail "origin/main is not fetched"
+    git merge-base --is-ancestor "$tagged" refs/remotes/origin/main ||
+      fail "the commit tagged $tag is not on origin/main: tag a commit merged to main"
+    ;;
+esac
 grep -q "current = \"$version\"" Sources/RexmdSetup/RexmdVersion.swift ||
   fail "RexmdVersion.current in Sources/RexmdSetup/RexmdVersion.swift is not $version: change it and commit"
 [ "$(plutil -extract CFBundleShortVersionString raw Support/Info.plist)" = "$version" ] ||
@@ -82,6 +100,9 @@ for binary in "$stage/libexec/rexmd" "$handler"; do
       *" $wanted "*) ;;
       *) fail "$binary has no $wanted slice:$archs" ;;
     esac
+    minos=$(vtool -arch "$wanted" -show-build "$binary" | awk '$1 == "minos" { print $2 }')
+    [ "$minos" = "$minimum_macos" ] ||
+      fail "the $wanted slice of $binary is built for macOS ${minos:-(none found)}, not $minimum_macos"
   done
   # No path of the machine it was built on.
   if strings -a "$binary" | grep -q -e /Users/ -e "$(pwd)"; then
@@ -97,7 +118,7 @@ COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs --uid 0 --gid 0 --uname roo
   -C "$dist" "$name"
 sha256=$(shasum -a 256 "$tarball" | cut -d ' ' -f 1)
 
-if [ "$local_try" -eq 1 ]; then
+if [ "$mode" = local ]; then
   url="file://$(cd "$dist" && pwd)/$name-macos.tar.gz"
 else
   url="https://github.com/$github/releases/download/$tag/$name-macos.tar.gz"
@@ -147,21 +168,24 @@ echo "Built $tarball ($size)"
 echo "sha256 $sha256"
 echo "Formula: $formula"
 echo
-if [ "$local_try" -eq 1 ]; then
-  echo "The formula points at the local tarball. To try it: copy it into a local tap and brew install it there."
-  exit 0
-fi
+case $mode in
+  local)
+    echo "The formula points at the local tarball. To try it: copy it into a local tap and brew install it there."
+    exit 0
+    ;;
+  tag)
+    echo "The release workflow attaches the tarball to the $tag release and commits the formula to the tap."
+    exit 0
+    ;;
+esac
 cat <<EOF
-Nothing was tagged, pushed or uploaded. To publish $tag:
+Nothing was tagged, pushed or uploaded. To publish $tag, tag this commit and push the tag:
 
   git tag -s $tag -m "rexmd $version"
   git push origin $tag
-  gh release create $tag $tarball --repo $github --title "rexmd $version" --generate-notes --verify-tag
 
-Then in a clone of github.com/jesusoterogomez/homebrew-tap:
-
-  cp $(pwd)/$formula Formula/rexmd.rb
-  git add Formula/rexmd.rb && git commit -S -m "rexmd $version" && git push
+The Release workflow then builds it again from the tag, attaches the tarball to the $tag release and commits the
+formula to github.com/jesusoterogomez/homebrew-tap. See "Releasing" in docs/development.md.
 
 Users install with: brew install jesusoterogomez/tap/rexmd
 EOF
