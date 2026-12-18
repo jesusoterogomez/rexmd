@@ -28,7 +28,7 @@ func claim(_ m: inout ScrollModel, delta: Double, at t: Double) {
 }
 
 @Suite struct ScrollModelTests {
-  // MARK: the brief's tests
+  // MARK: basics
 
   @Test func unclaimedGestureDoesNotMove() {
     var m = model()
@@ -55,7 +55,8 @@ func claim(_ m: inout ScrollModel, delta: Double, at t: Double) {
     // Two seconds of fingers with no tick: every delta still moves the page.
     for i in 1...250 { m.nativeScroll(deltaPx: 2, phase: .changed, momentum: .none, overPane: true, at: Double(i) * 0.008) }
     #expect(m.offset == 540)
-    // An event known only as unclaimed keeps the old rule; one from the same gesture after a known one is still claimed.
+    // An event with no pointer report follows the tick rule, but one from the same gesture after a known one is still
+    // claimed.
     m.nativeScroll(deltaPx: 2, phase: .changed, momentum: .none, at: 2.01)
     #expect(m.offset == 542)
   }

@@ -3,7 +3,7 @@ import RexmdScroll
 import Testing
 
 @Suite struct ChromeLayoutTests {
-  // MARK: the brief's tests
+  // MARK: basics
 
   @Test func pathTruncation() {
     #expect(displayPath("/Users/j/a b/файл.md", home: "/Users/j", maxCharacters: 40) == "~/a b/файл.md")
@@ -49,7 +49,7 @@ import Testing
     #expect(l.mode(atX: Int(l.previewSegment.midX), y: 10) == .preview)
     #expect(l.mode(atX: 100, y: 10) == nil)
     #expect(l.mode(atX: Int(l.rawSegment.midX), y: 80) == nil)
-    // The brief's `== 1200 - 20` fails although maxX is 1180: `#expect` captures `1200 - 20` on its own, as an Int,
+    // A plain `== 1200 - 20` fails although maxX is 1180: `#expect` captures `1200 - 20` on its own, as an Int,
     // and compares a CGFloat with an Int as unequal.
     #expect(l.previewSegment.maxX == CGFloat(1200 - 20))
   }

@@ -43,7 +43,7 @@ public struct ThemeWatcher {
 }
 
 /// When `ThemeWatcher.query` is sent again, and when its answers are complete. Mode 2031 reports only a change between
-/// light and dark (and the probe never saw Rex send one), so the colours are asked for again once a second, which
+/// light and dark (and Rex has not been seen to send one), so the colours are asked for again once a second, which
 /// catches a switch between two dark themes too. After `unansweredBeforeBackOff` queries in a row with no answer, as in
 /// a terminal that never answers, only every `backOffInterval`; any answer brings back once a second. A light/dark
 /// report asks for a query as soon as a second has passed since the last one: never more than one a second.

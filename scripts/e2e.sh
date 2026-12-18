@@ -261,7 +261,7 @@ ok "$check: $(st '.firstPaintAfterSizeMs | round') ms after the real size (budge
   "$(st '.firstPaintMs | round') ms after the process started, including the new pane's wait for its size"
 close_viewer
 
-# Goal 3 as written: 150 ms from the process starting, in a pane that already has its size, so reading and parsing
+# The stricter reading: 150 ms from the process starting, in a pane that already has its size, so reading and parsing
 # the file count too.
 check="first paint from start"
 open_viewer_in_sized_pane "$two_thousand" "$check"
@@ -457,7 +457,7 @@ rss_mb=$(ps -o rss= -p "$pid" | awk '{ printf "%.0f", $1 / 1024 }')
 echo "ok   RSS after scrolling end to end (offset $offset of page $end_height): $rss_mb MB (limit 400 MB)"
 held=$((held + 1))
 
-# Goal 4, over the frames of that paging that moved the view on the laid-out page (frames that ran a layout step are
+# Frame work, over the frames of that paging that moved the view on the laid-out page (frames that ran a layout step are
 # left out): frame-path work, from a frame's start to the end of its write, including any tile it made.
 check="frame work"
 expect "$check" '.frameWork.frames >= 100' 'at least 100 measured frames' '.frameWork'

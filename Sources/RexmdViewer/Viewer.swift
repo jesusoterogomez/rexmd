@@ -194,8 +194,8 @@ import RexmdTerminal
   private var loggedHighlightError = false
 
   static let tileBudgetBytes = 64_000_000
-  /// How long a frame that scrolls the view may have spent drawing for it to start another tile (Goal 4: at most 2 ms
-  /// of frame-path work per frame).
+  /// How long a frame that scrolls the view may have spent drawing for it to start another tile, so frame-path work
+  /// stays under 2 ms per frame.
   static let tileStartSeconds = 0.002
 
   public init(file: URL, debugStatePath: String?) {

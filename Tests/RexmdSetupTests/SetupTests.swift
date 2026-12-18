@@ -2,7 +2,7 @@ import Foundation
 import RexmdSetup
 import Testing
 
-// MARK: The brief's tests
+// MARK: Routing
 
 @Test func routing() {
   #expect(route(senderBundleID: "com.superlogical.rex", previousHandler: "com.cursor", handlerExists: { _ in true }) == .rexPreview)

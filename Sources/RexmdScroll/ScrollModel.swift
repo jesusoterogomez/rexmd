@@ -181,7 +181,7 @@ public struct ScrollModel: Sendable {
     return motion != .idle
   }
 
-  // MARK: constants the prototype settled on
+  // MARK: constants
 
   private static let claimWindow = 0.15
   private static let releaseAfter = 0.35
@@ -261,9 +261,9 @@ public struct ScrollModel: Sendable {
     if tickTimes.count > Self.maxTicksKept { tickTimes.removeFirst(tickTimes.count - Self.maxTicksKept) }
   }
 
-  /// Keeps the unclaimed deltas a tick at `now` could claim: those of the last 0.15 s. This departs from the
-  /// prototype, which kept one total since `.began`, on purpose: deltas scrolled with the pointer over another pane
-  /// (by a gesture released earlier, or by precise events with no phase) are never applied later in one jump.
+  /// Keeps the unclaimed deltas a tick at `now` could claim: those of the last 0.15 s, not one total since
+  /// `.began`: deltas scrolled with the pointer over another pane (by a gesture released earlier, or by precise events
+  /// with no phase) are never applied later in one jump.
   private mutating func forgetOldUnclaimed(at now: Double) {
     unclaimed.removeAll { now - $0.time >= Self.claimWindow }
   }

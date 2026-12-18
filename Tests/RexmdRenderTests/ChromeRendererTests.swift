@@ -12,9 +12,9 @@ import Testing
   /// The scales and cell heights bars are drawn at: a pane 600 pt wide.
   static let sizes = [(scale: 1.0, cellHeightPx: 15, widthPx: 600), (scale: 2.0, cellHeightPx: 30, widthPx: 1200)]
 
-  // MARK: the brief's tests
+  // MARK: basics
 
-  /// The brief expected `border` in the active segment; the active fill is now `chipBackground` (a later ruling).
+  /// The active segment is filled with `chipBackground`.
   @Test func barImageHasTheRightSizeAndActiveSegment() {
     let l = ChromeLayout(paneWidthPx: 1200, cellHeightPx: 30, scale: 2)
     let img = ChromeRenderer.bar(layout: l, widthPx: 1200, path: "~/a.md", mode: .raw, theme: .fallbackDark, scale: 2)

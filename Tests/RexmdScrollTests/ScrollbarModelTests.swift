@@ -11,7 +11,7 @@ func scrollbar() -> ScrollbarModel {
 }
 
 @Suite struct ScrollbarModelTests {
-  // MARK: the brief's tests
+  // MARK: basics
 
   @Test func thumbGeometry() {
     var s = ScrollbarModel(scale: 2); s.trackHeightPx = 1000; s.trackTopPx = 30; s.paneWidthPx = 1200

@@ -27,8 +27,8 @@ public struct DebugState: Codable, Equatable {
   public var lastEndFollowMs: Double?
   /// Whether pages for a new theme or a changed file are being laid out to replace the shown ones.
   public var replacing: Bool
-  /// Frame-path work (Goal 4) over the frames that moved the view and ran no layout step: from the frame's start to
-  /// the end of its write, in milliseconds.
+  /// Frame-path work over the frames that moved the view and ran no layout step: from the frame's start to the end of
+  /// its write, in milliseconds. The end-to-end checks hold its median under 2 ms.
   public var frameWork: FrameWorkSummary
   /// The pane size last read, `<columns>x<rows> <width>x<height>px`; empty before one.
   public var pane: String

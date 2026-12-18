@@ -45,7 +45,7 @@ public func tickWork(frameChanged: Bool, hasPending: Bool, isAnimating: Bool) ->
 
 /// Whether a frame starts making another visible tile it lacks. A frame that scrolls the view on the page and at the
 /// size of the frame before (`scrolls`) starts one after its first only while it has drawn for less than `limit`
-/// seconds (Goal 4: at most 2 ms of frame-path work per frame); the tiles left wait for the next frames. Any other
+/// seconds (frame-path work stays under 2 ms per frame); the tiles left wait for the next frames. Any other
 /// frame, such as the first paint or one after a new size or a mode switch, makes every tile it shows.
 public func startsTile(scrolls: Bool, madeOne: Bool, elapsed: Double, limit: Double) -> Bool {
   !scrolls || !madeOne || elapsed < limit

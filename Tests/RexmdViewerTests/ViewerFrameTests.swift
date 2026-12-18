@@ -3,7 +3,7 @@ import RexmdViewer
 import Testing
 
 @Suite struct ViewerFrameTests {
-  // MARK: the brief's test
+  // MARK: basics
 
   @Test func frameIsOneSynchronizedUpdateAndDropsStalePlacements() {
     let input = FrameInput(slices: [Slice(tileIndex: 3, srcY: 10, height: 502, row: 2, offsetY: 0)], tileImage: { _ in 1003 },

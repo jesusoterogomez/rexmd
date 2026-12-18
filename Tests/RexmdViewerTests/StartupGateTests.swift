@@ -3,7 +3,7 @@ import RexmdViewer
 import Testing
 
 @Suite struct StartupGateTests {
-  // MARK: the brief's tests
+  // MARK: basics
 
   @Test func gateWaitsForARealStableSize() {
     var g = StartupGate()
