@@ -1,4 +1,5 @@
 .build/
+.claude/
 .superpowers/
 .swiftpm/
 .worktrees/
