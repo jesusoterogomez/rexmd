@@ -167,6 +167,8 @@ import RexmdTerminal
   /// When the size the gate opened on was first seen, on the monotonic clock.
   private var realSizeSeenAt: Double?
   private var firstPaintAfterSizeMs: Double?
+  /// When the first paint started waiting for diagrams read from the disk cache (`waitsForCachedDiagrams`).
+  private var cachedDiagramWaitStart: Double?
   /// When the first frame showing drawn diagrams, none still waiting, was painted, in ms from the process starting.
   private var diagramsShownMs: Double?
   private var longestFrameGap = 0.0
@@ -221,6 +223,8 @@ import RexmdTerminal
     // The gate's wait starts now: the file is parsed, and the page built, while it waits for a stable size.
     _ = gate.observe(PaneSize.read(fd: STDOUT_FILENO), at: monotonicSeconds())
     if let data { document = parseMarkdown(data) }
+    // Diagrams never drawn before start their web view now, while the page is built and the gate waits.
+    diagrams.prepare(sources: MermaidDiagram.sources(in: document.blocks))
 
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
@@ -298,6 +302,11 @@ import RexmdTerminal
         if !waitingForTheme, let size, !size.isRexDefault, !ViewerGeometry(pane: size, scale: scale).isTooSmall {
           prepare(for: size, at: t)
         }
+        writeDebugState(at: t)
+        return
+      }
+      if waitsForCachedDiagrams(on: opened, at: t) {
+        waitingFor = "diagrams being read from the disk cache"
         writeDebugState(at: t)
         return
       }
@@ -387,6 +396,23 @@ import RexmdTerminal
     useLaunchScale(at: t)
     if pagesBuiltFor != PageBuild(widthPx: size.widthPx, scale: scale) { rebuildPages(widthPx: size.widthPx) }
   }
+
+  /// Whether the first paint waits, at most `cachedDiagramWait` from when it first could have been painted, for a
+  /// diagram in the first screen that is being read from the disk cache: it arrives in a few milliseconds, and the page
+  /// is then first painted with its picture instead of an empty box. A diagram that has to be drawn is not waited for.
+  /// The page for `size` is built first if it is not yet; when the diagram arrives it is built again (`diagramsReady`).
+  private func waitsForCachedDiagrams(on size: PaneSize, at t: Double) -> Bool {
+    let geometry = ViewerGeometry(pane: size, scale: scale)
+    guard !geometry.isTooSmall else { return false }
+    prepare(for: size, at: t)
+    guard let page = activePage, page.isReadingDiagram(aboveY: Double(geometry.viewHeightPx)) else { return false }
+    let since = cachedDiagramWaitStart ?? t
+    cachedDiagramWaitStart = since
+    return t - since < Self.cachedDiagramWait
+  }
+
+  /// The longest the first paint waits for diagrams read from the disk cache.
+  static let cachedDiagramWait = 0.15
 
   /// Takes the scale measured at launch, the first time one is needed.
   private func useLaunchScale(at t: Double) {

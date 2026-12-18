@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import RexmdDocument
 
 /// Mermaid diagrams: which code blocks are diagrams, and what a diagram is rendered from.
@@ -76,6 +76,40 @@ public enum MermaidDiagram {
 
   /// The longest error message shown, in characters.
   static let maximumMessageLength = 160
+}
+
+/// The box a Mermaid diagram waits in while it is drawn: `size` device pixels of `fill` with rounded corners, nothing in
+/// it. Never the diagram's source, which shows only when the diagram cannot be drawn.
+final class DiagramPlaceholderCell: NSTextAttachmentCell {
+  private let size: CGSize
+  private let fill: CGColor
+  private let cornerRadius: CGFloat
+
+  init(size: CGSize, fill: CGColor, cornerRadius: CGFloat) {
+    self.size = size
+    self.fill = fill
+    self.cornerRadius = cornerRadius
+    super.init()
+  }
+
+  required init(coder: NSCoder) {
+    fatalError("DiagramPlaceholderCell is not archived")
+  }
+
+  override func cellSize() -> NSSize { size }
+
+  override func cellBaselineOffset() -> NSPoint { .zero }
+
+  override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
+    guard let context = NSGraphicsContext.current?.cgContext else { return }
+    let frame = CGRect(origin: CGPoint(x: cellFrame.minX.rounded(), y: cellFrame.minY.rounded()), size: size)
+    let radius = min(cornerRadius, frame.width / 2, frame.height / 2)
+    context.saveGState()
+    context.setFillColor(fill)
+    context.addPath(CGPath(roundedRect: frame, cornerWidth: radius, cornerHeight: radius, transform: nil))
+    context.fillPath()
+    context.restoreGState()
+  }
 }
 
 /// The theme colours a diagram is drawn in, as `0xRRGGBB` values.

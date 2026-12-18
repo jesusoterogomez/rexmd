@@ -72,8 +72,15 @@ struct BuiltBatch {
   var unhighlightedCode: [PageCodeBlock] = []
   /// Every code block's box, in page order.
   var codeBoxes: [PageCodeBox] = []
-  /// Mermaid diagrams shown as their code because their result was not known yet when they were built, in page order.
-  var pendingDiagrams: [DiagramKey] = []
+  /// Mermaid diagrams shown as an empty box (`DiagramPlaceholderCell`) because their result was not known yet when they
+  /// were built, in page order.
+  var pendingDiagrams: [PendingDiagram] = []
+}
+
+/// A Mermaid diagram waiting to be drawn: what it is drawn from, and the character of the box it waits in.
+struct PendingDiagram {
+  var key: DiagramKey
+  var character: Int
 }
 
 /// Turns blocks into styled text for the preview page, one top-level block at a time.
@@ -99,7 +106,7 @@ struct AttributedBuilder: PageTextBuilder {
   private var attachments: [PageAttachment] = []
   private var unhighlightedCode: [PageCodeBlock] = []
   private var codeBoxes: [PageCodeBox] = []
-  private var pendingDiagrams: [DiagramKey] = []
+  private var pendingDiagrams: [PendingDiagram] = []
   /// Mermaid blocks built so far, drawn or not.
   private var diagramCount = 0
   /// The width of one printable ASCII character in code, measured once.
@@ -322,13 +329,18 @@ struct AttributedBuilder: PageTextBuilder {
 
   /// A Mermaid diagram: once drawn, its picture at its natural size, centred in the column when it fits and otherwise
   /// at the column's left edge, cut off at its right edge and scrolling sideways in a box of its own as a wide code
-  /// block does; until then its code, as a code block, and recorded in `pendingDiagrams`; when it cannot be drawn, its
-  /// code with a one-line note under it saying why.
+  /// block does; until then an empty box in the code background, of the drawing's size when an earlier drawing of the
+  /// source gave it and of an estimate otherwise, recorded in `pendingDiagrams`; when it cannot be drawn, its code with
+  /// a one-line note under it saying why.
   private mutating func appendDiagram(_ text: String, lines: LineRange, _ context: Context, diagrams: DiagramStore) {
     let key = DiagramKey(source: text, colors: DiagramColors(theme), scale: typography.px(1))
     let ordinal = diagramCount
     diagramCount += 1
     let result = diagrams.result(for: key)
+    if result == nil {
+      appendDiagramPlaceholder(key, size: diagrams.naturalSize(of: text), lines: lines, context)
+      return
+    }
     if case .image(let image, let natural) = result {
       flushMarker(context)
       let style = TextStyle(size: context.textSize, color: context.color)
@@ -354,17 +366,37 @@ struct AttributedBuilder: PageTextBuilder {
     }
     // No language: highlight.js has no Mermaid grammar.
     appendCodeBox(text, language: nil, lines: lines, context)
-    guard let result else {
-      pendingDiagrams.append(key)
-      return
-    }
-    guard let note = MermaidDiagram.note(for: result) else { return }
+    guard let result, let note = MermaidDiagram.note(for: result) else { return }
     let style = TextStyle(size: typography.codeSize, color: theme.muted)
     let start = output.length
     var spec = beginParagraph(context)
     spec.clips = true
     append(note, style)
     endParagraph(start: start, spec: spec, newlineStyle: style, lines: nil)
+  }
+
+  /// The box a diagram waits in: `natural` points (its size when drawn before), or `MermaidDiagram.estimatedSize`,
+  /// sized as the picture would be and no wider than the column, centred, with nothing in it.
+  private mutating func appendDiagramPlaceholder(
+    _ key: DiagramKey, size natural: CGSize?, lines: LineRange, _ context: Context
+  ) {
+    flushMarker(context)
+    let points = natural ?? MermaidDiagram.estimatedSize(of: key.source)
+    let pixels = MermaidDiagram.displaySize(
+      natural: points, pixelsPerPoint: typography.px(1),
+      bitmap: CGSize(width: points.width * typography.px(1), height: points.height * typography.px(1)))
+    let column = typography.contentWidth - context.indent
+    let style = TextStyle(size: context.textSize, color: context.color)
+    let start = output.length
+    var spec = beginParagraph(context)
+    spec.isCentred = true
+    pendingDiagrams.append(PendingDiagram(key: key, character: offset + output.length))
+    appendAttachment(
+      DiagramPlaceholderCell(
+        size: CGSize(width: max(1, min(pixels.width, column.rounded(.down))), height: pixels.height),
+        fill: theme.codeBackground.cgColor, cornerRadius: typography.codeCornerRadius),
+      style)
+    endParagraph(start: start, spec: spec, newlineStyle: style, lines: lines)
   }
 
   /// How wide a line of code is drawn: printable ASCII at the font's one advance per character, anything else (tabs,

@@ -32,6 +32,16 @@ enum MermaidLibrary {
   static func locate(in candidates: [URL] = candidates()) -> URL? {
     candidates.first { FileManager.default.isReadableFile(atPath: $0.path) }
   }
+
+  /// What tells one copy of the library from another without reading it: its size and modification time, which a new
+  /// version changes. Nil when `library` cannot be read.
+  static func stamp(of library: URL) -> String? {
+    guard FileManager.default.isReadableFile(atPath: library.path),
+      let attributes = try? FileManager.default.attributesOfItem(atPath: library.path),
+      let size = attributes[.size] as? NSNumber, let modified = attributes[.modificationDate] as? Date
+    else { return nil }
+    return "mermaid \(size.int64Value) \(modified.timeIntervalSince1970)"
+  }
 }
 
 /// Draws Mermaid diagrams with the vendored library in an offscreen `WKWebView`.
@@ -47,8 +57,18 @@ enum MermaidLibrary {
   /// The longest a render may take.
   static let timeLimit: TimeInterval = 15
   /// The longest side and the most pixels a diagram is drawn at.
-  static let maximumSide = 10_000.0
-  static let maximumPixels = 16_000_000.0
+  nonisolated static let maximumSide = 10_000.0
+  nonisolated static let maximumPixels = 16_000_000.0
+
+  /// Everything besides the source, the scale and the library that decides how a diagram in `colors` is drawn: the
+  /// drawing script, its limits and Mermaid's configuration. Part of the disk cache's key, so a change to any of them
+  /// draws diagrams again.
+  nonisolated static func drawingDescription(_ colors: DiagramColors) -> String {
+    let configuration =
+      (try? JSONSerialization.data(withJSONObject: config(colors), options: [.sortedKeys]))
+      .map { String(decoding: $0, as: UTF8.self) } ?? ""
+    return "\(drawScript)\n\(maximumSide) \(maximumPixels)\n\(configuration)"
+  }
 
   private struct Job {
     var source: String
@@ -206,7 +226,7 @@ enum MermaidLibrary {
   /// Mermaid's configuration for `colors`: the `base` theme, whose variables are all derived from a few, set from the
   /// page's theme. Nodes are filled with the code-box surface and outlined in the accent; lines are `muted`; text is
   /// the foreground. The background stays transparent, so the page shows through.
-  static func config(_ colors: DiagramColors) -> [String: Any] {
+  nonisolated static func config(_ colors: DiagramColors) -> [String: Any] {
     let background = DiagramColors.css(colors.background), foreground = DiagramColors.css(colors.foreground)
     let muted = DiagramColors.css(colors.muted), accent = DiagramColors.css(colors.accent)
     let surface = DiagramColors.css(colors.surface), border = DiagramColors.css(colors.border)
@@ -255,7 +275,7 @@ enum MermaidLibrary {
 
   /// Renders `source` with Mermaid, then draws the SVG onto a canvas `scale` times its size in pixels, within
   /// `maxSide` and `maxPixels`. Returns the PNG as a data URL with the SVG's size, or Mermaid's error message.
-  static let drawScript = """
+  nonisolated static let drawScript = """
     try {
       mermaid.initialize(config);
       const out = await mermaid.render(id, source);

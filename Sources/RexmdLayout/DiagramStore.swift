@@ -13,13 +13,16 @@ import Foundation
 
 /// Rendered Mermaid diagrams, by source text, theme colours and scale, and the renderer that draws them.
 ///
-/// The renderer, and with it the Mermaid library and the web view that runs it, is made only when the first diagram
-/// is asked for, so a document without one costs nothing here. It draws one diagram at a time, in the order asked,
+/// A diagram asked for is looked for in memory, then on disk (`DiagramDiskCache`, off the main thread), and only then
+/// drawn. The renderer, and with it the Mermaid library and the web view that runs it, is made only when a diagram is
+/// to be drawn, or by `prepare(sources:)` as soon as a document's diagrams are known not to be on disk, so a document
+/// without one, or with every one on disk, costs nothing here. It draws one diagram at a time, in the order asked,
 /// skipping a request whose pages are all gone, and is let go `idleRelease` after the last one finishes, or at once by
 /// `releaseRenderer()`. When the library is not installed every request completes as `.unavailable`.
 ///
 /// Results are kept, the least recently used dropped first, while their bitmaps fit in `cacheBytes`; errors are kept
-/// too, so a reload does not draw a broken diagram again.
+/// too, so a reload does not draw a broken diagram again. Drawn pictures, and Mermaid's errors, are written to disk too;
+/// the diagram viewer's zoomed pictures are not.
 @MainActor public final class DiagramStore {
   /// The bitmap bytes kept; the newest result is kept even when it alone is larger.
   static let cacheBytes = 128 * 1024 * 1024
@@ -56,22 +59,71 @@ import Foundation
   private var releasesWhenIdle = false
   /// Counts idle periods, so a release timer from an earlier one does nothing.
   private var idleGeneration = 0
+  /// Drawn diagrams on disk; nil keeps them in memory only.
+  let disk: DiagramDiskCache?
+  /// Keys being read from disk.
+  private var reading: Set<DiagramKey> = []
+  /// The natural size, in points, of every source drawn so far, which no theme or scale changes: a diagram waiting to
+  /// be drawn again (at another zoom, in another theme) waits in a box of its final size.
+  private var naturalSizes: [String: CGSize] = [:]
 
   /// Renderers made so far: zero for as long as no document with a diagram has been shown.
   public private(set) var renderersMade = 0
 
-  /// Draws with the vendored Mermaid library in a web view, found by `MermaidLibrary.locate()` when first needed.
+  /// Draws with the vendored Mermaid library in a web view, found by `MermaidLibrary.locate()` when first needed, and
+  /// keeps the drawings in `~/Library/Caches/rexmd/diagrams` too.
   public convenience init() {
-    self.init(idleRelease: Self.idleRelease) {
+    self.init(
+      idleRelease: Self.idleRelease,
+      disk: DiagramDiskCache { MermaidLibrary.locate().flatMap(MermaidLibrary.stamp(of:)) }
+    ) {
       MermaidLibrary.locate().map { WebDiagramRenderer(library: $0) }
     }
   }
 
   /// `makeRenderer` is called when a diagram is to be drawn and no renderer is kept; `nil` means the library is not
   /// installed.
-  init(idleRelease: TimeInterval = DiagramStore.idleRelease, makeRenderer: @escaping @MainActor () -> (any DiagramRendering)?) {
+  init(
+    idleRelease: TimeInterval = DiagramStore.idleRelease, disk: DiagramDiskCache? = nil,
+    makeRenderer: @escaping @MainActor () -> (any DiagramRendering)?
+  ) {
     self.idleRelease = idleRelease
+    self.disk = disk
     self.makeRenderer = makeRenderer
+  }
+
+  /// Whether `key` is being read from disk.
+  func isReading(_ key: DiagramKey) -> Bool { reading.contains(key) }
+
+  /// `source`'s natural size in points, once it has been drawn (or read from disk) in any theme or scale.
+  func naturalSize(of source: String) -> CGSize? { naturalSizes[source] }
+
+  /// Called as soon as a document is read, with its diagrams' `sources`: when any of them has never been drawn with
+  /// this library (no file on disk in any theme or scale), the renderer starts now, so the web view and the library
+  /// load while the page is laid out, instead of once the page asks. Nothing starts for a document without diagrams
+  /// or whose diagrams are all on disk. `completion`, for tests, runs once that is decided.
+  public func prepare(sources: [String], completion: (@MainActor () -> Void)? = nil) {
+    guard !sources.isEmpty else {
+      completion?()
+      return
+    }
+    guard let disk else {
+      startRenderer()
+      completion?()
+      return
+    }
+    disk.knowsAll(sources: sources) { [weak self] known in
+      if !known { self?.startRenderer() }
+      completion?()
+    }
+  }
+
+  /// Makes the renderer if none is kept, to be let go `idleRelease` from now unless it draws something first.
+  private func startRenderer() {
+    guard renderer == nil, !isUnavailable else { return }
+    renderer = makeRenderer()
+    if renderer == nil { isUnavailable = true } else { renderersMade += 1 }
+    if !isRendering { scheduleRelease() }
   }
 
   /// Whether a renderer is kept.
@@ -90,9 +142,10 @@ import Foundation
     return cache.values[index].result
   }
 
-  /// Draws `key`'s diagram unless it is known or on its way, and calls `onReady` on the main queue once its result is
-  /// known. When every owner waiting for it is gone before it is drawn, it is not drawn and their `onReady` is not
-  /// called. A result only the viewer asked for (`forViewer`) is kept with the viewer's few.
+  /// Reads `key`'s diagram from disk, or else draws it, unless it is known or on its way, and calls `onReady` on the
+  /// main queue once its result is known. When every owner waiting for it is gone before it is drawn, it is not drawn
+  /// and their `onReady` is not called. A result only the viewer asked for (`forViewer`) is kept with the viewer's few,
+  /// and neither read from disk nor written there.
   func request(
     _ key: DiagramKey, owner: HighlightOwner?, forViewer: Bool = false, onReady: @escaping @MainActor () -> Void
   ) {
@@ -108,8 +161,25 @@ import Foundation
     }
     if forViewer { viewerOnly.insert(key) }
     waiting[key] = [waiter]
-    queued.append(key)
     releasesWhenIdle = false
+    guard let disk, !forViewer else {
+      queued.append(key)
+      renderNext()
+      return
+    }
+    reading.insert(key)
+    disk.load(key) { [weak self] result in self?.read(key, result) }
+  }
+
+  /// `key`'s result from disk, or nil when it is not there: then it is drawn.
+  private func read(_ key: DiagramKey, _ result: DiagramResult?) {
+    reading.remove(key)
+    if let result {
+      deliver(key, result)
+      return
+    }
+    guard waiting[key] != nil else { return }
+    queued.append(key)
     renderNext()
   }
 
@@ -180,13 +250,28 @@ import Foundation
 
   private func finish(_ key: DiagramKey, _ result: DiagramResult) {
     isRendering = false
-    insert(result, for: key)
-    let waiters = waiting.removeValue(forKey: key) ?? []
-    for waiter in waiters where waiter.isAlive { waiter.onReady() }
+    // A drawing, or Mermaid's own error, is kept on disk; an error that spent the renderer (it took too long, or the
+    // web view went away) may not happen again, and the viewer's zoomed pictures are kept in memory only.
+    if let disk, !viewerOnly.contains(key) {
+      switch result {
+      case .image: disk.store(result, for: key)
+      case .failed where renderer?.isUsable ?? false: disk.store(result, for: key)
+      case .failed, .unavailable: break
+      }
+    }
+    deliver(key, result)
     renderNext()
   }
 
+  /// Keeps `result` and tells those waiting for it.
+  private func deliver(_ key: DiagramKey, _ result: DiagramResult) {
+    insert(result, for: key)
+    let waiters = waiting.removeValue(forKey: key) ?? []
+    for waiter in waiters where waiter.isAlive { waiter.onReady() }
+  }
+
   private func insert(_ result: DiagramResult, for key: DiagramKey) {
+    if case .image(_, let size) = result { naturalSizes[key.source] = size }
     if viewerOnly.remove(key) != nil {
       viewerCache.removeAll { $0.key == key }
       viewerCache.append((key, result))

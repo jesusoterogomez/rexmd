@@ -54,6 +54,15 @@ private func solidImage(width: Int, height: Int, _ color: RGB) -> CGImage {
     diagrams: diagrams)
 }
 
+/// The boxes `page` shows for diagrams waiting to be drawn, in page order.
+@MainActor private func placeholders(in page: Page) -> [DiagramPlaceholderCell] {
+  var cells: [DiagramPlaceholderCell] = []
+  page.storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: page.storage.length)) { value, _, _ in
+    if let cell = (value as? NSTextAttachment)?.attachmentCell as? DiagramPlaceholderCell { cells.append(cell) }
+  }
+  return cells
+}
+
 /// Waits for `page`'s `onDiagramsReady`.
 @MainActor private func waitForDiagrams(_ page: Page) async {
   await OnceWaiter.wait { resume in page.onDiagramsReady = { resume() } }
@@ -107,16 +116,66 @@ private let flowchart = """
     #expect(made == 0 && store.renderersMade == 0 && !store.hasRenderer && page.pendingDiagramCount == 0)
   }
 
-  @Test func aDiagramMakesOneRendererAndShowsAsCodeUntilDrawn() async {
+  @Test func aDiagramMakesOneRendererAndShowsAPlaceholderUntilDrawn() async {
     let renderer = FakeRenderer()
     var made = 0
     let store = DiagramStore { made += 1; return renderer }
     let page = diagramPage(flowchart, diagrams: store)
-    #expect(page.storage.string.contains("A --> B") && page.images.isEmpty && page.pendingDiagramCount == 1)
+    #expect(!page.storage.string.contains("A --> B") && page.images.isEmpty && page.pendingDiagramCount == 1)
+    #expect(placeholders(in: page).count == 1)
     await waitForDiagrams(page)
     #expect(made == 1 && store.renderersMade == 1 && renderer.renders.count == 1 && page.pendingDiagramCount == 0)
     // The source is the block's text, without the fence.
     #expect(renderer.renders.first?.source == "flowchart LR\n  A --> B")
+  }
+
+  // MARK: Waiting to be drawn
+
+  @Test func aDiagramWaitingToBeDrawnIsAnEmptyBoxOfTheEstimatedSizeWithNoSourceDrawn() throws {
+    let store = DiagramStore { FakeRenderer() }
+    // Nothing else on the page: text's anti-aliased edges could match the box's colour.
+    let markdown = "```mermaid\nflowchart TD\n  A[Alpha] --> B[Beta]\n  B --> C[Gamma]\n```\n"
+    let page = diagramPage(markdown, diagrams: store)
+    let cell = try #require(placeholders(in: page).first)
+    // The estimate in points at the page's 2 pixels per point, no wider than the column.
+    let estimate = MermaidDiagram.estimatedSize(of: "flowchart TD\n  A[Alpha] --> B[Beta]\n  B --> C[Gamma]")
+    let typography = Typography(metrics: LayoutMetrics(widthPx: 1200, scale: 2, zoom: 1))
+    #expect(cell.cellSize().height == (estimate.height * 2).rounded(.down))
+    #expect(cell.cellSize().width == min((estimate.width * 2).rounded(.down), typography.contentWidth))
+    #expect(!page.storage.string.contains("Alpha") && !page.storage.string.contains("-->"))
+    // Drawn, the box is the code background and nothing else: no text in the foreground or the muted colour.
+    let ctx = drawWhole(page)
+    let box = try #require(rows(of: Theme.fallbackDark.codeBackground, in: ctx))
+    #expect(box.count >= Int(cell.cellSize().height) - 2 && box.count <= Int(cell.cellSize().height))
+    let band = box.lowerBound..<(box.upperBound + 1)
+    #expect(columns(of: Theme.fallbackDark.foreground, in: ctx, rows: band) == nil)
+    #expect(columns(of: Theme.fallbackDark.muted, in: ctx, rows: band) == nil)
+    // It is no code block: nothing to copy or scroll, no diagram to open.
+    #expect(page.codeBlockText(0) == nil && !page.isDiagram(0))
+  }
+
+  @Test func aDiagramWaitingAtANewZoomKeepsItsDrawnSizeSoNothingMoves() async throws {
+    let store = DiagramStore { FakeRenderer() }
+    await waitForDiagrams(diagramPage(flowchart, diagrams: store))
+    // 200 x 100 points, known from the drawing at zoom 1: at zoom 1.25 (2.5 pixels per point) it waits in a box of its
+    // final size.
+    let waiting = diagramPage(flowchart, diagrams: store, zoom: 1.25)
+    let cell = try #require(placeholders(in: waiting).first)
+    #expect(cell.cellSize() == CGSize(width: 500, height: 250))
+    waiting.ensureLayout(throughY: .infinity)
+    await waitForDiagrams(waiting)
+    let drawn = diagramPage(flowchart, diagrams: store, zoom: 1.25)
+    drawn.ensureLayout(throughY: .infinity)
+    #expect(drawn.images.count == 1 && drawn.heightPx == waiting.heightPx)
+  }
+
+  @Test func aDiagramThatFailsAfterWaitingShowsItsSourceAndError() async {
+    let source = "```mermaid\nflowchart LR\n A--> fail\n```\n"
+    let store = DiagramStore { FakeRenderer() }
+    let waiting = diagramPage(source, diagrams: store)
+    #expect(!waiting.storage.string.contains("A--> fail"))
+    await waitForDiagrams(waiting)
+    #expect(diagramPage(source, diagrams: store).storage.string.contains("A--> fail\nMermaid diagram: Error"))
   }
 
   // MARK: Drawn diagrams

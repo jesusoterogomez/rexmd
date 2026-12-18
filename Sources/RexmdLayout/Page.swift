@@ -124,12 +124,15 @@ public final class Page {
   let diagrams: DiagramStore?
   /// Whether `onDiagramsReady` is due on the main queue.
   private var isDiagramCallScheduled = false
-  /// Mermaid diagrams shown as code while they are drawn, still waiting.
-  private(set) var pendingDiagramCount = 0
+  /// Mermaid diagrams shown as an empty box (`DiagramPlaceholderCell`) while they are read from disk or drawn, still
+  /// waiting, in page order.
+  private(set) var pendingDiagrams: [PendingDiagram] = []
+  var pendingDiagramCount: Int { pendingDiagrams.count }
 
-  /// Called on the main queue, once for any number arriving together, when diagrams this page shows as code while they
-  /// are drawn have their results. The page does not change: make it again to show them. Mermaid diagrams change the
-  /// height of their blocks, so the place shown is kept as when the file changes.
+  /// Called on the main queue, once for any number arriving together, when diagrams this page shows as an empty box
+  /// while they are drawn have their results. The page does not change: make it again to show them. A diagram's
+  /// drawing, or its source when it cannot be drawn, may change the height of its block, so the place shown is kept
+  /// as when the file changes.
   public var onDiagramsReady: (@MainActor () -> Void)?
 
   /// Source lines built when the page is made.
@@ -156,7 +159,7 @@ public final class Page {
   /// `initialLines` source lines are built at once (2,000 by default); fewer make the page sooner, as when the pane's
   /// width keeps changing and a page is made for each width. The rest is built as layout reaches it either way.
   ///
-  /// Mermaid diagrams are drawn from `diagrams`; without it they show as code. A diagram not drawn yet shows as its code
+  /// Mermaid diagrams are drawn from `diagrams`; without it they show as code. A diagram not drawn yet shows as an empty box
   /// and is asked for; `onDiagramsReady` is called once results arrive, and a page made again then shows them.
   public convenience init(
     preview document: Document, theme: Theme, metrics: LayoutMetrics, images: any ImageProviding,
@@ -607,14 +610,27 @@ public final class Page {
       unhighlightedCode[number] = code
       requestHighlight(number: number, code: code)
     }
-    for key in batch.pendingDiagrams {
-      pendingDiagramCount += 1
-      diagrams?.request(key, owner: highlightOwner) { [weak self] in self?.diagramArrived() }
+    for pending in batch.pendingDiagrams {
+      pendingDiagrams.append(pending)
+      diagrams?.request(pending.key, owner: highlightOwner) { [weak self] in self?.diagramArrived(pending.character) }
     }
   }
 
-  private func diagramArrived() {
-    pendingDiagramCount -= 1
+  /// Whether a diagram waiting to be drawn whose box starts above page position `y` is being read from disk, so it is
+  /// likely to arrive in a few milliseconds. Never lays out: below the laid-out part, positions are estimates.
+  public func isReadingDiagram(aboveY y: Double) -> Bool {
+    guard let diagrams else { return false }
+    return pendingDiagrams.contains { pending in
+      guard diagrams.isReading(pending.key) else { return false }
+      let top =
+        pending.character < laidCharacters
+        ? lineFragment(ofCharacter: pending.character).minY : estimatedY(forCharacter: pending.character)
+      return Double(textTop + top) < y
+    }
+  }
+
+  private func diagramArrived(_ character: Int) {
+    pendingDiagrams.removeAll { $0.character == character }
     guard !isDiagramCallScheduled else { return }
     isDiagramCallScheduled = true
     DispatchQueue.main.async { [weak self] in
