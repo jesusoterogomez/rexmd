@@ -55,7 +55,7 @@ extension Viewer {
     case .delete(let deletion): edit { $0.delete(deletion) }
     case .paste:
       // Read, never written: the pasteboard is the reader's.
-      if let text = selecting.pasteboard.string(forType: .string) { edit { $0.paste(text) } }
+      if let text = NSPasteboard.general.string(forType: .string) { edit { $0.paste(text) } }
     case .next: step(forward: true)
     case .previous: step(forward: false)
     case .commit: commitFind()

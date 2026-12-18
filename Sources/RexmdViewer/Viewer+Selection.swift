@@ -40,16 +40,10 @@ struct SelectionTracker {
   /// How long the last copy took from the key to the pasteboard, in seconds, for the debug state.
   var lastCopySeconds: Double?
   var copyRequestedAt: Double?
-  /// The pasteboard copies go to: the general one, or the one `REXMD_PASTEBOARD` names (for tests).
-  let pasteboard: NSPasteboard = ProcessInfo.processInfo.environment["REXMD_PASTEBOARD"].map {
-    NSPasteboard(name: NSPasteboard.Name($0))
-  } ?? .general
   /// The longest frame while a drag was in progress, in seconds, and the count of such frames and of those over 4 ms.
   var longestDragFrame = 0.0
   var dragFrames = 0
   var slowDragFrames = 0
-  /// Drag frames in which the system pointer was the I-beam (`NSCursor.currentSystem`), whoever set it.
-  var iBeamFrames = 0
 }
 
 /// What a key did to the selection.
@@ -68,7 +62,7 @@ extension DebugState {
     selection = viewer.activePage?.selection.map { [$0.location, $0.length] }
     copiedText = viewer.selecting.lastCopy
     longestDragFrameMs = (viewer.selecting.longestDragFrame * 1000 * 100).rounded() / 100
-    dragFrames = [viewer.selecting.dragFrames, viewer.selecting.slowDragFrames, viewer.selecting.iBeamFrames]
+    dragFrames = [viewer.selecting.dragFrames, viewer.selecting.slowDragFrames]
     barStatus = viewer.barStatus(at: t)
     zoom = viewer.zoom
     resizeFrames = viewer.resizeStats.summary
@@ -162,7 +156,6 @@ extension Viewer {
     selecting.pointer = nil
     selecting.pointerScreenY = nil
     selecting.buttonSeenDown = false
-    DirectPointer.shared?.release()
     // The pointer is most likely still over the page, where the I-beam belongs; the next motion report corrects it.
     setPointer(text: barPointer.overPage)
   }
@@ -202,10 +195,6 @@ extension Viewer {
     selecting.longestDragFrame = max(selecting.longestDragFrame, took)
     selecting.dragFrames += 1
     if took > 0.004 { selecting.slowDragFrames += 1 }
-    // Rex sets its own pointer on every mouse move, so the direct route sets the I-beam again each frame.
-    DirectPointer.shared?.showIBeam()
-    // Asking the system for its pointer is not free: only for the debug state, the one reader of the count.
-    if isWritingDebugState, DirectPointer.systemPointerIsIBeam() { selecting.iBeamFrames += 1 }
   }
 
   private func extendDrag(on page: Page, x: Int, y: Int) {
@@ -379,8 +368,8 @@ extension Viewer {
   /// Puts `text` (`length` UTF-16 units when known) on the pasteboard.
   private func finishCopy(_ text: String, length known: Int? = nil) {
     guard !text.isEmpty else { return }
-    selecting.pasteboard.clearContents()
-    selecting.pasteboard.setString(text, forType: .string)
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType: .string)
     showNote("Copied")
     let now = monotonicSeconds()
     let length = known ?? text.utf16.count

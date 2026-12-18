@@ -53,7 +53,7 @@ final class TerminalSession: Sendable {
       cfmakeraw(&attributes)
       tcsetattr(STDIN_FILENO, TCSANOW, &attributes)
     }
-    write(TerminalModes.enter(keyFlags: TerminalModes.keyFlags(environment: ProcessInfo.processInfo.environment)))
+    write(TerminalModes.enter)
   }
 
   /// Queues all of `text` for writing, after every write queued before it, and returns at once. Nothing is written

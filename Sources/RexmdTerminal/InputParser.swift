@@ -394,7 +394,7 @@ public struct InputParser {
   /// A kitty keyboard protocol `CSI code ; modifiers u` key.
   ///
   /// Under flag 1 only Escape, Enter and keys with Ctrl or Cmd come this way. Under flag 8 ("report all keys as escape
-  /// codes", tried with `REXMD_KEY_FLAGS`) every key does, text keys included: a key with no modifier or only Shift is
+  /// codes") every key does, text keys included: a key with no modifier or only Shift is
   /// its text, taken from the shifted key `shiftedCode` when flag 4 reports it, else a Shift-ed letter upper-cased.
   /// Modifier keys pressed alone (private-use codes) are dropped.
   private static func kittyKey(code: Int, shiftedCode: Int?, modifiers: Int) -> Key? {
