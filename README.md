@@ -3,8 +3,6 @@
 A Markdown viewer for Rex terminal panes. It draws each page as pixels, so headings, code, tables and images look
 like a rendered document, and the page scrolls smoothly with the trackpad.
 
-![rexmd showing a Markdown page in a Rex pane](docs/screenshot.png)
-
 - **Preview and raw:** the rendered page, or the source with line numbers; `r` switches and keeps your place.
 - **Trackpad scrolling:** system momentum and rubber band; wide code blocks scroll sideways on their own.
 - **Select and copy:** drag, double-click, triple-click or Shift + arrows, then Cmd-C.
