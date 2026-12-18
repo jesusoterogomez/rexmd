@@ -10,12 +10,11 @@ extension Viewer {
   func queryTheme(at t: Double) {
     terminal.write(ThemeWatcher.query)
     themePoll.queried(at: t)
-    themeAnswers.queried()
   }
 
   /// Applies a new theme once its query's answers are in, and asks for the colours again when `themePoll` says.
   func followTheme(at t: Double) {
-    if let newTheme = pendingTheme, themeAnswers.settled(at: t) {
+    if let newTheme = pendingTheme, themePoll.settled(at: t) {
       pendingTheme = nil
       applyTheme(newTheme)
     }

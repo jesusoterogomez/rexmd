@@ -42,39 +42,11 @@ public struct ThemeWatcher {
   public var isComplete: Bool { last != nil }
 }
 
-/// Which colours of the latest `ThemeWatcher.query` have answered, and when the latest answer came.
-public struct ThemeAnswers: Sendable {
-  private var answered: Set<Int> = []
-  public private(set) var lastAnswerAt = -Double.infinity
-
-  public init() {}
-
-  /// A query was sent: the answers start again.
-  public mutating func queried() {
-    answered = []
-  }
-
-  public mutating func received(_ slot: ColorSlot, at t: Double) {
-    switch slot {
-    case .foreground: answered.insert(-1)
-    case .background: answered.insert(-2)
-    case .palette(let index): answered.insert(index)
-    }
-    lastAnswerAt = t
-  }
-
-  /// Whether a theme waiting since an answer can be applied at `t`: every colour of the query has answered, or none
-  /// has for `ThemeWatcher.answerSettle`.
-  public func settled(at t: Double) -> Bool {
-    answered.isSuperset(of: Set(-2..<16)) || t - lastAnswerAt >= ThemeWatcher.answerSettle
-  }
-}
-
-/// When `ThemeWatcher.query` is sent again. Mode 2031 reports only a change between light and dark (and the probe never
-/// saw Rex send one), so the colours are asked for again once a second, which catches a switch between two dark themes
-/// too. After `unansweredBeforeBackOff` queries in a row with no answer, as in a terminal that never answers, only
-/// every `backOffInterval`; any answer brings back once a second. A light/dark report asks for a query as soon as a
-/// second has passed since the last one: never more than one a second.
+/// When `ThemeWatcher.query` is sent again, and when its answers are complete. Mode 2031 reports only a change between
+/// light and dark (and the probe never saw Rex send one), so the colours are asked for again once a second, which
+/// catches a switch between two dark themes too. After `unansweredBeforeBackOff` queries in a row with no answer, as in
+/// a terminal that never answers, only every `backOffInterval`; any answer brings back once a second. A light/dark
+/// report asks for a query as soon as a second has passed since the last one: never more than one a second.
 public struct ThemePoll: Sendable {
   public static let interval = 1.0
   public static let backOffInterval = 10.0
@@ -83,18 +55,35 @@ public struct ThemePoll: Sendable {
   private var lastQueryAt = -Double.infinity
   private var unanswered = 0
   private var isRequested = false
+  /// The colours of the latest query that have answered, and when the latest answer came.
+  private var answered: Set<Int> = []
+  private var lastAnswerAt = -Double.infinity
 
   public init() {}
 
+  /// A query was sent: its answers start again.
   public mutating func queried(at t: Double) {
     lastQueryAt = t
     unanswered += 1
     isRequested = false
+    answered = []
   }
 
   /// A colour answer came in.
-  public mutating func answered() {
+  public mutating func received(_ slot: ColorSlot, at t: Double) {
+    switch slot {
+    case .foreground: answered.insert(-1)
+    case .background: answered.insert(-2)
+    case .palette(let index): answered.insert(index)
+    }
+    lastAnswerAt = t
     unanswered = 0
+  }
+
+  /// Whether a theme waiting since an answer can be applied at `t`: every colour of the query has answered, or none
+  /// has for `ThemeWatcher.answerSettle`.
+  public func settled(at t: Double) -> Bool {
+    answered.isSuperset(of: Set(-2..<16)) || t - lastAnswerAt >= ThemeWatcher.answerSettle
   }
 
   /// A light/dark report: query again as soon as allowed.

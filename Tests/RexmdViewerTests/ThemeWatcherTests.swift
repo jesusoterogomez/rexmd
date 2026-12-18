@@ -24,8 +24,8 @@ import Testing
 
   /// One theme change answers 18 colours; applying the theme before the last of them would show a mix of two themes.
   @Test func answersOfAQueryAreAppliedTogether() {
-    var answers = ThemeAnswers()
-    answers.queried()
+    var answers = ThemePoll()
+    answers.queried(at: 1.0)
     answers.received(.foreground, at: 1.0)
     #expect(!answers.settled(at: 1.01))
     answers.received(.background, at: 1.01)
@@ -33,7 +33,7 @@ import Testing
     #expect(!answers.settled(at: 1.02))
     answers.received(.palette(15), at: 1.02)
     #expect(answers.settled(at: 1.02))   // all 18: at once
-    answers.queried()
+    answers.queried(at: 2.0)
     answers.received(.background, at: 2.0)
     #expect(!answers.settled(at: 2.04))
     #expect(answers.settled(at: 2.06))   // the rest never came: after a 50 ms pause
@@ -45,7 +45,7 @@ import Testing
     var poll = ThemePoll()
     #expect(poll.isDue(at: 0))
     poll.queried(at: 0)
-    poll.answered()
+    poll.received(.foreground, at: 0)
     #expect(!poll.isDue(at: 0.9))
     #expect(poll.isDue(at: 1.0))
     poll.queried(at: 1)
@@ -57,7 +57,7 @@ import Testing
     #expect(!poll.isDue(at: 3.5))
     #expect(poll.isDue(at: 4))
     poll.queried(at: 4)
-    poll.answered()
+    poll.received(.foreground, at: 4)
     #expect(poll.isDue(at: 5))
   }
 

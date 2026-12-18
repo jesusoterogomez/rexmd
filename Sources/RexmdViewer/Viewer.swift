@@ -110,7 +110,6 @@ import RexmdTerminal
 
   // Theme and file following (Viewer+Replacement.swift).
   private var themeWatcher = ThemeWatcher()
-  var themeAnswers = ThemeAnswers()
   var themePoll = ThemePoll()
   /// When the first colour query was sent: the first paint waits from then.
   private var themeFirstQueriedAt = -Double.infinity
@@ -876,8 +875,7 @@ import RexmdTerminal
     case .mouse(let mouse): handle(mouse)
     case .graphicsReply(let id, let ok, let message): handleReply(id: id, ok: ok, message: message)
     case .color(let slot, let color):
-      themeAnswers.received(slot, at: monotonicSeconds())
-      themePoll.answered()
+      themePoll.received(slot, at: monotonicSeconds())
       if let newTheme = themeWatcher.receive(slot, color) { pendingTheme = newTheme }
     // Asked by the next frame, a second after the last query at the soonest.
     case .appearanceChanged: themePoll.request()
