@@ -116,7 +116,7 @@ public final class Page {
   /// with a placeholder; call `takeReadyImageRects()` then and redraw the rects it returns.
   public var onImagesReady: (@MainActor () -> Void)?
 
-  /// Rendered Mermaid diagrams; `nil` for the raw page and for a preview without diagrams.
+  /// Rendered Mermaid diagrams; `nil` for the raw page, and for a preview made without them.
   private let diagrams: DiagramStore?
   /// Whether `onDiagramsReady` is due on the main queue.
   private var isDiagramCallScheduled = false
