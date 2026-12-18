@@ -273,9 +273,12 @@ final class Highlighter: @unchecked Sendable {
     self.script = script
   }
 
-  /// The vendored highlight.js, compiled into the binary by `scripts/embed-highlightjs.sh`.
+  /// The vendored highlight.js, compiled into the binary, compressed, by `scripts/embed-highlightjs.sh`.
   static var embeddedScript: Data? {
-    Data(base64Encoded: embeddedHighlightJSBase64, options: .ignoreUnknownCharacters)
+    guard let compressed = Data(base64Encoded: embeddedHighlightJSBase64, options: .ignoreUnknownCharacters) else {
+      return nil
+    }
+    return try? (compressed as NSData).decompressed(using: .lzfse) as Data
   }
 
   /// The tokens of `code` in `language`, an empty array for a language highlight.js does not know, when
